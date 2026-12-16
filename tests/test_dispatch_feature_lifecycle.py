@@ -40,7 +40,10 @@ class FeatureLifecycleTests(CombinedCase):
         self.assertEqual(proof['head'], git.remote_tip(str(repo), 'origin', self.branch))
         tasks.feature_branches.verification(tasks.get(self.feature), 'api', 'queued',
                                             dict(proof, review='passed'), workspace='default')
+        stages = {r['project']: r['stage'] for r in self.reports()}
+        self.assertEqual(stages, {'api': 'dependency', 'shop': 'queued'})
         tasks.feature_branches.pause(self.feature, 'shop')
+        self.assertFalse(any('position' in r for r in self.reports()))
         self.assertIsNone(self.dispatcher.land())
         tasks.feature_branches.resume(self.feature, 'shop')
         self.assertEqual(self.dispatcher.land()['project'], 'shop')
@@ -57,6 +60,8 @@ class FeatureLifecycleTests(CombinedCase):
         latest = self.move_base('external.txt', 'new')
         self.task = self.child(blockers=[old])
         self.assertEqual(self.entry()['landing'], 'open')
+        report, = self.reports()
+        self.assertEqual((report['merged'], report['total']), (0, 1))
         self.assertTrue(landing.of(tasks.get(old))['landed'])
         with patch.dict(os.environ, {'FAKE_WRITE': '{"later.txt":"second"}'}):
             self.person_done()
@@ -155,6 +160,9 @@ class FeatureLifecycleTests(CombinedCase):
         self.assertIn(self.task, pull['body'])
         self.assertIn(tasks.get(self.task)['title'], pull['body'])
         self.assertIn(url, tasks_tool.detail(tasks.get(self.feature)))
+        report, = self.reports()
+        self.assertEqual(report['stage'], 'pull')
+        self.assertNotIn('position', report)
         self.dispatcher.land()
         create.assert_called_once()
         self.assertEqual(self.remote('dev'), base)
@@ -172,3 +180,45 @@ class FeatureLifecycleTests(CombinedCase):
         self.assertEqual(tasks.get(self.task)['landing_commit']['commit'], squash)
         self.assertTrue(landing.of(tasks.get(self.task))['landed'])
         create.assert_called_once()
+
+    def dashboard(self):
+        from dashboard_client import dashboard_client
+        from imprint.api import app
+        return dashboard_client(app)
+
+    def reports(self):
+        rows = self.dashboard().get('/api/tasks/features').json()['features']
+        return next(e for e in rows if e['feature']['id'] == self.feature)['repositories']
+
+    def test_the_dashboard_distinguishes_waiting_from_a_live_publication(self):
+        def repo():
+            return self.reports()[0]
+
+        self.merged()
+        self.assertEqual((repo()['merged'], repo()['total'], repo()['stage']), (1, 1, 'review'))
+        self.assertEqual(self.review()['outcome'], 'passed')
+        self.assertEqual((repo()['stage'], repo()['position']), ('queued', 1))
+        push = git.push_ref
+        seen = []
+
+        def observe(*args, **kwargs):
+            seen.append(repo()['stage'])
+            return push(*args, **kwargs)
+
+        with patch.object(git, 'push_ref', side_effect=observe):
+            self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertEqual(seen, ['landing'])
+        self.assertEqual(repo()['stage'], 'landed')
+
+    def test_the_dashboard_deletes_only_the_exact_cancelled_branch(self):
+        api = self.dashboard()
+        head = self.queued()
+        action = dict(action='delete', project='shop', workspace='default', confirm=self.branch)
+        url = f'/api/tasks/{self.feature}/branch'
+        self.assertEqual(api.post(url, json=action).status_code, 400)
+        tasks.move(self.feature, 'cancelled')
+        self.assertEqual(api.post(url, json=dict(action, confirm='dev')).status_code, 400)
+        self.assertEqual(self.remote(self.branch), head)
+        self.assertEqual(api.post(url, json=action).status_code, 200)
+        self.assertFalse(git.remote_tip(str(self.repo), 'origin', self.branch))
+        self.assertEqual(tasks.get(self.feature)['status'], 'cancelled')

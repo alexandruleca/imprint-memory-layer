@@ -81,8 +81,11 @@ def features(project: str = "", archived: bool = False):
     """Every Feature with its progress and its Tasks in working order, for
     the Features tab (ADR 0242)."""
     try:
-        found = tasks.features(project=project or None, archived=archived)
+        from .dispatch import feature_status
         workspace = config.get_active_workspace()
+        with page_reading():
+            found = tasks.features(project=project or None, archived=archived, workspace=workspace)
+            feature_status.attach(found, workspace)
     except (ValueError, LookupError) as error:
         return _refused(error)
     return {'workspace': workspace, 'features': found}
@@ -333,7 +336,7 @@ def delete(task_id: str):
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
     """move, edit, append, comment, tags, assignees, link, block (a Question
-    with ``options``), answer (a Question, ADR 0256), unblock, release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
+    with ``options``), answer (a Question, ADR 0256), unblock, release, pickup (Ready for pickup, ADR 0266), branch or dispatch (a Feature, ADR
     0258), as the user."""
     try:
         body = await _body(request) if action not in ('unblock', 'release', 'pickup') else {}
@@ -381,6 +384,10 @@ async def change(task_id: str, action: str, request: Request):
         elif action == 'pickup':
             done = tasks.ready_for_pickup(task_id)
             return {'task': done['task'], 'read': done['read']}
+        elif action == 'branch':
+            from .dispatch import feature_status
+            state = await run_in_threadpool(feature_status.change, task_id, body)
+            return {'task': state}
         elif action == 'dispatch':
             state = tasks.dispatch_feature(task_id, body.get('on'))
         else:

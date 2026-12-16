@@ -472,47 +472,13 @@ def _branches_project(args, workspace: str | None) -> str:
     raise ValueError(f"{state['id']} has no project yet: pass --project")
 
 
-def _delete_cancelled(task: str, project: str, confirm: str | None, workspace: str | None) -> dict:
-    """The person has named the exact cancelled branch to retire on this project."""
-    from .dispatch import feature_work, folders, git
-
-    state = tasks.get(task, workspace=workspace)
-    entry = tasks.feature_branches.repo_entry(state, project)
-    name = entry.get('branch')
-    if state['kind'] != 'feature' or state['status'] != 'cancelled':
-        raise ValueError('Only a cancelled Feature can have its branch deleted')
-    if (not tasks.feature_branches.is_feature_branch(name) or not name.startswith(f"feature/{state['id'][2:]}-")
-            or not tasks.work._project_base(entry.get('base')) or entry.get('landing') == 'landed'):
-        raise ValueError('No unlanded managed Feature branch for this project')
-    if confirm != name:
-        raise ValueError(f'To delete this branch, pass --confirm {name}')
-    folder = folders.resolve(project, workspace)
-    if not folder['ok']:
-        raise ValueError(folder['reason'])
-    path = folder['path']
-    try:
-        remote = git.upstream_remote(path, entry['base'])
-        default = git.default_branch(path, remote, refresh=True) if remote else None
-        if not default or name == default or name == feature_work.project_upstream(path, entry['base']):
-            raise ValueError('Cannot safely delete this remote branch')
-        tip = git.remote_tip(path, remote, name)
-        if not tip:
-            raise ValueError(f'Cannot verify the remote tip of {name}')
-        current = tasks.get(task, workspace=workspace)
-        if current['status'] != 'cancelled' or tasks.feature_branches.repo_entry(current, project) != entry:
-            raise ValueError('The Feature changed before deletion')
-        feature_work.retire(path, remote, name, tip)
-    except git.GitError as error:
-        raise ValueError(str(error)) from error
-    return current
-
-
 def _branches(args, workspace: str | None, as_json: bool) -> None:
     """Opt out, opt back in, pause or resume a Feature's branch landing."""
     project = _branches_project(args, workspace)
     action = args.state
     if action == 'delete':
-        state = _delete_cancelled(args.task, project, args.confirm, workspace)
+        from .dispatch.feature_work import delete_cancelled
+        state = delete_cancelled(args.task, project, args.confirm, workspace)
         note = f"{state['id']}: deleted {args.confirm} for {project}."
     elif action == 'opt-out':
         state = tasks.feature_branches.opt_out(args.task, project, workspace=workspace)

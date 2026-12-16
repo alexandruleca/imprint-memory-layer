@@ -1563,7 +1563,22 @@ export type TaskPerson = { kind: "user" | "agent" | "system"; device?: string; s
 export type TaskHolder = { session: string; name: string | null; client: string | null; device: string; since: number; progress_at?: number };
 export type TaskComment = { id: string; text: string; to: string[]; by: TaskPerson; at: number };
 export type TaskCheckpoint = { text: string; next?: string; branch?: string; commit?: string; files?: string[]; by: TaskPerson; at: number };
+export type FeatureBranch = {
+  branch?: string | null; base?: string; paused?: boolean; landing?: string;
+  verification?: { head?: string; base?: string; landed?: string; pull?: string; detail?: string };
+};
+export type FeatureRepository = {
+  project: string; total: number; merged: number; remaining: number; can_opt_out: boolean;
+  position?: number;
+  stage: "landing" | "queued" | "paused" | "tasks" | "review" | "checks" | "person" | "manual" | "device"
+    | "merging" | "dependency" | "conflict" | "failed" | "refresh" | "pull" | "land_off" | "no_changes"
+    | "landed" | "cancelled" | "disabled";
+};
 export type BoardTask = {
+  branches?: Record<string, FeatureBranch>;
+  feature_branch?: FeatureBranch;
+  branch_warnings?: { project: string; feature: string; files: string[]; tasks: string[] }[];
+  landing_commit?: { reviewed?: string; commit?: string };
   id: string; title: string; description: string; project: string; status: TaskStatus; priority: TaskPriority;
   /** A Feature groups Tasks, and its status follows theirs (ADR 0242). */
   kind: "task" | "feature";
@@ -1621,9 +1636,9 @@ export type NewTask = { title: string; project: string; description?: string; st
   /** Omit for any platform; otherwise one of windows / linux / macos (+ optional -x64 / -arm64). */
   platform?: string };
 /** A Feature, how far it is, and its Tasks in the order they can be worked in. */
-export type FeatureEntry = { feature: BoardTask; summary: ProgressEntry; tasks: BoardTask[] };
+export type FeatureEntry = { feature: BoardTask; summary: ProgressEntry; tasks: BoardTask[]; repositories?: FeatureRepository[] };
 export type FeaturesData = { workspace: string; features: FeatureEntry[] };
-export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assignees" | "link" | "block" | "unblock" | "release" | "dispatch";
+export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assignees" | "link" | "block" | "unblock" | "release" | "dispatch" | "branch";
 /** Comments to the user from every workspace (each names its own), and the Tasks in Review on the workspace on show. */
 export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: string; title: string; workspace?: string })[]; review: BoardTask[] };
 

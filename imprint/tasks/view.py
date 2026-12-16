@@ -28,6 +28,10 @@ def _archived(state: dict, now: float) -> bool:
     if ended is None or now - ended <= ARCHIVE_DAYS * 86400:
         return False
     if state['status'] == 'done':
+        # A Feature with finished Tasks can still be waiting for publication.
+        if any(entry.get('mode') == 'branch' and entry.get('branch') and entry.get('landing') != 'landed'
+               for entry in (state.get('branches') or {}).values()):
+            return False
         since = max(ended, state.get('_landing_at', 0))
         if any(q.get('landing') and q['at'] > since for q in state.get('questions', ())):
             return False  # keep the landing Question and its resumption available past the archive date

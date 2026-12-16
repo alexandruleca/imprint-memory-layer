@@ -42,7 +42,7 @@ const DESCRIPTIONS: Record<AgentsTab, string> = {
   live: "What each agent on this device is doing right now, its Task and its tokens, read from its own transcript without asking any model.",
   "needs-you": "Everything your agents and the board wait on you for, one entry per task: comments to you, tasks assigned to you or waiting for your review or move, stale work and agents waiting for an answer.",
   board: "The workspace's Tasks, shared by every connected agent: what is ready, who is working on what, and what is stuck or waiting for you.",
-  features: "Each piece of work planned as a Feature: how far it is, what of it waits for you, and its tasks in the order they can be done. A Feature is Done once its tasks are.",
+  features: "Track each Feature, see what it’s waiting for and open its Tasks in working order.",
   history: "Every session an AI client ran with Istaryo: its agent, Tasks, tokens and the tools it called. Calls are kept for 30 days, with their arguments shortened and secrets redacted.",
   mend: "What Mend did on this device: each mending's diagnosis, the repairs Istaryo performed or refused, and the tasks a mending filed, newest first.",
 };
