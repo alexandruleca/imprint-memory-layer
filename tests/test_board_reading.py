@@ -207,6 +207,9 @@ class OneReadingTests(BoardCase):
         self.assertEqual(tasks.get(task)['title'], 'After')
 
     def test_settings_and_workspaces_are_read_once_and_again_after_a_change(self):
+        # This test acts as the person. BoardCase restores the environment after it.
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
         with patch.object(config_schema, '_load_config', wraps=config_schema._load_config) as settings, \
                 patch.object(config, '_read_workspace_config', wraps=config._read_workspace_config) as workspaces:
             with page_reading():
