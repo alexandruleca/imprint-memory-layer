@@ -667,6 +667,8 @@ SETTINGS: list[Setting] = [
             "Cursor CLI's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.opencode.command",    "IMPRINT_DISPATCH_OPENCODE_COMMAND",    "", str,
             "OpenCode's binary for Dispatched sessions when it is neither on PATH nor in its installer's folder"),
+    Setting("dispatch.grok.command",        "IMPRINT_DISPATCH_GROK_COMMAND",        "", str,
+            "Grok's binary for Dispatched sessions when it is neither on PATH nor in its installer's folder"),
     Setting("dispatch.default_client",      "IMPRINT_DISPATCH_DEFAULT_CLIENT",      "", str,
             "The client every Task assigned to none goes to; empty: the allowed clients in turn"),
     Setting("dispatch.excluded_clients",    "IMPRINT_DISPATCH_EXCLUDED_CLIENTS",    "", str,

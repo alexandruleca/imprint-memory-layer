@@ -653,7 +653,7 @@ class CursorCase(ClientsCase):
 
 class CursorDetectionTests(CursorCase):
     def test_the_clients_come_in_the_order_they_were_added(self):
-        self.assertEqual(list(runners.RUNNERS), ['claude-code', 'codex', 'cursor', 'opencode'])
+        self.assertEqual(list(runners.RUNNERS), ['claude-code', 'codex', 'cursor', 'opencode', 'grok'])
         found = self.cursor_found()
         self.assertTrue(found['available'], found)
         self.assertEqual(found['label'], 'Cursor CLI')

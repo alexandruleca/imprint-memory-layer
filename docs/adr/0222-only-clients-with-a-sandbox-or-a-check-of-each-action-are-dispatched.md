@@ -14,6 +14,7 @@ description: The Dispatcher starts a client only through a one-shot mode with an
   - [ADR 0448](0448-a-client-without-a-full-sandbox-runs-inside-istaryos.md) — its rejected alternative of Istaryo's own sandbox: there is one on Linux and in WSL, and a client without a full sandbox can be eligible inside it
   - [ADR 0449](0449-istaryo-starts-grok-and-opencode-only-where-its-sandbox-holds.md) — its list of clients that are never started: OpenCode leaves it once its runner is in, and starts only inside Istaryo's own sandbox
   - [ADR 0455](0455-dispatched-opencode-works-on-copies-with-a-model-the-person-set.md) — its "Runners" and that list: OpenCode has a runner, and its command line is refused without Istaryo's sandbox or without `--standalone`
+  - [ADR 0463](0463-dispatched-grok-has-a-home-of-its-own-and-borrows-the-sign-in.md) — its "Runners" and refused flags: Grok has a runner inside Istaryo's sandbox; `--always-approve` and `--sandbox off` refused for every runner
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher), [ADR 0053](0053-connect-clients-without-touching-the-runtime.md) (the client table), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (sessions and claim tokens)
 
 ## Context

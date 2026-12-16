@@ -364,7 +364,7 @@ class DispatchCase(unittest.TestCase):
         self.record = self.root / 'record.json'
         (self.root / 'bin').mkdir()
         fake = executable(self.root / 'bin' / 'claude', FAKE_CLAUDE.format(python=sys.executable, repo=str(REPO)))
-        # A Cursor CLI or OpenCode installed on the machine running the tests is never found: their tests write a fake.
+        # A Cursor CLI, OpenCode or Grok installed on the machine running the tests is never found: their tests write a fake.
         # The temp-space gate (ADR 0325) is off unless a test switches it on: a nearly full
         # disk on the machine running the tests must not hold every Dispatcher test.
         from imprint.dispatch import run_temp
@@ -375,6 +375,7 @@ class DispatchCase(unittest.TestCase):
                                       'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': str(fake), 'HOME': str(self.home),
                                       'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'bin' / 'no-cursor'),
                                       'IMPRINT_DISPATCH_OPENCODE_COMMAND': str(self.root / 'bin' / 'no-opencode'),
+                                      'IMPRINT_DISPATCH_GROK_COMMAND': str(self.root / 'bin' / 'no-grok'),
                                       'USERPROFILE': str(self.home), 'FAKE_RECORD': str(self.record),
                                       'FAKE_MODE': 'review'})
         env.start()
