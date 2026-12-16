@@ -109,7 +109,7 @@ See [ADR 0470](adr/0470-a-canvas-keeps-a-board-and-an-html-file-per-screen.md).
 
 ### Looking at a canvas
 
-The dashboard shows one page of the canvas as a board, with its screens and notes at their places and a list of every page and screen beside it ([ADR 0482](adr/0482-the-dashboard-draws-a-canvas-and-runs-the-screens-in-view.md)).
+The dashboard shows one page of the canvas as a board, with its screens and notes at their places and a list of every page and screen beside it ([ADR 0487](adr/0487-the-dashboard-draws-a-canvas-and-runs-the-screens-in-view.md)).
 It starts with the whole page in view.
 
 - **Move around.** Drag the board, scroll, or swipe with two fingers on a trackpad.

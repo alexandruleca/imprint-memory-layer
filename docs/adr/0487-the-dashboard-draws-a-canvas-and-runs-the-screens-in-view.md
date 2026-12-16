@@ -1,5 +1,5 @@
 ---
-title: ADR 0482 — The dashboard draws a canvas and runs the screens in view
+title: ADR 0487 — The dashboard draws a canvas and runs the screens in view
 description: The dashboard draws a canvas's board itself beside a list of its pages and screens, gives each screen a sandboxed frame of its own, and runs only the screens in or near the view.
 ---
 
