@@ -12,7 +12,7 @@ never another Task's branch ([ADR 0268](../adr/0268-new-task-branches-start-from
 
 See [branches, base merges and worktrees](worktrees.md) for how a session starts from its base.
 
-With Mend on, a due symptom starts a [mending](../tasks.md#mending) before other Dispatched session starts in the pass, except right after a mending whose claim did not reach a paired device ([ADR 0449](../adr/0449-after-a-claim-hold-the-other-kinds-of-start-go-first.md)).
+With Mend on, a due symptom starts a [mending](../tasks.md#mending) before other Dispatched session starts in the pass, except right after a mending whose claim did not reach a paired device ([ADR 0452](../adr/0452-after-a-claim-hold-the-other-kinds-of-start-go-first.md)).
 
 ## Features and follow-ups
 

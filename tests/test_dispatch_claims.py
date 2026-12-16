@@ -299,7 +299,7 @@ class BeforeStartingTests(DispatchCase):
 
 
 class LinkedDeviceTests(DispatchCase):
-    """bedrock has a live link with this device, and its syncs fail (ADR 0448)."""
+    """bedrock has a live link with this device, and its syncs fail (ADR 0451)."""
 
     def setUp(self):
         super().setUp()

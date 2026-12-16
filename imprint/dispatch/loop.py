@@ -386,7 +386,7 @@ class Dispatcher:
             for row in store.list_pass_overs()
         }
         # workspace -> the kinds of start whose claim last did not reach a paired device, and those
-        # this pass leaves out because of it: the others go first, once (ADR 0449).
+        # this pass leaves out because of it: the others go first, once (ADR 0452).
         self._waited: dict[str, set[str]] = {}
         self._skip: dict[str, set[str]] = {}
         self._stopping, self._wake = threading.Event(), threading.Event()
