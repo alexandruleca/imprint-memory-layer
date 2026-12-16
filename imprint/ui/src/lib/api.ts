@@ -2325,7 +2325,8 @@ const write = (method: "POST" | "PATCH", words: unknown): RequestInit => {
   const body = JSON.stringify(words);
   return { method, body, keepalive: new Blob([body]).size < SENT_ON };
 };
-export const createNote = (workspace: string, note: { title: string; body: string; project?: string }) =>
+/** The same id on a retry returns the Note as it is now. */
+export const createNote = (workspace: string, note: { id: string; title: string; body: string; project?: string }) =>
   fetchAPI<Note>(notesPath(workspace), write("POST", note));
 /** Save what changed on `revision`; refused with the code `changed` when that is no longer the latest.
  * `done`: the person left the note. `keep`: the text this replaces stays as a version. */

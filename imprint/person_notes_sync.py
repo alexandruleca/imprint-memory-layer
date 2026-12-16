@@ -235,6 +235,7 @@ def _store(conn, held, note: dict, stamp: float) -> None:
               'summary': note['summary'], 'summary_at': note['summary_at'],
               'summary_of': revision if note['summary_current'] else 0, 'revision': revision,
               'indexed': 0 if held is None or retitled else held['indexed'], 'index_at': now,
+              'gone_at': None if edited or retitled else held['gone_at'],
               'renewed': held['renewed'] + int(retitled) if held is not None else 0,
               'fullest': '' if edited else held['fullest'],
               'settled': held['settled'] if held is not None else 0,

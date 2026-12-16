@@ -63,11 +63,11 @@ async def list_notes(view: str = 'active', query: str = '', project: str = '', l
 @router.post('')
 async def create(request: Request, workspace: str | None = None):
     try:
-        body = await _body(request, 'title', 'body', 'project')
+        body = await _body(request, 'id', 'title', 'body', 'project')
     except notes.NoteError as error:
         return _refused(error)
     return await _answer(notes.create, body.get('body', ''), body.get('title', ''), project=body.get('project') or None,
-                         workspace=workspace)
+                         note_id=body.get('id'), workspace=workspace)
 
 
 @router.get('/{note_id}')
