@@ -117,3 +117,30 @@ def read(version: dict, workspace: str) -> dict:
     if version['entry'] != ENTRY or ENTRY not in files:
         raise ValueError(f'A canvas needs {ENTRY} as its entry.')
     return parse(get_file(workspace, files[ENTRY]['sha256']), files)
+
+
+def broken_links(screen: dict, version: dict, workspace: str) -> list:
+    """Check the saved markup for an agent, without running a screen's scripts."""
+    if not screen.get('links'):
+        return []
+
+    from bs4 import BeautifulSoup
+    from soupsieve import SelectorSyntaxError
+
+    from .store import get_file
+
+    file = next(item for item in version['files'] if item['path'] == screen['file'])
+    try:
+        page = get_file(workspace, file['sha256']).decode('utf-8', errors='replace')
+    except LookupError:  # The board arrived before the screen on this device.
+        return []
+    soup = BeautifulSoup(page, 'html.parser')
+    missing = []
+    for link in screen['links']:
+        try:
+            if soup.select_one(link['selector']) is not None:
+                continue
+        except (SelectorSyntaxError, NotImplementedError, RecursionError, ValueError, OverflowError):
+            pass  # An invalid or unsupported selector cannot be matched either.
+        missing.append(link)
+    return missing

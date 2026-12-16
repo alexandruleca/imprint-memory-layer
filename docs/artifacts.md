@@ -92,7 +92,8 @@ The first screen has a button with the id `buy`.
   Screen `width` and `height` are whole numbers from 1 to 32,768 pixels.
 - Optional `start` names a screen id and defaults to the first screen.
   Each link has a CSS `selector` of up to 1,024 characters and a `to` screen id.
-  Publication checks the destination. Only a running screen can tell whether the selector matches an element.
+  Publication checks the destination.
+  The dashboard checks selectors on [running screens](#playing-a-prototype).
 - The optional `notes` array uses the fields shown above.
   The plain `text` of a note can contain up to 20,000 characters.
   Notes are part of the design and travel with it.
@@ -138,6 +139,23 @@ Each runs in a sandbox of its own, where it can read neither the dashboard nor a
 
 A new Version keeps your page, position, picked screen and open screen while they still exist.
 [Full screen](#the-artifacts-page) hides the list until you press **Screens**.
+
+### Playing a prototype
+
+Press **Play** to try the picked screen at its real size.
+With no selection, Play begins at `start` or the first screen.
+Click a linked element or focus it and press Enter or Space to open the destination.
+Other elements still respond as the page defines them.
+**Back** reloads the previous screen, **Restart** reloads the screen you began on and **Exit** or Escape returns to your view of the board.
+Each visit loads the screen afresh.
+
+Use **Link arrows** to hide or show connections.
+A short outgoing arrow leads to another page.
+A dashed red arrow and a broken link count flag a selector that matches nothing on a running screen.
+Open the count to see the screen, selector and destination.
+`artifacts(action="get", artifact="…")` checks the saved HTML without running scripts.
+An element created by JavaScript or a selector specific to the browser may therefore appear missing to the agent.
+See [ADR 0488](adr/0488-the-dashboard-follows-a-prototype-link-by-screen-id.md).
 
 Comments on a canvas are for the whole Artifact for now.
 A [Public link](#public-links) to a canvas still shows the board's JSON source, and **Present** is not offered.

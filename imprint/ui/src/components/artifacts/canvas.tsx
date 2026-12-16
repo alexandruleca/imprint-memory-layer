@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minus, PanelLeft, Plus, Scan } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minus, PanelLeft, Play, Plus, Scan, Waypoints } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getArtifactText, type ArtifactVersion } from "@/lib/api";
 import {
@@ -9,13 +9,14 @@ import {
 } from "@/lib/canvas-board";
 import { useNear } from "@/lib/use-near";
 import { cn } from "@/lib/utils";
+import { LinkedFrame, LinkArrows, Prototype, type Missing } from "./canvas-play";
 import { Pill } from "./stage";
 
 /** Where the person is on a canvas. The viewer keeps it, so it outlives the Version shown. */
 export type CanvasPlace = { page: string; view: View | null; screen: string | null; alone: boolean; list: boolean };
 type Point = { x: number; y: number };
 type StageProps = {
-  artifact: string; version: ArtifactVersion; workspace?: string; sandbox: string; full: boolean; placeRef: RefObject<CanvasPlace | null>;
+  artifact: string; version: ArtifactVersion; workspace?: string; sandbox: string; full: boolean; onPlaying: (active: boolean) => void; placeRef: RefObject<CanvasPlace | null>;
 };
 /** A screen that stops running has to be this much further away than one that starts, so the edge of the view does not flicker. */
 const LINGER = 400;
@@ -256,10 +257,31 @@ function placeOn(board: Board, last: CanvasPlace | null): CanvasPlace {
   return { page, view: last?.page === page ? last.view : null, screen: screen?.id ?? null, alone: !!screen && !!last?.alone, list: last?.list ?? true };
 }
 
-function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps & { board: Board; start: CanvasPlace }) {
+function Canvas({ board, start, version, sandbox, full, placeRef, onPlaying }: StageProps & { board: Board; start: CanvasPlace }) {
   const pages = pagesOf(board);
   const [at, setAt] = useState(start);
   const { page } = at;
+  const [play, setPlay] = useState<Screen | null>(null);
+  const [arrows, setArrows] = useState(true);
+  const [missing, setMissing] = useState<Missing>(new Map());
+  const check = useCallback((screen: Screen, indices: number[]) => {
+    setMissing((was) => {
+      if (!indices.length && !was.has(screen.id)) return was;
+      const next = new Map(was);
+      if (indices.length) next.set(screen.id, indices);
+      else next.delete(screen.id);
+      return next;
+    });
+  }, []);
+  const broken = board.screens.flatMap((s) => (missing.get(s.id) ?? []).map((i) => {
+    const link = s.links![i];
+    return `${s.title} · ${link.selector} → ${link.to}`;
+  }));
+  useLayoutEffect(() => {
+    if (!play) return;
+    onPlaying(true);
+    return () => onPlaying(false);
+  }, [play, onPlaying]);
   const keepView = useCallback((view: View) => { if (placeRef.current) placeRef.current.view = view; }, [placeRef]);
   // Full screen leaves the room to the board; its list is one press away.
   const [listed, setListed] = useState(false);
@@ -301,6 +323,10 @@ function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps &
     setAt((now) => ({ ...now, alone: false }));
     requestAnimationFrame(() => box.current?.focus({ preventScroll: true }));
   };
+  const exitPlay = () => {
+    setPlay(null);
+    requestAnimationFrame(() => box.current?.focus({ preventScroll: true }));
+  };
   const turn = (name: string | undefined) => { if (name) setAt((now) => ({ ...now, page: name, screen: null, alone: false })); };
   /** A screen picked in the list comes into view; the board shows its page first when it is on another one. */
   const coming = useRef<Screen | null>(null);
@@ -322,6 +348,10 @@ function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps &
 
   const onKeys = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (play) {
+      if (event.key === "Escape") { event.preventDefault(); exitPlay(); }
+      return;
+    }
     if (event.key === "Escape") {
       // The Escape that left full screen gets here too, once it has.
       if (alone && !full && event.timeStamp > ended.current) close();
@@ -340,11 +370,33 @@ function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps &
   };
 
   return (
-    <div ref={root} className="@container size-full" onKeyDown={onKeys}>
-      <div className="flex size-full flex-col @3xl:flex-row">
+    <div ref={root} className="@container relative size-full" onKeyDown={onKeys}>
+      {play && <Prototype board={board} first={play} view={version.view!} sandbox={sandbox} full={full} onExit={exitPlay} onCheck={check} />}
+      <div inert={!!play} className={cn("flex size-full flex-col @3xl:flex-row", play && "invisible")}>
         {list && <ScreenList board={board} page={page} picked={picked} src={src} sandbox={sandbox} onPage={turn} onPick={choose} />}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative min-h-0 flex-1">
+            {!alone && (
+              <div className={cn("absolute right-2 z-20 flex items-start gap-1", full ? "top-16" : "top-2")}>
+                {broken.length > 0 && (
+                  <details className="relative rounded-xl border bg-background px-3 py-2 text-xs shadow-sm">
+                    <summary className="cursor-pointer text-destructive">{broken.length} broken {broken.length === 1 ? "link" : "links"}</summary>
+                    <ul className="absolute top-full left-0 mt-1 max-h-40 w-52 space-y-2 overflow-auto rounded-lg border bg-background p-3 break-words shadow">
+                      {broken.map((label, index) => <li key={index}>{label}</li>)}
+                    </ul>
+                  </details>
+                )}
+                <Pill>
+                  {board.screens.some((s) => s.links?.length) && (
+                    <Button size="icon-sm" variant={arrows ? "secondary" : "ghost"} aria-label="Link arrows" title="Link arrows" aria-pressed={arrows}
+                      className="rounded-full" onClick={() => setArrows(!arrows)}><Waypoints /></Button>
+                  )}
+                  <Button size="sm" className="rounded-full" onClick={() => setPlay(picked ?? board.screens.find((s) => s.id === board.start) ?? board.screens[0])}>
+                    <Play /> Play
+                  </Button>
+                </Pill>
+              </div>
+            )}
             {alone && <Alone screen={alone} src={src(alone)} sandbox={sandbox} />}
             <div ref={box} hidden={!!alone} tabIndex={0} role="group" aria-label={`Board: ${page}`} aria-describedby={help}
               onPointerDown={pointers.onPointerDown} onPointerMove={pointers.onPointerMove} onPointerUp={pointers.onPointerUp} onPointerCancel={pointers.onPointerCancel}
@@ -354,6 +406,7 @@ function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps &
                 Arrow keys move the board, plus and minus zoom, 0 shows the whole page, Page Up and Page Down change pages, and Enter opens the picked screen.
               </p>
               <div ref={world} className="absolute top-0 left-0 origin-top-left">
+                {arrows && <LinkArrows board={board} page={page} missing={missing} />}
                 {onPage.map((s) => {
                   const runs = running.includes(s.id);
                   return (
@@ -369,7 +422,8 @@ function Canvas({ board, start, version, sandbox, full, placeRef }: StageProps &
                           boxShadow: "0 0 0 calc(1px / var(--k)) var(--border), 0 calc(6px / var(--k)) calc(22px / var(--k)) calc(-6px / var(--k)) rgb(0 0 0 / .25)",
                           outline: s === picked ? "calc(2.5px / var(--k)) solid #0284c7" : undefined, outlineOffset: "calc(4px / var(--k))",
                         }}>
-                        {runs && <iframe title={s.title} tabIndex={-1} sandbox={sandbox} referrerPolicy="no-referrer" src={src(s)} className="block size-full" />}
+                        {runs && (s.links?.length ? <LinkedFrame screen={s} src={src(s)} sandbox={sandbox} onCheck={check} /> :
+                          <iframe title={s.title} tabIndex={-1} sandbox={sandbox} referrerPolicy="no-referrer" src={src(s)} className="block size-full" />)}
                       </div>
                       {s === picked && (
                         <div className="absolute top-full left-1/2 z-10 origin-top" style={{ transform: "translateX(-50%) scale(calc(1 / var(--k))) translateY(12px)" }}
