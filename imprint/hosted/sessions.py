@@ -192,7 +192,7 @@ class Session:
             raise LookupError(reason)
         found = clients.binary(self.client, distro)
         self.place = place
-        if self.client.own_folder:   # recorded first: whatever ends this, the folder is found and put away
+        if self.client.confined:   # recorded first: whatever ends this, the folder is found and put away
             self.own_folder = 'open'
             _write(folder() / f'{self.id}.json', self.meta())
         self.started = self.client.start(found, place, session_id=self.id, model=self.model, task=bool(self.task), again=self.load_id)

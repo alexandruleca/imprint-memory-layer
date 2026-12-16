@@ -277,5 +277,5 @@ class OpenCode(Inside):
         return True
 
 
-GROK = Grok('grok', 'Grok', runners.GROK, modes=MODES, always_ends=True, own_folder=True)
-OPENCODE = OpenCode('opencode', 'OpenCode', runners.OPENCODE, modes=('agent', 'plan'), always_ends=True, own_folder=True)
+GROK = Grok('grok', 'Grok', runners.GROK, modes=MODES, always_ends=True, confined=True)
+OPENCODE = OpenCode('opencode', 'OpenCode', runners.OPENCODE, modes=('agent', 'plan'), always_ends=True, confined=True)

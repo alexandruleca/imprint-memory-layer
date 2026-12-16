@@ -71,8 +71,8 @@ class HostedClient:
     quiet: tuple[str, ...] = ()
     # Whether an "always" it offers ends with the session; Cursor's goes into an allowlist every session reads.
     always_ends: bool = False
-    # Whether a session works in a folder of its own, which has to be put away when it ends.
-    own_folder: bool = False
+    # Whether it only runs inside Istaryo's sandbox, in a folder of its own that has to be put away when it ends.
+    confined: bool = False
 
     @property
     def hosted(self) -> str:
@@ -281,11 +281,11 @@ def models(client: HostedClient, distro: str | None) -> list[dict]:
 
 def found_at(distro: str | None) -> list[dict]:
     """The clients the start form offers at a place: those whose binary is
-    there, each with its modes, what it says of its confinement, and why it
-    cannot run there, if it cannot. ``missing`` ones only say why."""
+    there, each with its modes, what it says of its confinement (``sandbox``:
+    it only runs inside Istaryo's), and why it cannot run there, if it cannot. ``missing`` ones only say why."""
     def look(client: HostedClient) -> dict:
         shown = {'client': client.client, 'label': client.label, 'modes': list(client.modes), 'notice': client.form_notice(),
-                 'available': False, 'missing': False, 'reason': client.unsupported(distro)}
+                 'sandbox': client.confined, 'available': False, 'missing': False, 'reason': client.unsupported(distro)}
         try:
             binary(client, distro)
         except LookupError as error:

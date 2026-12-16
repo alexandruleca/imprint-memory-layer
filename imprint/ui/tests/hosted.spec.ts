@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { base } from './ui-fixtures';
 
-// Hosted Cursor sessions (ADR 0278): New Cursor session on Live starts one,
-// its panel shows Imprint's own record of it, answers its permission requests
+// Hosted sessions (ADRs 0278, 0464): New session on Live starts one of the
+// clients found for the project, its panel shows Istaryo's own record of it, answers its permission requests
 // and sends messages, which wait while a turn runs unless sent now.
 
 const now = Date.now() / 1000;
@@ -29,6 +29,9 @@ const question = { ...prompt, id: 'q1', kind: 'question', tool: 'Question', desc
     { question: 'Which extras?', header: '', multi: true,
       options: [{ label: 'Redis', description: '' }, { label: 'Search', description: '' }, { label: 'Queue', description: '' }] }] };
 
+/** The fields of a session that say whose it is. */
+const as = (c: Client) => ({ client: c.client, label: c.label, sandbox: c.sandbox, notice: c.notice });
+
 const entries = [
   { kind: 'prompt', id: 'p1', n: 1, at: now - 50, text: 'Fix the tax rounding' },
   { kind: 'reply', id: 'r2', n: 2, at: now - 40, text: 'Running the **tests** first.' },
@@ -37,11 +40,24 @@ const entries = [
   { kind: 'permission', id: 'a5', n: 5, at: now - 20, text: 'You chose Allow once', detail: 'ls', decision: 'allowed', call: 't3' },
 ];
 
+type Client = { client: string; label: string; modes: string[]; notice: string; sandbox: boolean; available: boolean; missing: boolean;
+  reason: string | null };
+const CURSOR: Client = { client: 'cursor', label: 'Cursor CLI', modes: ['agent', 'plan', 'ask'], sandbox: false, available: true, missing: false,
+  notice: 'No sandbox: commands outside your allowlist ask you', reason: null };
+const INSIDE = "In Istaryo's sandbox: writes only in this project; your keys, sign-ins and other folders are out of reach, the network is not; "
+  + 'of your MCP servers only Istaryo runs';
+const GROK: Client = { ...CURSOR, client: 'grok', label: 'Grok', sandbox: true, notice: INSIDE };
+const OPENCODE: Client = { ...CURSOR, client: 'opencode', label: 'OpenCode', modes: ['agent', 'plan'], sandbox: true, notice: INSIDE };
+const absent = (client: Client): Client => ({ ...client, available: false, missing: true,
+  reason: `${client.label} was not found in Ubuntu-26.04` });
+
 async function mockHosted(page: Page, {
-  running = 0, max = 4, existing = null as Record<string, unknown> | null, holdMessages,
-}: { running?: number; max?: number; existing?: Record<string, unknown> | null; holdMessages?: Promise<void> } = {}) {
+  running = 0, max = 4, existing = null as Record<string, unknown> | null, holdMessages, clients = [CURSOR], offers = {}, holdStart, refusal,
+}: { running?: number; max?: number; existing?: Record<string, unknown> | null; holdMessages?: Promise<void>; clients?: Client[];
+  offers?: Record<string, unknown>; holdStart?: Promise<void>; refusal?: string } = {}) {
   const asked: { method: string; path: string; body: unknown }[] = [];
   let started = false;
+  let startedAs = CURSOR;
   let answered = false;
   // A session started on a Task (ADR 0297) has no title of Cursor's yet: it goes by its Task.
   let onTask: { id: string; title: string } | null = null;
@@ -56,7 +72,7 @@ async function mockHosted(page: Page, {
     const pending = answered ? undefined : (existing?.prompts as (typeof prompt | typeof question)[] | undefined)?.[0];
     const label = pending?.kind === 'question' ? 'Asks you to choose' : 'Asks your permission';
     const agents = existing ? [{
-      id: 'h1', client: 'cursor-hosted', hosted: true, directory: '/home/alex/code/shop', project: 'shop',
+      id: 'h1', client: `${existing.client ?? 'cursor'}-hosted`, hosted: true, directory: '/home/alex/code/shop', project: 'shop',
       started_at: now - 60, last_seen: now, state: pending ? 'needs_answer' : 'working', task: null,
       actions: [], tokens: null, transcript: true, prompts: pending ? [pending] : [],
       activity: { kind: 'thinking', label: pending ? label : 'Working', since: now - 3, prompt: pending },
@@ -71,9 +87,12 @@ async function mockHosted(page: Page, {
     asked.push({ method: request.method(), path: url.pathname + url.search, body });
     const path = url.pathname;
     if (path === '/api/agents/hosted' && request.method() === 'POST') {
+      await holdStart;
+      if (refusal) return route.fulfill({ status: 409, json: { error: refusal } });
       started = true;
+      startedAs = clients.find(c => c.client === body.client) ?? CURSOR;
       if (body.task) onTask = { id: body.task, title: 'Fix the tax rounding' };
-      return route.fulfill({ json: { session: session({ state: 'starting', title: null, task: onTask,
+      return route.fulfill({ json: { session: session({ ...as(startedAs), state: 'starting', title: null, task: onTask,
         queue: [{ id: 'q1', text: body.text || 'The Task', sent_at: now }] }) } });
     }
     if (path === '/api/agents/hosted') {
@@ -93,12 +112,15 @@ async function mockHosted(page: Page, {
         { project: 'site', path: 'C:\\code\\site', distro: null, cwd: 'C:\\code\\site', available: false,
           reason: 'Cursor CLI sessions run inside WSL on Windows' }] } });
     }
+    if (path.endsWith('/clients')) return route.fulfill({ json: { clients } });
     if (path.endsWith('/models')) {
+      const offer = offers[url.searchParams.get('client') ?? 'cursor'];
+      if (offer) return route.fulfill({ json: offer });
       return route.fulfill({ json: { models: [{ id: 'auto', name: 'Auto', current: true }, { id: 'gpt-5.2', name: 'GPT-5.2', current: false }] } });
     }
     if (path.endsWith('/conversation')) {
       const after = Number(url.searchParams.get('after') ?? '0');
-      const shown = session({ prompts: answered ? [] : [prompt], queue: answered ? [{ id: 'q2', text: 'Then run the linter', sent_at: now }] : [],
+      const shown = session({ ...as(startedAs), prompts: answered ? [] : [prompt], queue: answered ? [{ id: 'q2', text: 'Then run the linter', sent_at: now }] : [],
         ...(onTask ? { task: onTask, title: null } : {}) });
       return route.fulfill({ json: { session: shown, entries: after ? [] : entries, version: 5 } });
     }
@@ -113,15 +135,15 @@ async function mockHosted(page: Page, {
 }
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px: New Cursor session starts one and its panel answers, queues and stops (ADR 0278)`, async ({ page }) => {
+  test(`at ${width}px: New session starts one and its panel answers, queues and stops (ADR 0278)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
     const firstSend = Promise.withResolvers<void>();
     const asked = await mockHosted(page, { holdMessages: firstSend.promise });
     await page.goto('/agents/#live');
-    const strip = page.getByRole('region', { name: 'Hosted Cursor sessions' });
-    await strip.getByRole('button', { name: 'New Cursor session' }).click();
-    const form = page.getByRole('dialog', { name: 'New Cursor session' });
+    const strip = page.getByRole('region', { name: 'Hosted sessions' });
+    await strip.getByRole('button', { name: 'New session' }).click();
+    const form = page.getByRole('dialog', { name: 'New session' });
     await expect(form.getByRole('combobox', { name: 'Project' })).toContainText('shop');
     await expect(form.getByText('Runs in WSL Ubuntu-26.04, in /home/alex/code/shop')).toBeVisible();
     await expect(form.getByTestId('no-sandbox')).toHaveText('No sandbox: commands outside your allowlist ask you');
@@ -134,7 +156,7 @@ for (const width of [1280, 390]) {
     await form.getByLabel('First message').fill('Fix the tax rounding');
     await start.click();
     await expect.poll(() => asked.find(a => a.method === 'POST' && a.path === '/api/agents/hosted')?.body)
-      .toEqual({ project: 'shop', text: 'Fix the tax rounding', model: 'gpt-5.2', mode: 'plan' });
+      .toEqual({ project: 'shop', client: 'cursor', text: 'Fix the tax rounding', model: 'gpt-5.2', mode: 'plan' });
 
     // The panel opens on the new session: Imprint's record, tool calls folded with their results.
     const panel = page.getByRole('dialog', { name: 'Fix the tax rounding' });
@@ -189,8 +211,8 @@ test('the start form says when agents.hosted_max is reached and starts nothing',
   await base(page, { mode: 'advanced', tutorials: false });
   const asked = await mockHosted(page, { running: 2, max: 2 });
   await page.goto('/agents/#live');
-  await page.getByRole('button', { name: 'New Cursor session' }).click();
-  const form = page.getByRole('dialog', { name: 'New Cursor session' });
+  await page.getByRole('button', { name: 'New session' }).click();
+  const form = page.getByRole('dialog', { name: 'New session' });
   await expect(form.getByTestId('hosted-full')).toContainText('2 of 2 hosted sessions are running');
   await form.getByLabel('First message').fill('Hello');
   await expect(form.getByRole('button', { name: 'Start' })).toBeDisabled();
@@ -251,7 +273,7 @@ test('Skip leaves a hosted session\'s questions unanswered', async ({ page }) =>
   await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/q1/answer')?.body).toEqual({ decision: 'skip' });
 });
 
-// ── Work on this in Cursor (ADR 0297) and the simple dashboard's New Cursor session ──
+// ── Work on this in Cursor (ADR 0297) and the simple dashboard's New session ──
 
 type BoardTask = Record<string, unknown> & { id: string; title: string; status: string };
 
@@ -371,29 +393,150 @@ test("the Task's drawer offers it too, and a project without a folder here canno
 });
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px: the simple dashboard's Tasks page offers New Cursor session with the same panel (ADR 0297)`, async ({ page }) => {
+  test(`at ${width}px: the simple dashboard's Tasks page offers New session with the same panel (ADR 0297)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'simple', tutorials: false });
     const asked = await mockHosted(page);
     await page.goto('/agents/');
     await expect(page.getByRole('heading', { name: 'Live', level: 1 })).toBeVisible();
-    const strip = page.getByRole('region', { name: 'Hosted Cursor sessions' });
-    await strip.getByRole('button', { name: 'New Cursor session' }).click();
-    const form = page.getByRole('dialog', { name: 'New Cursor session' });
+    const strip = page.getByRole('region', { name: 'Hosted sessions' });
+    await strip.getByRole('button', { name: 'New session' }).click();
+    const form = page.getByRole('dialog', { name: 'New session' });
     await expect(form.getByRole('combobox', { name: 'Project' })).toContainText('shop');
     await expect(form.getByTestId('no-sandbox')).toBeVisible();
     await form.getByLabel('First message').fill('Fix the tax rounding');
     await form.getByRole('button', { name: 'Start' }).click();
     await expect.poll(() => asked.find(a => a.method === 'POST' && a.path === '/api/agents/hosted')?.body)
-      .toEqual({ project: 'shop', text: 'Fix the tax rounding', model: null, mode: 'agent' });
+      .toEqual({ project: 'shop', client: 'cursor', text: 'Fix the tax rounding', model: null, mode: 'agent' });
     const panel = page.getByRole('dialog', { name: 'Fix the tax rounding' });
     await expect(panel.getByRole('log', { name: 'Conversation with Fix the tax rounding' }).getByRole('article', { name: 'Reply' }))
       .toContainText('Running the tests first.');
     await expect(panel.getByLabel('Message to Cursor')).toBeVisible();
     await page.keyboard.press('Escape');
     // Running hosted sessions are Live cards (ADR 0283), not a list under this strip.
-    await expect(strip.getByRole('button', { name: 'New Cursor session' })).toBeVisible();
+    await expect(strip.getByRole('button', { name: 'New session' })).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
   });
 }
+
+// ── The clients a session can be started in (ADR 0464) ──
+
+for (const width of [1280, 360]) {
+  const open = async (page: Page, mocks: Parameters<typeof mockHosted>[1]) => {
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode: 'advanced', tutorials: false });
+    const asked = await mockHosted(page, mocks);
+    await page.goto('/agents/#live');
+    await page.getByRole('region', { name: 'Hosted sessions' }).getByRole('button', { name: 'New session' }).click();
+    return { asked, form: page.getByRole('dialog', { name: 'New session' }) };
+  };
+  const fits = async (page: Page, form: ReturnType<Page['getByRole']>) => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await form.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+  };
+
+  test(`at ${width}px: with one client found the form names it and asks nothing`, async ({ page }) => {
+    const { asked, form } = await open(page, { clients: [absent(CURSOR), GROK, absent(OPENCODE)],
+      offers: { grok: { models: [{ id: 'grok-5', name: 'grok-5', current: true }], choice: false, reason: null } } });
+    await expect(form.getByTestId('hosted-client')).toHaveText('Grok');
+    await expect(form.getByRole('group', { name: 'Agent' })).toHaveCount(0);
+    await expect(form.getByText('was not found')).toHaveCount(0);
+    await expect(form.getByTestId('in-sandbox')).toHaveText(INSIDE);
+    await expect(form.getByTestId('no-sandbox')).toHaveCount(0);
+    await expect(form.getByRole('combobox', { name: 'Model' })).toContainText("Grok's default");
+    await form.getByLabel('First message').fill('Fix the tax rounding');
+    await fits(page, form);
+    await form.getByRole('button', { name: 'Start' }).click();
+    await expect.poll(() => asked.find(a => a.method === 'POST')?.body)
+      .toEqual({ project: 'shop', client: 'grok', text: 'Fix the tax rounding', model: null, mode: 'agent' });
+    const panel = page.getByRole('dialog', { name: 'Fix the tax rounding' });
+    await expect(panel.getByTestId('in-sandbox')).toBeVisible();
+    await expect(panel.getByLabel('Message to Grok')).toBeVisible();
+    expect(asked.some(a => a.path.includes('/models') && !a.path.includes('client=grok'))).toBe(false);
+  });
+
+  test(`at ${width}px: with two clients the choice changes the modes, the models and the notice`, async ({ page }) => {
+    const { asked, form } = await open(page, { clients: [CURSOR, absent(GROK), OPENCODE],
+      offers: { opencode: { models: [{ id: 'basalt/large', name: 'basalt/large', current: false }], choice: true, reason: null } } });
+    const agents = form.getByRole('group', { name: 'Agent' });
+    await expect(agents.getByRole('button')).toHaveText(['Cursor', 'OpenCode']);
+    await expect(agents.getByRole('button', { name: 'Cursor' })).toHaveAttribute('aria-pressed', 'true');
+    const modes = form.getByRole('group', { name: 'Mode' });
+    await modes.getByRole('button', { name: 'Ask' }).click();
+    await form.getByRole('combobox', { name: 'Model' }).click();
+    await page.getByRole('option', { name: 'GPT-5.2' }).click();
+
+    await agents.getByRole('button', { name: 'OpenCode' }).click();
+    // OpenCode has no Ask mode and none of Cursor's models: both choices start again.
+    await expect(modes.getByRole('button')).toHaveText(['Agent', 'Plan']);
+    await expect(modes.getByRole('button', { name: 'Agent' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(form.getByTestId('in-sandbox')).toBeVisible();
+    await form.getByLabel('First message').fill('Fix the tax rounding');
+    // It names no model of its own, so one has to be chosen.
+    const model = form.getByRole('combobox', { name: 'Model' });
+    await expect(model).toContainText('Choose a model');
+    await expect(form.getByRole('button', { name: 'Start' })).toBeDisabled();
+    await model.click();
+    await page.getByRole('option', { name: 'basalt/large' }).click();
+    await fits(page, form);
+    await form.getByRole('button', { name: 'Start' }).click();
+    await expect.poll(() => asked.find(a => a.method === 'POST')?.body)
+      .toEqual({ project: 'shop', client: 'opencode', text: 'Fix the tax rounding', model: 'basalt/large', mode: 'agent' });
+  });
+
+  test(`at ${width}px: with three clients, one that cannot run here is off and says why`, async ({ page }) => {
+    const hold = Promise.withResolvers<void>();
+    const why = 'OpenCode cannot be started from here: Landlock is not available in this kernel';
+    const { asked, form } = await open(page, { clients: [CURSOR, GROK, { ...OPENCODE, available: false, reason: why }],
+      holdStart: hold.promise, refusal: 'Grok is not signed in: run `grok login` in its terminal' });
+    const agents = form.getByRole('group', { name: 'Agent' });
+    await expect(agents.getByRole('button')).toHaveText(['Cursor', 'Grok', 'OpenCode']);
+    await expect(agents.getByRole('button', { name: 'OpenCode' })).toBeDisabled();
+    await expect(form.getByText(why)).toBeVisible();
+    await agents.getByRole('button', { name: 'Grok' }).click();
+    await form.getByLabel('First message').fill('Fix the tax rounding');
+    await fits(page, form);
+    await form.getByRole('button', { name: 'Start' }).click();
+    // It takes a while to prepare, and a start that fails leaves what was typed.
+    await expect(form.getByRole('status').filter({ hasText: 'Preparing Grok' })).toBeVisible();
+    hold.resolve();
+    await expect(page.getByText('Grok is not signed in: run `grok login` in its terminal')).toBeVisible();
+    await expect(form.getByLabel('First message')).toHaveValue('Fix the tax rounding');
+    expect(asked.filter(a => a.method === 'POST')).toHaveLength(1);
+  });
+}
+
+test('a project with no client installed says what is missing, and one that cannot start says why', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const reason = 'OpenCode has no model it can use here: sign in to a provider with `opencode auth login`';
+  const asked = await mockHosted(page, { clients: [absent(CURSOR), absent(GROK), absent(OPENCODE)] });
+  await page.goto('/agents/#live');
+  await page.getByRole('button', { name: 'New session' }).click();
+  const form = page.getByRole('dialog', { name: 'New session' });
+  await expect(form.getByTestId('hosted-no-client')).toContainText('Grok was not found in Ubuntu-26.04');
+  await form.getByLabel('First message').fill('Hello');
+  await expect(form.getByRole('button', { name: 'Start' })).toBeDisabled();
+  expect(asked.some(a => a.path.includes('/models'))).toBe(false);
+
+  await page.unroute(/\/api\/agents\/hosted(\/.*)?(\?.*)?$/);
+  await mockHosted(page, { clients: [OPENCODE], offers: { opencode: { models: [], choice: false, reason } } });
+  await page.reload();
+  await page.getByRole('button', { name: 'New session' }).click();
+  await expect(form.getByTestId('hosted-cannot')).toHaveText(reason);
+  await form.getByLabel('First message').fill('Hello');
+  await expect(form.getByRole('button', { name: 'Start' })).toBeDisabled();
+});
+
+test("Grok's always ends with the session, and its button says so in Grok's words", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const always = 'Yes, allow edits in shop/ for this session';
+  const asked = await mockHosted(page, { existing: { ...as(GROK), prompts: [{ ...prompt, client: 'grok', tool: 'Edit', description: null,
+    preview: 'cart.py', suggestions: [], allowlist: null, always }] } });
+  await page.goto('/agents/#live');
+  const row = page.getByRole('listitem', { name: /^Grok \(hosted\),/ });
+  await expect(row.getByRole('button', { name: 'Allow once' })).toBeVisible();
+  await expect(row.getByText(/unavailable/)).toHaveCount(0);
+  await row.getByRole('button', { name: always }).click();
+  await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/p1/answer')?.body).toEqual({ decision: 'allow_always' });
+});

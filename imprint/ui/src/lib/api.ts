@@ -1335,11 +1335,13 @@ export type AgentPrompt = {
   expires_at: number | null; answered?: boolean;
   session?: string; cwd?: string | null;
   /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
-  client?: "cursor" | null; terminal_allow?: boolean | null; answered_from?: string | null;
+  client?: "cursor" | "grok" | "opencode" | null; terminal_allow?: boolean | null; answered_from?: string | null;
   /** The hosted session it belongs to (ADR 0281): answered with its client's own choices, a question with Skip. */
   hosted?: string | null; project?: string | null;
   /** The entries Cursor adds to its allowlist when Allow always is chosen, as it names them (`Shell(echo)`). */
   allowlist?: string[] | null;
+  /** An "always" that ends with the session, as its client words it (Grok, OpenCode). */
+  always?: string | null;
   /** Its client's own choices, by name and kind (`allow_once`, `allow_always`, `reject_once`). */
   options?: { name: string; kind: string }[] | null;
 };
@@ -1472,7 +1474,7 @@ export function getLive() {
 // ── Hosted sessions (ADR 0278) ─────────────────────────────────
 
 export type HostedState = "starting" | "working" | "waiting" | "idle" | "stopping" | "ended";
-/** A Cursor session Imprint hosts over ACP: started, talked to and stopped from the dashboard. */
+/** An agent session Istaryo hosts over ACP: started, talked to and stopped from the dashboard. */
 export type HostedSession = {
   id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
   model: string | null; mode: "agent" | "plan" | "ask"; title: string | null;
@@ -1491,7 +1493,15 @@ export type HostedProject = { project: string; path: string | null; distro: stri
 export type HostedOptions = {
   client: string; label: string; workspace: string; projects: HostedProject[]; modes: string[]; max: number; running: number; notice: string;
 };
+/** A client where a project's session would run: `missing` when it was not found there, else whether it can be started
+ * there and what confines it. */
+export type HostedClient = {
+  client: string; label: string; modes: string[]; notice: string; sandbox: boolean; available: boolean; missing: boolean;
+  reason: string | null;
+};
 export type HostedModel = { id: string; name: string; current: boolean };
+/** `choice`: no model is its default, so one has to be chosen; `reason`: why it cannot start there at all. */
+export type HostedOffer = { models: HostedModel[]; choice?: boolean; reason?: string | null };
 export type HostedConversation = { session: HostedSession; entries: HostedEntry[]; version: number };
 
 export function getHostedSessions() {
@@ -1502,13 +1512,17 @@ export function getHostedSessions() {
 export function getHostedOptions(project?: string) {
   return fetchAPI<HostedOptions>(`/api/agents/hosted/options${project ? `?${new URLSearchParams({ project })}` : ""}`);
 }
-/** Cursor's models where the project's session would run. */
-export function getHostedModels(project: string) {
-  return fetchAPI<{ models: HostedModel[] }>(`/api/agents/hosted/models?${new URLSearchParams({ project })}`);
+/** The clients where the project's session would run. */
+export function getHostedClients(project: string) {
+  return fetchAPI<{ clients: HostedClient[] }>(`/api/agents/hosted/clients?${new URLSearchParams({ project })}`);
+}
+/** A client's models where the project's session would run. */
+export function getHostedModels(project: string, client: string) {
+  return fetchAPI<HostedOffer>(`/api/agents/hosted/models?${new URLSearchParams({ project, client })}`);
 }
 /** A session in `project` with `text` first; or, with `task`, one on that Task in its project, `text` a note after it. */
 export function startHosted(body: ({ project: string; task?: never } | { task: string; project?: never }) & {
-  text: string; model?: string | null; mode?: string;
+  text: string; client?: string; model?: string | null; mode?: string;
 }) {
   return fetchAPI<{ session: HostedSession }>("/api/agents/hosted", { method: "POST", body: JSON.stringify(body) });
 }
@@ -1524,7 +1538,7 @@ export function sendHostedMessage(id: string, text: string, now = false) {
 export function stopHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/stop`, { method: "POST" });
 }
-/** Reopen an ended hosted session: a new process loads Cursor's ACP session (ADR 0283). */
+/** Reopen an ended hosted session: a new process loads its client's ACP session (ADR 0283). */
 export function reopenHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/reopen`, { method: "POST" });
 }

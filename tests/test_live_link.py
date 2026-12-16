@@ -1112,7 +1112,7 @@ async def main():
             'toolCall': {'title': 'Read fixture', 'kind': 'read'},
             'options': [{'optionId': 'read-once', 'name': 'Allow once', 'kind': 'allow_once'}],
         })
-        session._question('question', {'questions': [
+        session._asked('question', 'cursor/ask_question', {'questions': [
             {'id': 'colour', 'prompt': 'Which colour?', 'options': [
                 {'id': 'blue', 'label': 'Blue'}, {'id': 'green', 'label': 'Green'},
             ]},

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { answerAgentPrompt, type AgentPrompt, type PromptAnswer as Answer } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { clientName } from "./format";
 
 /**
  * Answer a permission prompt or question Claude Code shows in its terminal,
@@ -19,10 +20,10 @@ import { cn } from "@/lib/utils";
  * terminal: Deny refuses it here, with the reason the agent sees; Allow is
  * given in the terminal, whose prompt "Ask in the terminal now" brings up at once.
  *
- * A session Imprint hosts (ADR 0281) has no terminal: its request offers
- * Cursor's own choices, Allow once, Always allow (labelled with the allowlist
- * entry Cursor adds for every session) and Reject; its question takes only
- * its options, or Skip.
+ * A session Istaryo hosts (ADRs 0281, 0464) has no terminal: its request offers
+ * its client's own choices, once, always and not. Cursor's always is labelled
+ * with the allowlist entry it adds for every session; Grok's and OpenCode's
+ * ends with the session. Its question takes only its options, or Skip.
  */
 export function PromptAnswer({ prompt, onAnswered, className, quiet = false, remote, refusal }: {
   prompt: AgentPrompt; onAnswered?: () => void; className?: string;
@@ -39,7 +40,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false, rem
   const [chosen, setChosen] = useState<number[][]>(() => prompt.questions.map(() => []));
   const [typed, setTyped] = useState<string[]>(() => prompt.questions.map(() => ""));
   const reasonId = useId();
-  const client = prompt.client === "cursor" ? "Cursor" : "Claude Code";
+  const client = prompt.client ? clientName(prompt.client) : "Claude Code";
   const hosted = !!prompt.hosted;
 
   async function send(answer: Answer, said: string) {
@@ -136,7 +137,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false, rem
   }
 
   if (hosted) {
-    // Cursor's own choices; Allow always says which entry it adds to the allowlist every session reads.
+    // Its client's own choices; always says what it changes and for how long.
     const offers = (kind: string) => (prompt.options ?? []).find((o) => o.kind === kind);
     const once = offers("allow_once");
     const always = offers("allow_always");
@@ -152,6 +153,12 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false, rem
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {once && <Button size="sm" disabled={busy} onClick={() => void send({ decision: "allow" }, "Allowed once")}><Check aria-hidden /> {once.name}</Button>}
+          {always && prompt.always && (
+            <Button size="sm" variant="outline" disabled={busy} className="h-auto min-h-8 max-w-full py-1 text-left whitespace-normal"
+              onClick={() => void send({ decision: "allow_always" }, "Allowed for this session")}>
+              <CheckCheck aria-hidden /> <span className="min-w-0 break-words">{prompt.always}</span>
+            </Button>
+          )}
           {always && entries.length > 0 && (
             <Button size="sm" variant="outline" disabled={busy} className="h-auto min-h-8 max-w-full py-1 text-left whitespace-normal"
               onClick={() => void send({ decision: "allow_always" }, "Allowed always")}>
@@ -172,7 +179,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false, rem
           )}
         </div>
         {refusal && <p className="text-xs text-muted-foreground">{refusal}</p>}
-        {always && entries.length === 0 && (
+        {always && !prompt.always && entries.length === 0 && (
           <p className="text-[11px] text-muted-foreground">
             Always allow is unavailable because the exact Cursor allowlist entries could not be shown.
           </p>
