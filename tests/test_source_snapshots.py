@@ -136,6 +136,21 @@ class SourceSnapshotTests(SourceFixture):
                 self.assertFalse(foreign['snapshot_available'])
         asyncio.run(read())
 
+    def test_a_local_path_exclusion_does_not_remove_the_senders_saved_text(self):
+        from imprint import sync_ws, workspace_policy
+        config.register_workspace('other')
+        workspace_policy.exclude(str(self.root / 'code.py'), 'path', False, 'other')
+        text = 'Text saved on a different device.\n' * 30
+        self.store(text)
+        transfer = self.root / 'stream.jsonl'
+        transfer.write_text('\n'.join(sync_ws.stream_export_lines('default')), encoding='utf-8')
+        stats = sync_ws.process_import_buffer(str(transfer), 'other')
+        self.assertEqual(stats['sources']['imported'], 1)
+        snapshot = ss.get('project/code.py', 'project', 'other')
+        self.assertEqual(snapshot['text'], text)
+        self.assertFalse(snapshot['metadata']['provenance']['source_path_local'])
+        self.assertTrue(ss.integrity(snapshot, 'other')['complete'])
+
     def test_live_export_import_preserves_source_and_integrity(self):
         from imprint import sync_ws
         config.register_workspace('other')

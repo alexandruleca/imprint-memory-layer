@@ -41,6 +41,20 @@ class PlacementSyncTests(ProjectStoreTests):
         # Nothing newer to send now.
         self.assertEqual(self.send(), {})
 
+    def test_a_move_skips_a_peers_unfinished_purge_and_finishes_the_other_sources(self):
+        from imprint.ingest_core import store_inline_content
+        store_inline_content('Draft to purge. ' * 10, 'Desktop/draft.md', project='Desktop', workspace='peer')
+        # The peer recorded the exclusion but stopped before deleting the chunks.
+        policy.exclude('Desktop/draft.md', 'source', False, 'peer')
+        projects.move('Desktop', 'branding', workspace='default', apply=True)
+        stats = self.send()
+        self.assertEqual(stats['placements']['moved'], 3)
+        rows = self.placed('peer')
+        self.assertEqual([row for row in rows if row[1] != 'Desktop/draft.md'], self.placed())
+        self.assertEqual({row[0] for row in rows if row[1] == 'Desktop/draft.md'}, {'Desktop'})
+        self.assertNotIn(('branding', 'Desktop/draft.md'),
+                         {(m['project'], m['source']) for m in source_snapshots.list_metadata('peer')})
+
     def test_a_source_snapshot_moves_with_its_memories(self):
         from imprint.ingest_core import store_inline_content
         for workspace in ('default', 'peer'):
