@@ -49,8 +49,10 @@ echo held
 
 class Profile:
     def __init__(self):
+        # What macOS opens for a program, or another application does at its
+        # request, runs outside this profile.
         self.rules = ['(version 1)', '(allow default)', '(deny file-write*)',
-                      '(deny network-outbound (remote unix-socket))']
+                      '(deny network-outbound (remote unix-socket))', '(deny lsopen)', '(deny appleevent-send)']
         self.params = []
 
     def rule(self, action, path, *, tree=False, git_write=False):

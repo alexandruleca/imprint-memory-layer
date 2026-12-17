@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -125,6 +126,41 @@ class SandboxParityTests(unittest.TestCase):
         print(f'{sys.platform}: allowed scratch, worktree and task/probe commit. '
               f'Refused {", ".join(denied)}, private reads and docker.sock. '
               f'Clients on PATH: {", ".join(name for name in ("grok", "opencode") if shutil.which(name)) or "none"}.')
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS opens applications outside the profile of who asks')
+    def test_no_application_is_opened_outside_for_the_client(self):
+        with tempfile.TemporaryDirectory(dir='/var/tmp') as folder:
+            root = Path(folder).resolve()
+            tree, tmp, data, marker = root / 'tree', root / 'scratch', root / 'data', root / 'opened'
+            for made in (tree, tmp, data):
+                made.mkdir()
+            contents = tmp / 'Probe.app/Contents'
+            program = contents / 'MacOS/probe'
+            program.parent.mkdir(parents=True)
+            program.write_text(f'#!/bin/sh\n/usr/bin/touch "{marker}"\n', encoding='utf-8')
+            program.chmod(0o755)
+            (contents / 'Info.plist').write_text(
+                '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key>'
+                f'<string>probe</string><key>CFBundleIdentifier</key><string>probe.{root.name}</string>'
+                '<key>LSUIElement</key><true/></dict></plist>', encoding='utf-8')
+            opening = ['/usr/bin/open', '-n', '-g', str(contents.parent)]
+
+            def opened(command):
+                marker.unlink(missing_ok=True)
+                done = subprocess.run(command, cwd=tree, env={'HOME': str(root), 'PATH': os.environ['PATH']},
+                                      capture_output=True, text=True, timeout=60)
+                deadline = time.monotonic() + 5
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(.1)
+                return marker.exists(), done.returncode, done.stderr
+
+            if not opened(opening)[0]:
+                self.skipTest('this session opens no applications')
+            with patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(data)}):
+                inside = sandbox.wrap(opening, cwd=str(tree), tmp=str(tmp))
+            ran, code, said = opened(inside)
+            self.assertFalse(ran)
+            self.assertEqual(code, 1, said)  # open's own refusal: 78 is a sandbox that did not start
 
 
 if __name__ == '__main__':

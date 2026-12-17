@@ -33,5 +33,5 @@ The Dispatcher still needs your permission to work a Feature.
 
 The Dispatcher can now try [Grok and OpenCode inside Seatbelt](dispatcher/clients.md) on an Apple Silicon Mac.
 If the sandbox or client cannot start, the client list explains why.
-This path still needs live verification on a Mac.
+Its sandbox is tested on a Mac, but full sessions of the two clients there are not yet.
 Hosted sessions are unchanged.

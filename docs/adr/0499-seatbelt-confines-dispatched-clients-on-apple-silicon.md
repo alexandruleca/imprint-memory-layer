@@ -23,6 +23,8 @@ Give the client a private home, its Task checkout and scratch directory.
 Allow the linked checkout's Git metadata and object writes, and the current Task ref and its log.
 Keep the worktree links, configuration, other refs and hooks protected.
 Deny Unix socket connections, including Docker.
+Deny opening applications and sending Apple events, because what macOS starts that way runs outside the profile.
+Hide the contents of the home folder, and show only the metadata of the folders that lead to what the client may read, which Git needs to resolve a path.
 Run the MCP server outside Seatbelt and connect through the run's named pipes.
 Give OpenCode private XDG folders and point Grok at its per-run configuration with read-only access to the existing sign-in.
 Retain client-level approval rules and the checks before starting work.
@@ -46,6 +48,9 @@ If macOS removes sandbox-exec, then keep both clients unavailable there until a 
 
 ## Validation
 
-No checks were run for this change.
-The earlier standalone fixture did not exercise the production launcher.
-The native probe and both real Dispatched runs, including their commits, outside-write refusals and tool connections, remain unverified.
+The first version landed without checks.
+CI on an Apple Silicon Mac (macOS 26.6.2) then showed that Git could not resolve a worktree under the hidden home folder, so no Task commit was possible.
+A probe there on 2026-12-17 also showed that `open` started an application outside the profile, while `launchctl submit` and `launchctl bootstrap` were refused.
+Both are fixed, and `tests/test_seatbelt.py` checks them through the production launcher on every CI run: the Task commit, the refused writes, the private reads, the socket and the opened application.
+Apple events could not be checked, because the same request without the profile got no answer on that Mac.
+A real Dispatched run of Grok and of OpenCode on a Mac, with its tool connection, remains unverified.
