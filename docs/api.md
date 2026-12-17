@@ -516,6 +516,7 @@ estimates; they do not imply a recognized speaker or an exact recording transcri
   session. After a summary that failed, `text` and `covers` are unchanged and
   `retry_after` is the message seq to wait for before trying again. See
   [ADR 0141](adr/0141-chat-summarizes-what-no-longer-fits-and-can-look-back.md).
+- `fallback` (`text`): the model on this computer answers instead of the chosen connection, and why ([ADR 0503](adr/0503-the-model-on-this-computer-stands-in-for-a-connection-that-is-away.md)). Chat history keeps it as the assistant message's `note`.
 - `notice` (`text`, optional `title` and `code`): an informational status, not a
   failed reply. Research completion uses `title="Finishing the answer"` and
   `code="research_complete"`, followed by final answer generation without tools.

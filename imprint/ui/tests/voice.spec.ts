@@ -356,6 +356,20 @@ test('Voice says plainly when it summarizes and when it looks back in the conver
   await expect(page.getByText('Checking memory · search')).toBeVisible();
 });
 
+test('Voice says which model stood in for the chosen one', async ({ page }) => {
+  const server = await prepare(page);
+  await page.goto('/voice/');
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await page.getByRole('textbox', { name: 'Type a question' }).fill('Hello');
+  await page.getByRole('button', { name: 'Send question' }).click();
+  await expect.poll(() => server.controls.some(c => c.type === 'turn')).toBe(true);
+  server.send({ type: 'note', id: 1, text: 'Home server was asleep and is waking up, so the model on this computer answered.' });
+  server.send({ type: 'text', id: 1, text: 'Hello there.' });
+  server.send({ type: 'done', id: 1 });
+  await expect(page.getByText('Hello there.')).toBeVisible();
+  await expect(page.getByRole('note').filter({ hasText: 'Home server was asleep and is waking up, so the model on this computer answered.' })).toBeVisible();
+});
+
 test('first-time chat setup shows real download progress in Voice and ignores late progress after Stop reply', async ({ page }) => {
   const server = await prepare(page);
   await page.goto('/voice/');

@@ -108,6 +108,22 @@ Add it in **Settings → Model connections**, in either dashboard.
 - **Keys** are kept in Windows Credential Manager or the macOS Keychain, and on Linux in `connection-keys.json` in the data directory, which only your user can read. If the keychain refuses a new key, it goes in that file too, with the data directory's own permissions on Windows. They are never shown again. If you change the server's address, enter the key again.
 - **A company's connection without a key** uses `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GOOGLE_API_KEY` from the environment, when set.
 
+### When a connection is away
+
+If the connection cannot be reached, is asleep, is overloaded or stays silent, the model on this computer answers instead, as long as it is already downloaded.
+The reply says so underneath.
+
+- It never goes to another service, and never from this computer to a connection.
+- A wrong key, an unknown model or a reached limit is shown as an error, so you can fix it.
+- A server that says it is asleep starts loading at once, also when you open Echo, and answers a later question.
+- Session recaps wait up to five minutes for a sleeping server, then fall back.
+
+To turn it off, use **Answer here when the connection is away** in the simple Settings, or `chat.fallback` and `summarizer.fallback`.
+If your server loads its model on demand and needs longer than 30 seconds, raise `chat.fallback_after_sec`.
+[ADR 0503](adr/0503-the-model-on-this-computer-stands-in-for-a-connection-that-is-away.md) records the rules.
+
+### Where connections are kept
+
 The connections themselves are in `connections.json` in the data directory, without their keys.
 [ADR 0502](adr/0502-the-person-adds-model-connections-with-their-own-address-and-key.md) records the reasons.
 
@@ -197,6 +213,8 @@ The connections themselves are in `connections.json` in the data directory, with
 | `voice.save_conversations` | `true` | Save Echo's conversations in Chat history, as text on this device: your questions as Echo heard them and its answers. Audio is never saved. Turning it off stops saving the conversation in progress at once; turning it on saves the next one. Also in Companion settings. See [Echo voice](live-voice.md#saved-conversations). |
 | `chat.provider` | `local` | Chat provider: local / connection / vllm / openai / ollama / gemini / anthropic. Echo's **Same model as Chat** route follows it |
 | `chat.connection` | — | The [model connection](#model-connections) Chat and Echo use while `chat.provider` is `connection`. Its model, context and longest reply replace `chat.model`, `chat.base_url`, `chat.n_ctx` and `chat.max_tokens` |
+| `chat.fallback` | `true` | Answer with the model on this computer while that connection [is away](#when-a-connection-is-away) |
+| `chat.fallback_after_sec` | `30` | Seconds your own server may stay silent before this computer answers (5–600), plus one for every 1,000 tokens it must read first |
 | `chat.model` | — | Model name for remote providers (default per provider) |
 | `chat.base_url` | — | Base URL override for OpenAI-compat providers |
 | `chat.local_model` | `default` | Local chat model: `default` (Qwen3.5 4B through `chat.model_repo`/`chat.model_file`/`chat.model_path`), `qwen3.5-35b-a3b` (pinned 22 GB MoE, offered with 32 GB of memory), or a custom GGUF: a path, `<owner>/<repo>/<file>.gguf` or a Hugging Face file URL ([ADR 0153](adr/0153-chat-offers-a-larger-qwen-moe-and-custom-models.md)) |
@@ -215,6 +233,7 @@ The connections themselves are in `connections.json` in the data directory, with
 | **Session summarizer (opt-in, Stop hook)** | | |
 | `summarizer.enabled` | `false` | Summarize session messages using the same transcript reader as learning. Codex replies come from message payloads, excluding duplicate events, reasoning and tool results. |
 | `summarizer.provider` | `local` | Provider: local / connection / ollama / vllm / anthropic / openai / gemini |
+| `summarizer.fallback` | `true` | Write the recap on this computer when that connection [cannot be reached](#when-a-connection-is-away) |
 | `summarizer.connection` | — | The [model connection](#model-connections) recaps use while `summarizer.provider` is `connection` |
 | `summarizer.model` | `qwen3.5:4b` | Model name for the chosen provider |
 | `summarizer.base_url` | — | API base URL override |

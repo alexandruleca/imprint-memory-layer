@@ -794,6 +794,19 @@ class VoiceRunsToCompletionTests(unittest.TestCase):
                                                    ("user", "second"), ("assistant", "Two.")])])
         self.assertEqual(chat_store.list_sessions()[0]["title"], "first")
 
+    def test_which_model_stood_in_is_shown_kept_for_the_next_window_and_saved(self):
+        note = "Home server could not be reached, so the model on this computer answered."
+        self.fixtures({"first": [{"type": "fallback", "text": note}, "One."], "second": ["Two."]})
+        token, socket = self.connect()
+        with socket as ws:
+            self.open(ws, token)
+            ws.send_json({"type": "turn", "id": 1, "text": "first"})
+            self.assertIn({"type": "note", "text": note, "id": 1}, self.until(ws, lambda event: event["type"] == "done"))
+            ws.send_json({"type": "turn", "id": 2, "text": "second"})
+            self.until(ws, lambda event: event["type"] == "done")
+        self.assertEqual([turn.get("note") for turn in self.snapshot()["turns"]], [note, None])
+        self.assertEqual([message["note"] for message in chat_store.get_messages(chat_store.list_sessions()[0]["id"])], [None, note, None, None])
+
     def test_a_stopped_reply_is_saved_as_far_as_it_got_and_the_next_question_sees_it(self):
         _, histories = self.fixtures({"long": ["The first part.", threading.Event()], "next": ["Next."]})
         token, socket = self.connect()

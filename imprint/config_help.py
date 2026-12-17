@@ -319,6 +319,14 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Which of your model connections answers in Chat, and in Echo's Same model as Chat route, while chat.provider is \"connection\". Add connections in Settings under Model connections: any server that speaks the OpenAI-style API, or Anthropic, OpenAI or Google Gemini. Each has its own model, key, context and longest reply, which replace chat.model, chat.base_url, chat.n_ctx and chat.max_tokens.",
         "example": "a connection named \"Home server\": to have the large model on your own server answer, with its key saved once.",
     },
+    "chat.fallback": {
+        "help": "When the model connection of Chat and Echo is unreachable, asleep, overloaded or silent, the model on this computer answers that question instead, if it is already downloaded, and the reply says so. It only ever goes from a connection to this computer, never to another service, and never after the reply has started. A wrong key or an unknown model is shown as an error. A server that says it is asleep is woken meanwhile, so a later question gets it.",
+        "example": "your home server sleeps when idle and takes two minutes to load: the small local model answers the first question at once, and the server the next ones.",
+    },
+    "chat.fallback_after_sec": {
+        "help": "How long your own server may stay silent after a question before chat.fallback has this computer answer, 5 to 600 seconds. Long conversations add a second for every 1,000 tokens the server must read first. A company's service has no such limit, because some think silently for longer.",
+        "example": "90: for a server that loads its model on demand and needs about a minute.",
+    },
     "chat.model": {
         "help": "The model name sent to a server provider. Empty uses each provider's default: claude-haiku-4-5 (anthropic), gpt-4o-mini (openai), gemini-2.0-flash (gemini), llama3.2 (ollama) or \"default\" (vllm). The local provider ignores it and uses chat.model_repo, chat.model_file or chat.model_path.",
         "example": "\"gpt-4.1-mini\" with chat.provider \"openai\": a newer OpenAI model than the default.",
@@ -391,6 +399,10 @@ HELP: dict[str, dict[str, str]] = {
     "summarizer.connection": {
         "help": "Which of your model connections writes session recaps while summarizer.provider is \"connection\". Add connections in Settings under Model connections. The transcript goes to that connection with the secrets Istaryo recognizes redacted.",
         "example": "the connection to your own server: better recaps than the small local model, without a company's API.",
+    },
+    "summarizer.fallback": {
+        "help": "When the model connection of session recaps cannot be reached, the model on this computer writes that recap, if it is already downloaded, so the session is not left without one. A server that is only asleep is waited for. Needs summarizer.provider set to \"connection\".",
+        "example": "a laptop away from home: its sessions still get recaps while the home server is out of reach.",
     },
     "summarizer.model": {
         "help": "The model name requested from ollama, vllm, anthropic, openai or gemini. The default, qwen3.5:4b, is an Ollama-style name, so change it for another provider. The local provider ignores it and uses the tagger's local model.",

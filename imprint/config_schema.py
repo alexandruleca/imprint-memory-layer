@@ -67,6 +67,10 @@ def device_index(raw: Any) -> str:
     return value if value == "auto" else str(int(value))
 
 
+def fallback_seconds(raw: Any) -> int:
+    return _bounded_integer(raw, 5, 600)
+
+
 def analysis_worker_count(raw: Any) -> int:
     if isinstance(raw, (bool, float)):
         raise ValueError("expected a whole number from 0 to 8")
@@ -612,6 +616,8 @@ SETTINGS: list[Setting] = [
     Setting("chat.provider",       "IMPRINT_CHAT_PROVIDER",       "local",                          str,   "Chat provider: local / connection / vllm / openai / ollama / gemini / anthropic", choices=WITH_CONNECTIONS),
     Setting("chat.connection",     "IMPRINT_CHAT_CONNECTION",     "",                               str,   "The model connection Chat and Echo use while chat.provider is connection",
             choices=_connection_choices, custom=True),
+    Setting("chat.fallback",       "IMPRINT_CHAT_FALLBACK",       True,                             bool,  "Answer with the model on this computer, when it is downloaded, while the model connection of Chat and Echo is away"),
+    Setting("chat.fallback_after_sec", "IMPRINT_CHAT_FALLBACK_AFTER", 30,                         fallback_seconds, "Seconds a server has to start answering before chat.fallback takes over (5–600), and one more for every 1,000 tokens it must read first"),
     Setting("chat.model",          "IMPRINT_CHAT_MODEL",          "",                               str,   "Model name for remote providers (default per provider)",
             choices=PROVIDER_DEFAULT, custom=True),
     Setting("chat.base_url",       "IMPRINT_CHAT_BASE_URL",       "",                               str,   "Base URL override for OpenAI-compat providers"),
@@ -640,6 +646,7 @@ SETTINGS: list[Setting] = [
             choices=WITH_CONNECTIONS),
     Setting("summarizer.connection",    "IMPRINT_SUMMARIZER_CONNECTION",    "",                 str,  "The model connection session recaps use while summarizer.provider is connection",
             choices=_connection_choices, custom=True),
+    Setting("summarizer.fallback",      "IMPRINT_SUMMARIZER_FALLBACK",      True,               bool, "Write the recap with the model on this computer, when it is downloaded, if the model connection of recaps is away"),
     Setting("summarizer.model",         "IMPRINT_SUMMARIZER_MODEL",         "qwen3.5:4b",       str,  "Model name for server providers; local uses tagger.local settings"),
     Setting("summarizer.base_url",      "IMPRINT_SUMMARIZER_BASE_URL",      "",                 str,  "API base URL override"),
     Setting("summarizer.min_messages",  "IMPRINT_SUMMARIZER_MIN_MSGS",      5,                  int,  "Skip sessions with fewer messages"),

@@ -258,17 +258,26 @@ class ChatTests(ConnectionCase):
             self.assertIn(elsewhere.url.removesuffix('/v1'), said['text'])
             self.assertEqual((said['ok'], elsewhere.requests), (False, []))
 
-    def test_a_model_no_longer_chosen_mid_reply_is_not_replaced_by_a_company(self):
-        with ModelServer(replies=[{'name': 'search', 'args': {'query': 'x'}}, 'More.']) as server, \
-             patch.dict(os.environ, {'OPENAI_API_KEY': KEY}), patch('openai.OpenAI', wraps=__import__('openai').OpenAI) as made:
-            found = self.add(server.url, use=['chat'])
+    def test_a_choice_changed_mid_reply_never_moves_it_to_a_company(self):
+        """A connection is kept to the reply's end; an older provider setting ends it. Neither becomes OpenAI."""
+        import openai
 
-            def run(*_):
-                connections.remove(found.id)
-                return 'nothing'
-            with patch.object(chat, '_run_tool', run):
-                self.assertEqual(self.ask()[-2]['type'], 'error')
-            self.assertEqual({str(call.kwargs['base_url']) for call in made.call_args_list}, {server.url})
+        def connection(server):
+            found = self.add(server.url, use=['chat'])
+            return lambda: connections.remove(found.id)
+
+        def older(server):
+            config_schema.set_value('chat.provider', 'vllm')
+            config_schema.set_value('chat.base_url', server.url)
+            return lambda: config_schema.set_value('chat.provider', 'local')
+        for choose, ends in ((connection, {'type': 'assistant_message', 'text': 'More.'}), (older, None)):
+            with self.subTest(choose.__name__), ModelServer(replies=[{'name': 'search', 'args': {'query': 'x'}}, 'More.']) as server, \
+                 patch.dict(os.environ, {'OPENAI_API_KEY': KEY}), patch('openai.OpenAI', wraps=openai.OpenAI) as made:
+                change = choose(server)
+                with patch.object(chat, '_run_tool', lambda *_: (change(), 'nothing')[1]):
+                    last = self.ask()[-2]
+                self.assertEqual(last, ends) if ends else self.assertIn('no longer chosen', last['error'])
+                self.assertEqual({str(call.kwargs['base_url']) for call in made.call_args_list}, {server.url})
 
     def test_a_connection_that_is_gone_is_an_error_not_another_model(self):
         config_schema.set_value('chat.connection', 'gone')
@@ -332,8 +341,12 @@ class SimpleSettingsTests(ConnectionCase):
         self.assertEqual(len(lines), 2)
         for line in lines:
             self.assertIn('Home server (10.0.0.5)', line)
+        # Standing in matters, and shows, only while a connection answers.
+        config_simple.apply('assistant-fallback', on=False)
+        self.assertIs(config_schema.resolve('chat.fallback')[0], False)
         config_simple.apply('assistant-runs', option=0)
         self.assertIsNone(connections.chosen('chat'))
+        self.assertNotIn('assistant-fallback', [item['id'] for group in config_simple.catalog() for item in group['items']])
 
 
 class APITests(ConnectionCase, unittest.IsolatedAsyncioTestCase):
@@ -374,11 +387,16 @@ class APITests(ConnectionCase, unittest.IsolatedAsyncioTestCase):
         from imprint import voice_api
         from imprint.api import app
         headers = {**person_headers(app), 'origin': 'http://127.0.0.1:8420'}
-        with patch.object(voice_api, 'status', return_value={'installed': True, 'supported': True}):
+        with patch.object(voice_api, 'status', return_value={'installed': True, 'supported': True}), \
+             patch.object(connections, 'warm') as warm:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=('127.0.0.1', 1)), base_url='http://127.0.0.1:8420',
                                          headers=headers) as client:
-                self.add(use=['chat'])
+                found = self.add(use=['chat'])
+                self.assertEqual((await client.post('/api/voice/sessions', json={'engine': 'lfm'})).status_code, 200)
+                warm.assert_not_called()
+                # Opening Echo wakes the server it will ask.
                 self.assertEqual((await client.post('/api/voice/sessions', json={'engine': 'chat'})).status_code, 200)
+                warm.assert_called_once_with(found)
                 config_schema.set_value('chat.connection', 'gone')
                 refused = await client.post('/api/voice/sessions', json={'engine': 'chat'})
                 self.assertEqual(refused.status_code, 409)

@@ -255,6 +255,8 @@ export interface ChatMessage {
   content: string;
   tool_name?: string;
   tool_args?: Record<string, unknown>;
+  /** Which model stood in for the chosen one, and why (ADR 0503). */
+  note?: string | null;
 }
 
 /** The running summary that stands in for a chat's earliest messages, up to
@@ -285,6 +287,7 @@ export type ChatEvent =
   | { type: "download_complete"; path: string }
   | { type: "load_start" }
   | { type: "notice"; text: string; title?: string; code?: string }
+  | { type: "fallback"; text: string }
   | { type: "analysis"; text: string }
   | { type: "summary"; text: string; covers: number; exchanges: number; retry_after: number }
   | { type: "token"; text: string }

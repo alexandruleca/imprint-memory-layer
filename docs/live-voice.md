@@ -19,6 +19,7 @@ routes:
   speech backend synthesizes phrases as chat text arrives.
   That model is the local one unless you chose a [model connection](configuration.md#model-connections) or a company's model for Chat.
   Your words then go there as text, with the parts of your memory used to answer; hearing and speech stay on this computer ([ADR 0502](adr/0502-the-person-adds-model-connections-with-their-own-address-and-key.md)).
+  Opening Echo wakes a server that sleeps when idle, and until it is ready the local model answers and says so ([when a connection is away](configuration.md#when-a-connection-is-away)).
 - **Small voice model · LFM 1.5B**: After speech recognition, Istaryo retrieves
   compact evidence using the actual MCP search implementation, and LFM generates
   interleaved text and audio. Retrieval is fixed by Istaryo; the audio model does
