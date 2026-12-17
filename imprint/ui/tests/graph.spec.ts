@@ -268,7 +268,7 @@ test('the star view is a toolbar toggle that is remembered, and old saved settin
   await expect(stars).toHaveAttribute('data-renderer', /^webgl/);
   await expect(page.getByRole('button', { name: 'Star view' })).toHaveAttribute('aria-pressed', 'true');
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('imprint:graph:v2') || '{}'));
-  expect(saved.settings).toMatchObject({ mode: 'stars', showLabels: false, depth: 2 });
+  expect(saved.settings).toMatchObject({ mode: 'stars', design: 'atlas', showLabels: false, depth: 2 });
   expect(saved.hidden).toEqual(['topic']);
 
   await page.reload();
@@ -314,8 +314,9 @@ test('with reduced motion the star field stands still', async ({ page }) => {
   await expect(page.locator('[data-graph-view="stars"]')).toHaveAttribute('data-ready', 'true', { timeout: 15_000 });
 });
 
-test('without WebGL the star view falls back to the graph and says why', async ({ page }) => {
+test('without WebGL the star view falls back to the graph, keeps Iris and says why', async ({ page }) => {
   await page.addInitScript(() => {
+    localStorage.setItem('imprint:graph:v2', JSON.stringify({ settings: { design: 'iris' } }));
     const original = HTMLCanvasElement.prototype.getContext;
     // @ts-expect-error -- narrowing the overloads is beside the point here
     HTMLCanvasElement.prototype.getContext = function (type: string, ...rest: unknown[]) {
@@ -326,7 +327,7 @@ test('without WebGL the star view falls back to the graph and says why', async (
   await page.goto('/graph/');
   await page.getByRole('button', { name: 'Star view' }).click();
   await expect(page.getByText('The star view needs WebGL')).toBeVisible();
-  await expect(page.locator('[data-graph-view="graph"]')).toBeVisible();
+  await expect(page.locator('[data-graph-view="graph"]')).toHaveAttribute('data-design', 'iris');
   await expect(page.getByRole('button', { name: 'Graph view' })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -488,4 +489,86 @@ test('the canvas follows the theme on <html>', async ({ page }) => {
   await expect.poll(dark).toBe(true);
   await page.evaluate(() => document.documentElement.classList.remove('dark'));
   await expect.poll(dark).toBe(false);
+});
+
+test('Atlas is the default, with real project groups shared by both views', async ({ page }) => {
+  const eyes: string[] = [];
+  page.on('request', (request) => { if (request.url().endsWith('/models/echo-eye.png')) eyes.push(request.url()); });
+  const requested = await mockGraph(page, () => ({
+    scope: 'root', center: '',
+    nodes: [project('billing', 900), project('web', 400), topic('auth', 120), topic('caching', 40)],
+    edges: [edge('proj:billing', 'topic:auth', 'relates', 20), edge('proj:web', 'topic:auth', 'relates', 40),
+      edge('proj:billing', 'topic:caching', 'relates', 40)],
+  }));
+  await page.goto('/graph/');
+  const groups = page.getByRole('region', { name: 'Atlas groups' });
+  await expect(page.locator('[data-graph-view]')).toHaveAttribute('data-design', 'atlas');
+  await groups.getByRole('button', { name: /web/ }).click();
+  await expect(page.getByText('2 nodes · 1 connection')).toBeVisible();
+  await nodePoint(page, 'topic:auth');
+  await page.getByRole('button', { name: 'Star view' }).click();
+  await expect(page.locator('[data-graph-view="stars"]')).toHaveAttribute('data-design', 'atlas');
+  await nodePoint(page, 'topic:auth');
+  await expect(groups.getByRole('button', { name: /web/ })).toHaveAttribute('aria-pressed', 'true');
+  await groups.getByRole('button', { name: 'All groups 4' }).click();
+  await expect(page.getByText('4 nodes · 3 connections')).toBeVisible();
+  await page.getByRole('button', { name: 'Pause motion' }).click();
+  await expect(page.locator('[data-graph-view]')).toHaveAttribute('data-motion', 'reduced');
+  await page.getByRole('button', { name: 'Resume motion' }).click();
+  await expect(page.locator('[data-graph-view]')).toHaveAttribute('data-motion', 'full');
+  expect(requested).toEqual(['root']);
+  expect(eyes).toEqual([]);
+});
+
+test('the design follows the view, survives reload and resets to Atlas without switching modes', async ({ page }) => {
+  const requested = await mockGraph(page);
+  await page.goto('/graph/');
+  const settings = page.getByRole('button', { name: 'Graph settings' });
+  const canvas = page.locator('[data-graph-view]');
+  const find = page.getByLabel('Find in graph');
+  await find.fill('billing');
+  await settings.click();
+  await expect(page.getByRole('radio', { name: 'Atlas' })).toBeChecked();
+  await page.getByRole('radio', { name: 'Iris' }).click();
+  await expect(canvas).toHaveAttribute('data-design', 'iris');
+  await expect(page.getByRole('region', { name: 'Atlas groups' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(find).toHaveValue('billing');
+  await find.clear();
+  const texture = page.waitForResponse('**/models/echo-eye.png');
+  await page.getByRole('button', { name: 'Star view' }).click();
+  await expect(canvas).toHaveAttribute('data-design', 'iris');
+  const eye = await nodePoint(page, 'proj:billing-api');
+  expect((await texture).ok()).toBe(true);
+  await page.mouse.click(eye.x, eye.y);
+  await expect(page.getByRole('heading', { name: 'billing-api' })).toBeVisible();
+  expect(requested).toEqual(['root']);
+  await page.reload();
+  await expect(canvas).toHaveAttribute('data-graph-view', 'stars');
+  await expect(canvas).toHaveAttribute('data-design', 'iris');
+  await settings.click();
+  await expect(page.getByRole('radio', { name: 'Iris' })).toBeChecked();
+  await page.getByRole('button', { name: 'Reset to defaults' }).click();
+  await expect(page.getByRole('radio', { name: 'Atlas' })).toBeChecked();
+  await expect(canvas).toHaveAttribute('data-design', 'atlas');
+  await expect(canvas).toHaveAttribute('data-graph-view', 'stars');
+});
+
+test('a phone can switch designs and unknown saved designs fall back to Atlas', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.addInitScript(() => localStorage.setItem('imprint:graph:v2', JSON.stringify({
+    settings: { mode: 'graph', design: 'unrecognised', showEdges: false },
+  })));
+  await mockGraph(page);
+  await page.goto('/graph/');
+  await page.getByRole('button', { name: 'Browse groups' }).click();
+  await expect(page.getByRole('region', { name: 'Atlas groups' })).toBeVisible();
+  await page.getByRole('button', { name: 'Collapse groups' }).click();
+  await page.getByRole('button', { name: 'Graph settings' }).click();
+  await expect(page.getByRole('radio', { name: 'Atlas' })).toBeChecked();
+  await page.getByRole('radio', { name: 'Iris' }).click();
+  await expect(page.getByRole('switch', { name: 'Connections' })).not.toBeChecked();
+  await expect(page.locator('[data-graph-view]')).toHaveAttribute('data-design', 'iris');
+  await expect(page.getByRole('button', { name: 'Reset to defaults' })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });

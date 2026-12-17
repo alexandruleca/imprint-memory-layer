@@ -22,14 +22,16 @@ import { GraphCanvas } from "./_components/graph-canvas";
 import type { GraphCanvasHandle, GraphForces } from "./_components/graph-model";
 import { StarCanvas } from "./_components/star-canvas";
 import { GraphLegend } from "./_components/graph-legend";
-import { GraphToolbar, type GraphSettings } from "./_components/graph-toolbar";
+import { AtlasGroups } from "./_components/atlas-groups";
+import { atlasGroups, type GraphLayout } from "./_components/graph-design";
+import { GraphControls, GraphToolbar, type GraphSettings } from "./_components/graph-toolbar";
 import { NodeDetails } from "./_components/node-details";
 import { groupSizes, KINDS } from "./_components/graph-style";
 import { filtersFrom, hitStrengths, isSearchScope, NO_FILTERS, searchHref, searchQuery, searchScopeData, SEARCH_PREFIX } from "./_components/graph-search";
 import { SearchResults } from "./_components/search-results";
 
 const DEFAULT_FORCES: GraphForces = { repel: 900, collide: 14, centerStrength: 0.06 };
-const DEFAULT_SETTINGS: GraphSettings = { mode: "graph", showLabels: true, showEdges: true, depth: 1, forces: DEFAULT_FORCES };
+const DEFAULT_SETTINGS: GraphSettings = { mode: "graph", design: "atlas", showLabels: true, showEdges: true, depth: 1, forces: DEFAULT_FORCES };
 const STORAGE_KEY = "imprint:graph:v2";
 const ROOT: ScopeCrumb = { scope: "root", label: "Overview" };
 const EDGE_ORDER: GraphEdgeKind[] = ["contains", "relates", "related", "sequence", "similar"];
@@ -50,10 +52,10 @@ function savedState(): SavedState {
 const NARROW = "(max-width: 639px)";
 
 /** Below the sm breakpoint the details panel is a bottom sheet. */
-function useNarrow(): boolean {
+function useMedia(query: string): boolean {
   return useSyncExternalStore(
-    (notify) => { const q = window.matchMedia(NARROW); q.addEventListener("change", notify); return () => q.removeEventListener("change", notify); },
-    () => window.matchMedia(NARROW).matches,
+    (notify) => { const q = window.matchMedia(query); q.addEventListener("change", notify); return () => q.removeEventListener("change", notify); },
+    () => window.matchMedia(query).matches,
     () => false,
   );
 }
@@ -93,7 +95,12 @@ function GraphPageFromUrl() {
 function GraphPageContent({ initial }: { initial: URLSearchParams }) {
   const canvas = useRef<GraphCanvasHandle>(null);
   const findRef = useRef<HTMLInputElement>(null);
-  const narrow = useNarrow();
+  const narrow = useMedia(NARROW);
+  const roomy = useMedia("(min-width: 1024px) and (min-height: 640px)");
+  const reduced = useMedia("(prefers-reduced-motion: reduce)");
+  const [paused, setPaused] = useState(false);
+  const [showGroups, setShowGroups] = useState<boolean | null>(null);
+  const [island, setIsland] = useState<string | null>(null);
   const [saved] = useState(savedState);
   const [trail, setTrail] = useState<ScopeCrumb[]>(() => {
     const scope = initial.get("scope") || "root";
@@ -104,6 +111,7 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
     // Saved state from before the star view has no mode: it opens the graph.
     return {
       ...s,
+      design: s.design === "iris" ? "iris" : "atlas",
       mode: s.mode === "stars" ? "stars" : "graph",
       depth: [1, 2, 3].includes(s.depth) ? s.depth : 1,
       forces: { ...DEFAULT_FORCES, ...saved.settings?.forces },
@@ -169,6 +177,7 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
         const i = t.findIndex((c) => c.scope === next);
         return i >= 0 ? t.slice(0, i + 1) : next === "root" ? [ROOT] : [ROOT, crumbFor(next)];
       });
+      setIsland(null);
       setSelectedId(null);
       setNeighborhood(false);
     };
@@ -181,6 +190,7 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
     window.history.pushState(null, "", target === "root" ? window.location.pathname
       : isSearchScope(target) ? searchHref(searchQuery(target), last.filters, "") : `?scope=${encodeURIComponent(target)}`);
     setTrail(next);
+    setIsland(null);
     setSelectedId(null);
     setNeighborhood(false);
     setQuery("");
@@ -195,9 +205,17 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
   // Only the neighbourhood filter depends on the selection, so selecting
   // a node never re-runs the layout otherwise.
   const anchor = neighborhood ? selectedId ?? data?.center ?? "" : "";
+  const available = useMemo(() => (data?.nodes ?? []).filter((n) => !hidden.has(n.kind) || n.focus), [data, hidden]);
+  const layout = useMemo<GraphLayout>(() => ({
+    design: settings.design,
+    groups: settings.design === "atlas" && data?.scope === "root" ? atlasGroups(available, data.edges) : [],
+  }), [available, settings.design, data]);
+  const activeGroup = layout.groups.find((group) => group.hub.id === island);
+  const browse = layout.groups.length > 0 && !searching && !anchor;
+  const expanded = showGroups ?? roomy;
   const visible = useMemo(() => {
     if (!data) return { nodes: [] as GraphNode[], edges: [] as GraphEdge[] };
-    let nodes = data.nodes.filter((n) => !hidden.has(n.kind) || n.focus);
+    let nodes = activeGroup ? available.filter((n) => activeGroup.members.has(n.id)) : available;
     if (anchor) {
       const ring = new Set([anchor]);
       for (const e of data.edges) {
@@ -208,7 +226,7 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
     }
     const ids = new Set(nodes.map((n) => n.id));
     return { nodes, edges: data.edges.filter((e) => ids.has(e.source) && ids.has(e.target)) };
-  }, [data, hidden, anchor]);
+  }, [data, available, anchor, activeGroup]);
 
   const matchList = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -288,7 +306,7 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const state = escape.current;
-      if (state.blocked) return;
+      if (state.blocked || event.defaultPrevented || (event.target instanceof Element && event.target.closest('[data-slot="popover-content"]'))) return;
       const typing = event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]");
       if (event.key === "/" && !typing) {
         event.preventDefault();
@@ -322,6 +340,7 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
     toast.error("The star view needs WebGL", { description: `Showing the graph instead. ${reason}`.trim() });
   }, []);
   const view = {
+    layout,
     nodes: visible.nodes,
     edges: visible.edges,
     showLabels: settings.showLabels,
@@ -332,7 +351,7 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
     emphasis,
     insetBottom: narrow && (selected || resultsSheet) ? SHEET_HEIGHT : 0,
     // The results panel: 20rem wide, 0.75rem from the edge.
-    insetLeft: searching && !narrow ? 21 * 16 : 0,
+    insetLeft: searching && !narrow ? 21 * 16 : browse && expanded && roomy ? 244 : 0,
     onSelect: narrow ? select : setSelectedId,
     onOpen: openById,
   };
@@ -349,7 +368,26 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
             </Badge>
           </Hint>
         )}
-        <InputGroup className="w-full sm:ml-auto sm:w-72">
+        {!!data?.nodes.length && (
+          <div className="ml-auto lg:mx-auto">
+            <GraphToolbar
+              settings={settings}
+              onSettings={(next) => {
+                if (next.design !== settings.design) setIsland(null);
+                setSettings(next);
+              }}
+              breadthApplies={breadthApplies}
+              onReset={() => {
+                setSettings((s) => ({ ...DEFAULT_SETTINGS, mode: s.mode }));
+                setHidden(new Set());
+                setIsland(null);
+                setShowGroups(null);
+                setPaused(false);
+              }}
+            />
+          </div>
+        )}
+        <InputGroup className="w-full md:w-64 lg:w-72">
           <InputGroupAddon>
             <SearchIcon className="size-3.5" aria-hidden />
           </InputGroupAddon>
@@ -390,8 +428,21 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
 
       <div className="relative flex-1 overflow-hidden bg-[radial-gradient(ellipse_at_center,var(--card),var(--background)_75%)]">
         {stars
-          ? <StarCanvas ref={canvas} {...view} onUnavailable={onStarsUnavailable} />
+          ? <StarCanvas ref={canvas} {...view} reduced={reduced || paused} onUnavailable={onStarsUnavailable} />
           : <GraphCanvas ref={canvas} {...view} />}
+
+        {browse && !(narrow && selected) && (
+          <div className="absolute top-3 left-3 z-20 flex max-h-[calc(100%-5rem)] flex-col sm:max-h-[calc(100%-13rem)]">
+            <AtlasGroups groups={layout.groups} total={available.length} active={activeGroup?.hub.id ?? null}
+              open={expanded} onToggle={() => setShowGroups(!expanded)}
+              onPick={(id) => {
+                setIsland(id);
+                setSelectedId(null);
+                setMatchIndex(-1);
+                if (!roomy) setShowGroups(false);
+              }} />
+          </div>
+        )}
 
         {!data && !graphResult.error && <div className="absolute inset-0 grid"><GraphSkeleton /></div>}
         {((loading && data) || openingChunk) && (
@@ -447,11 +498,14 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
         )}
 
         {data && data.nodes.length > 0 && (
-          <div className={`absolute bottom-3 left-3 z-10 ${searching ? "hidden sm:block sm:left-[21.5rem]" : selected ? "hidden sm:block" : ""}`}>
+          <div className={`absolute bottom-16 left-3 z-10 sm:bottom-3 ${searching ? "hidden sm:block sm:left-[21.5rem]" : selected ? "hidden sm:block" : ""}`}>
             <GraphLegend
               counts={counts}
               hidden={hidden}
-              onToggle={(k) => setHidden((h) => { const next = new Set(h); if (next.has(k)) next.delete(k); else next.add(k); return next; })}
+              onToggle={(k) => {
+                setIsland(null);
+                setHidden((h) => { const next = new Set(h); if (next.has(k)) next.delete(k); else next.add(k); return next; });
+              }}
               edgeKinds={edgeKinds}
               shown={{ nodes: visible.nodes.length, edges: settings.showEdges ? visible.edges.length : 0 }}
               more={data.more ?? []}
@@ -461,15 +515,13 @@ function GraphPageContent({ initial }: { initial: URLSearchParams }) {
           </div>
         )}
 
-        <div className={`absolute bottom-3 right-3 z-10 ${!data?.nodes.length ? "hidden" : selected ? "hidden sm:block sm:right-[25.75rem]" : ""}`}>
-          <GraphToolbar
-            settings={settings}
-            onSettings={setSettings}
-            breadthApplies={breadthApplies}
+        <div className={`absolute bottom-3 right-3 z-10 ${!data?.nodes.length ? "hidden" : selected ? "hidden lg:block lg:right-[25.75rem]" : ""}`}>
+          <GraphControls
+            paused={paused}
+            onPause={stars && !reduced ? () => setPaused((value) => !value) : undefined}
             onZoom={(r) => canvas.current?.zoomBy(r)}
             onFit={() => canvas.current?.fit()}
             onRelayout={() => canvas.current?.relayout()}
-            onReset={() => { setSettings((s) => ({ ...DEFAULT_SETTINGS, mode: s.mode })); setHidden(new Set()); }}
           />
         </div>
 

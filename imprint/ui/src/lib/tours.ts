@@ -255,7 +255,7 @@ export const TOURS: Tour[] = [
       { target: "page-header", title: "Graph",
         body: "Projects, topics, sources and chunks as a graph. Click selects a node, double-click opens it, and the box here finds or searches." },
       { target: "graph-toolbar", optional: true, title: "Views and layout",
-        body: "Switch between the graph and the star view, zoom, fit everything in the window, and change how the graph is laid out." },
+        body: "Switch between Graph view and Star view. In Graph settings, choose Atlas to explore groups or Iris to follow one central node. Zoom and fit controls are at the bottom." },
     ],
   },
   {

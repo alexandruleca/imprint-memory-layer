@@ -324,7 +324,17 @@ Three tabs, linked as `/sources/#indexed`, `#excluded` and `#roots`; they act on
 - The details list a node's connections by kind, copy a source's path, read a source in full and can limit the graph to a node's connections.
   On phones they, and search results, are a bottom sheet.
 - The legend hides or shows each kind of node.
-  The toolbar switches between the **graph view** and the **star view**, zooms, fits, re-runs the layout and opens display and layout settings; this browser remembers them.
+  The toolbar switches between **Graph view** and **Star view** and opens **Graph settings**.
+  The controls at the bottom zoom, fit all nodes and re-run the layout.
+- In **Graph settings → Design**, choose **Atlas** (the default) or **Iris**.
+  This browser remembers one design for both views.
+  **Reset to defaults** restores Atlas and keeps your current view ([ADR 0504](adr/0504-atlas-and-iris-share-a-graph-design-setting.md)).
+  - **Atlas** groups the overview around up to seven projects with the widest topic coverage.
+    A shared topic follows its strongest link to one of these projects, with project size breaking ties.
+    Choose a group in **Groups** to isolate it, or **All groups** to see everything, including ungrouped nodes.
+    On the topic map the same control lists the existing topic groups.
+  - **Iris** centres the graph on the opened item or a well-connected, sizeable node in the overview.
+    An eye marks it in Graph view and Echo's iris follows the pointer in Star view.
 - **Topic map:** hiding projects in the overview makes topics the main nodes.
   The overview is then asked for again as the topic map (`GET /api/graph?scope=root&lens=topics`), marked by a **Topic map** chip beside the breadcrumbs: topics linked to the topics they share memories with ("Related topic"; heavier, more opaque and shorter the stronger the two go together) and gathered into groups.
   Each group has a main topic, its hub, drawn as a larger solid node whose label always shows, and its members share the hub's colour and are drawn towards it.
@@ -338,7 +348,9 @@ Three tabs, linked as `/sources/#indexed`, `#excluded` and `#roots`; they act on
   Dragging turns it, scrolling zooms, and hover, click, double-click and find work as in the graph.
   In a search, hits glow and the impulses run from the query to them.
   On the topic map each hub is a sun in its group's colour on the middle plane, with its members, tinted towards it, around it.
-  It loads only when chosen, pauses while the page is hidden, stands still with reduced motion, and without WebGL the page returns to the graph view.
+  **Pause motion** stops the ambient animation until you resume it or leave the page.
+  Star view loads only when chosen, pauses while the page is hidden and stands still with reduced motion.
+  Without WebGL the page returns to Graph view and keeps the design.
 
 ### Queue
 

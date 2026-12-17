@@ -3,9 +3,10 @@ title: ADR 0148 — The graph draws itself on a canvas, and as a star system
 description: The dashboard's Graph page renders from one sliced d3-force model with its own Canvas 2D renderer instead of G6, offers an animated three.js star view of the same model, and its scopes are built in fewer Qdrant requests and cached.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-08
 - Scope: the dashboard's Graph page (`imprint/ui/src/app/graph/`) and `GET /api/graph`; the MCP `graph_scope` tool gets the same scope builder. Measured in headless Chromium on Linux, not on a MacBook (see Validation)
+- Amended by: [ADR 0504](0504-atlas-and-iris-share-a-graph-design-setting.md) — the layout and presentation shared by the two views
 - Related: [ADR 0149](0149-graph-search-is-a-scope-of-its-own.md), [ADR 0043](0043-live-voice-and-echo-companion.md) (the Echo avatar whose flow the star view borrows), [dashboard](../dashboard.md#graph), [API](../api.md)
 
 ## Context

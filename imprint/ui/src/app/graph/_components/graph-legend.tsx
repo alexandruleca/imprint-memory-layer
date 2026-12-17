@@ -66,8 +66,8 @@ export function GraphLegend({
   const limited = KIND_ORDER.filter((k) => more.includes(k) && counts[k] > 0);
   const kinds = KIND_ORDER.filter((k) => counts[k] > 0 || listed.includes(k));
   return (
-    <div className="w-48 rounded-xl border border-border bg-card/90 p-2 text-xs shadow-lg backdrop-blur">
-      <ul aria-label="Node kinds" className="space-y-0.5">
+    <div className="max-w-[calc(100vw-1.5rem)] rounded-2xl border border-border bg-card/95 p-2 text-xs shadow-lg sm:w-56">
+      <ul aria-label="Node kinds" className="flex flex-wrap sm:block sm:space-y-0.5">
         {kinds.map((kind) => {
           const visible = !hidden.has(kind);
           const Toggle = visible ? Eye : EyeOff;
@@ -91,7 +91,7 @@ export function GraphLegend({
         })}
       </ul>
       {edgeKinds.length > 0 && (
-        <ul aria-label="Connections" className="mt-1.5 space-y-1 border-t border-border px-1.5 pt-2">
+        <ul aria-label="Connections" className="mt-1.5 hidden space-y-1 border-t border-border px-1.5 pt-2 sm:block">
           {edgeKinds.map((kind) => (
             <li key={kind} className="flex items-center gap-2 text-muted-foreground">
               <EdgeSample kind={kind} />
@@ -101,7 +101,7 @@ export function GraphLegend({
         </ul>
       )}
       <p className="mt-2 border-t border-border px-1.5 pt-1.5 text-[11px] text-muted-foreground">
-        {shown.nodes} nodes · {shown.edges} connections
+        {shown.nodes} {shown.nodes === 1 ? "node" : "nodes"} · {shown.edges} {shown.edges === 1 ? "connection" : "connections"}
       </p>
       {limited.length > 0 && (
         <p className="mt-1 px-1.5 text-[11px] text-muted-foreground">
