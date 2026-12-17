@@ -12,18 +12,39 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const root = path.dirname(fileURLToPath(import.meta.url));
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'imprint-microphone-'));
-const server = http.createServer((_request, response) => {
-  response.setHeader('Content-Type', 'text/html');
-  response.end('<!doctype html><title>Disposable microphone fixture</title>');
-});
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const origin = `http://127.0.0.1:${server.address().port}`;
+// The app opens only a service it started itself (ADR 0336), so it starts this one.
+const project = path.join(profile, 'project');
+await fs.mkdir(path.join(project, 'imprint'), { recursive: true });
+await fs.writeFile(path.join(project, 'imprint', '__init__.py'), '');
+await fs.writeFile(path.join(project, 'imprint', 'desktop_server.py'), `
+import http.server, os, sys, threading
+
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<!doctype html><title>Disposable microphone fixture</title>")
+
+    def log_message(self, *args):
+        pass
+
+# The app asks its service to stop by closing this pipe.
+threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Page).serve_forever()
+`);
+const free = http.createServer();
+await new Promise(resolve => free.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${free.address().port}`;
+await new Promise(resolve => free.close(resolve));
 let app;
 try {
   const env = { ...process.env, XDG_CONFIG_HOME: profile };
   delete env.ELECTRON_RUN_AS_NODE;
   app = await electron.launch({ executablePath: require('electron'), env,
     args: [path.join(root, 'main.js'), `--imprint-url=${origin}`, `--user-data-dir=${profile}`,
+      `--project-dir=${project}`, `--data-dir=${path.join(profile, 'data')}`,
+      `--python=${process.env.IMPRINT_SMOKE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')}`,
       '--use-fake-device-for-media-stream', ...process.platform === 'linux' ? ['--no-sandbox'] : []] });
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
   // Use the dashboard only once the app has shown it and finished loading it;
@@ -36,7 +57,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   assert.ok(page, 'dashboard opened');
-  assert.equal((await page.evaluate(() => window.electronAPI.requestMicrophoneAccess())).status, 'denied');
+  assert.equal((await page.evaluate(() => window.electronAPI.requestMicrophoneAccess())).status, 'page');
   assert.equal(await page.evaluate(() => window.electronAPI.openMicrophoneSettings()), false);
   if (process.platform !== 'darwin') {
     const capture = async constraints => page.evaluate(async constraints => {
@@ -48,14 +69,14 @@ try {
       } catch (error) { return error.name; }
     }, constraints);
     assert.equal(await capture({ audio: true }), 'NotAllowedError');
-    for (const route of ['/voice/', '/companion/']) {
+    for (const route of ['/voice/', '/companion/', '/notes/', '/chat/']) {
       await page.goto(origin + route);
       const consent = await page.evaluate(() => window.electronAPI.requestMicrophoneAccess());
       assert.ok(['granted', 'unmanaged', 'unknown', 'not-determined'].includes(consent.status), JSON.stringify(consent));
       assert.deepEqual(await capture({ audio: true }), ['audio']);
       assert.equal(await capture({ video: true }), 'NotAllowedError');
       assert.equal(await capture({ audio: true, video: true }), 'NotAllowedError');
-      await page.evaluate(() => { const frame = document.createElement('iframe'); frame.src = '/voice/'; document.body.append(frame); });
+      await page.evaluate(() => { const frame = document.createElement('iframe'); frame.src = location.pathname; document.body.append(frame); });
       const frame = await page.waitForSelector('iframe');
       const child = await frame.contentFrame();
       await child.waitForLoadState();
@@ -89,6 +110,5 @@ try {
       ...process.platform === 'linux' ? ['WSL/Xvfb smoke uses no-sandbox'] : []] }));
 } finally {
   await app?.close();
-  await new Promise(resolve => server.close(resolve));
   await fs.rm(profile, { recursive: true, force: true });
 }

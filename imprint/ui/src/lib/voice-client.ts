@@ -65,9 +65,10 @@ export class MicrophoneAccessError extends Error {
 
 /** Whether the OS answer lets capture go ahead. macOS has already asked if it
  * could, so only a grant does; Windows proceeds unless it reports a refusal;
- * Linux has no OS consent ("unmanaged") and capture decides. */
+ * Linux has no OS consent ("unmanaged") and capture decides. "page" is the
+ * desktop app's own refusal of this page, before it asks the OS. */
 export function microphoneAccessAllows(status: string, platform?: string) {
-  return platform === "darwin" ? status === "granted" : !["denied", "restricted", "error"].includes(status);
+  return platform === "darwin" ? status === "granted" : !["denied", "restricted", "error", "page"].includes(status);
 }
 
 function refused(step: MicrophoneStep, error: unknown) {
@@ -93,6 +94,7 @@ export function microphoneProblem(step: MicrophoneStep, error: unknown, platform
   }
   if (step === "permission") {
     if (error instanceof MicrophoneAccessError && error.status === "restricted") return "Microphone access is restricted by a system policy. Ask your device administrator; you can still type.";
+    if (error instanceof MicrophoneAccessError && error.status === "page") return "Istaryo itself blocked the microphone on this page; your system settings are not the cause. Quit and reopen Istaryo, then try again.";
     return `Istaryo couldn't check microphone permission. Quit and reopen Istaryo, then try again. (${message})`;
   }
   const plain = step === "worklet" ? "Microphone audio processing failed to load."

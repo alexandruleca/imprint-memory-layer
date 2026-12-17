@@ -130,6 +130,7 @@ function Start({ projects, defaultProject }: { projects: string[]; defaultProjec
           Everyone on this call knows it is being recorded. Recording people without their consent is illegal in many places.
         </label>
         {recorder.error && <p role="alert" className="text-sm text-destructive">{recorder.error}</p>}
+        {recorder.settings && <Button variant="outline" size="sm" onClick={() => void window.electronAPI?.openMicrophoneSettings?.()}>Open microphone settings</Button>}
         <Button disabled={!consent || !project.trim() || recorder.phase === "starting"}
           onClick={() => void startMeeting({ title, project: project.trim(), workspace: workspace || undefined,
             others, inputDevice: readVoicePreferences().inputDevice })}>

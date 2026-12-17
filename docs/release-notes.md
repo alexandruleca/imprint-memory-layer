@@ -3,6 +3,14 @@ title: Release notes
 description: Changes to expect when upgrading Istaryo.
 ---
 
+## Next release
+
+### Dictation works in the desktop app
+
+Dictation in Notes and Chat was refused in the desktop app, with a message that blamed the Windows or macOS microphone settings even when they allowed it.
+It now [opens the microphone](notes.md#dictating) there.
+When the system does refuse it, **Open microphone settings** beside the message takes you to the right page, in Notes, Chat and Recordings as in Echo.
+
 ## v0.79.0
 
 ### Grok and OpenCode

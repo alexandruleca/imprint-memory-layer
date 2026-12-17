@@ -269,6 +269,10 @@ show generic names before then. Choosing the speaker needs Chromium's Web Audio
 output selection, which the desktop app has; a browser without it shows no
 Speaker list.
 
+[Dictation](notes.md#dictating) and [Recordings](audio-ingestion.md) ask for the
+microphone the same way. **Open microphone settings** appears beside the message
+wherever macOS or Windows refuses it.
+
 - **macOS:** the first microphone action should show the system prompt.
   Affected `.pkg` installations (including observed v0.25.0) instead crash before
   consent because the enclosing app lacks microphone purpose text. Reinstalling
@@ -291,7 +295,8 @@ Speaker list.
 
 A missing microphone, a device another app holds and audio processing that fails
 to load each get their own message, with the browser's error name, and only a
-refusal mentions permission. The message stays in Voice and the floating
+refusal mentions permission. A page the desktop app itself keeps from the
+microphone says so, and does not send you to the system settings. The message stays in Voice and the floating
 companion until the next attempt, and typing keeps working.
 [ADR 0069](adr/0069-echo-opens-the-microphone-only-on-the-users-intent.md)
 records these choices.
@@ -693,11 +698,11 @@ voice releases the worker; API shutdown also stops it. A private lifetime pipe
 also stops the worker on abrupt API death, including Windows termination where
 Python cleanup cannot run. Hidden Windows startup works with either Selector or
 Proactor event loops. Electron permissions allow
-only audio on the current owned Voice/companion main frame, denying camera and
+only audio on the main frame of the current owned Voice, companion, Recordings,
+Notes or Chat page (`ui-electron/voice-permissions.js`), denying camera and
 other permission requests except the dashboard's existing same-origin clipboard
 text writes; clipboard reads remain denied. **Enable microphone** asks the main
-process for OS consent first, over IPC that only those same Voice and companion
-main frames may use; the main process checks the sender again after the user
+process for OS consent first, over IPC that only those same main frames may use; the main process checks the sender again after the user
 answers. macOS asks only when consent is not determined and honors denied or
 restricted status; Windows reports its desktop privacy setting. The only other
 desktop IPC opens the fixed macOS or Windows microphone settings page. The app's

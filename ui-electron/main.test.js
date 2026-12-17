@@ -511,7 +511,7 @@ test('Windows grants the microphone to both voice windows; request and check han
     assert.equal(await request(window, { mediaTypes: ['audio', 'video'] }), false);
     assert.equal(check(window, { mediaType: 'video' }), false);
   }
-  dashboard.url = `${origin}/chat/`;
+  dashboard.url = `${origin}/board/`;
   assert.equal(await request(dashboard, { mediaTypes: ['audio'] }), false);
   assert.equal(check(dashboard, { mediaType: 'audio' }), false);
 });
@@ -789,17 +789,17 @@ test('microphone consent and settings IPC refuse other pages and subframes and r
   const h = harness({ mediaStatus: 'not-determined', consent: () => new Promise(resolve => { answer = resolve; }) });
   await settle();
   const dashboard = h.windows[1];
-  assert.equal((await h.invoke('voice-microphone-access', dashboard)).status, 'denied');
+  assert.equal((await h.invoke('voice-microphone-access', dashboard)).status, 'page');
   assert.equal(await h.invoke('voice-microphone-settings', dashboard), false);
   assert.equal(h.calls.includes('media-status'), false);
   dashboard.url = 'http://127.0.0.1:8420/voice/';
   dashboard.webContents.mainFrame = {};
-  assert.equal((await h.handlers['voice-microphone-access']({ sender: dashboard.webContents, senderFrame: {} })).status, 'denied');
+  assert.equal((await h.handlers['voice-microphone-access']({ sender: dashboard.webContents, senderFrame: {} })).status, 'page');
   const pending = h.invoke('voice-microphone-access', dashboard);
   assert.equal(h.calls.filter(call => call === 'media-consent').length, 1);
-  dashboard.url = 'http://127.0.0.1:8420/chat/'; // navigated away while the OS dialog was open
+  dashboard.url = 'http://127.0.0.1:8420/board/'; // navigated away while the OS dialog was open
   answer(true);
-  assert.equal((await pending).status, 'denied');
+  assert.equal((await pending).status, 'page');
   dashboard.url = 'http://127.0.0.1:8420/voice/';
   assert.equal(await h.invoke('voice-microphone-settings', dashboard), true);
   assert.deepEqual(h.calls.find(call => call[0] === 'open-external'),
@@ -818,6 +818,21 @@ test('Windows reports its desktop privacy setting; Linux has no OS consent and n
   assert.equal(await linux.invoke('voice-microphone-settings', linux.windows[1]), false);
 });
 
+test('dictation in Notes and Chat is asked of the OS and can open its settings; Echo\'s controls stay refused there', async () => {
+  for (const route of ['/notes/?note=tour', '/chat/']) {
+    const h = harness({ alreadyUp: true, platform: 'win32', mediaStatus: 'granted' }); await settle();
+    const dashboard = h.windows[1];
+    dashboard.url = `http://127.0.0.1:8420${route}`;
+    assert.deepEqual(await h.invoke('voice-microphone-access', dashboard), { status: 'granted' });
+    assert.equal(await h.invoke('voice-microphone-settings', dashboard), true);
+    assert.deepEqual(h.calls.find(call => call[0] === 'open-external'), ['open-external', 'ms-settings:privacy-microphone']);
+    const details = { isMainFrame: true, mediaTypes: ['audio'], requestingUrl: dashboard.url };
+    assert.equal(await new Promise(done => h.calls.request(dashboard.webContents, 'media', done, details)), true);
+    assert.equal(h.calls.check(dashboard.webContents, 'media', 'http://127.0.0.1:8420', { mediaType: 'audio' }), true);
+    assert.equal(h.invoke('voice-wake-set', dashboard, { enabled: true, battery: false }), null);
+  }
+});
+
 test('the session permission request asks macOS consent and refuses a page that navigated away meanwhile', async () => {
   let answer;
   const h = harness({ mediaStatus: 'not-determined', consent: () => new Promise(resolve => { answer = resolve; }) });
@@ -826,7 +841,7 @@ test('the session permission request asks macOS consent and refuses a page that 
   dashboard.url = 'http://127.0.0.1:8420/voice/';
   const details = { isMainFrame: true, mediaTypes: ['audio'], requestingUrl: dashboard.url };
   const result = new Promise(done => h.calls.request(dashboard.webContents, 'media', done, details));
-  dashboard.url = 'http://127.0.0.1:8420/chat/';
+  dashboard.url = 'http://127.0.0.1:8420/board/';
   answer(true);
   assert.equal(await result, false);
   assert.equal(h.calls.check(dashboard.webContents, 'media', 'https://foreign.test', { mediaType: 'audio' }), false);
@@ -1125,7 +1140,7 @@ test('a chosen wake word listens from a hidden, unthrottled window, and the tray
   assert.equal(await allowed(dashboard.webContents), false, 'the dashboard on /wake gets nothing');
   ear.url = `${ORIGIN}/voice/`;
   assert.equal(await allowed(ear.webContents), false, 'the listener elsewhere gets nothing');
-  assert.equal((await h.invoke('voice-microphone-access', ear)).status, 'denied');
+  assert.equal((await h.invoke('voice-microphone-access', ear)).status, 'page');
   ear.url = `${ORIGIN}/wake/`; dashboard.url = `${ORIGIN}/`;
   h.emit('win-close', dashboard); await settle();
   const orb = h.windows.find(window => window.url === `${ORIGIN}/launcher/`);
