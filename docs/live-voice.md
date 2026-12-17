@@ -14,9 +14,11 @@ The dashboard's **Voice** page supplies a real modeled 3D anime head, streamed l
 audio, typed or microphone questions, transient transcripts and two reasoning
 routes:
 
-- **Same local model as Chat** (default): LFM recognizes speech by default. Istaryo's
-  existing local chat model reasons using its existing read tools; the selected
-  speech backend synthesizes phrases as chat text arrives. Remote chat providers are rejected for this route.
+- **Same model as Chat** (default): LFM recognizes speech by default. The model
+  that answers in Chat reasons using its existing read tools; the selected
+  speech backend synthesizes phrases as chat text arrives.
+  That model is the local one unless you chose a [model connection](configuration.md#model-connections) or a company's model for Chat.
+  Your words then go there as text, with the parts of your memory used to answer; hearing and speech stay on this computer ([ADR 0502](adr/0502-the-person-adds-model-connections-with-their-own-address-and-key.md)).
 - **Small voice model · LFM 1.5B**: After speech recognition, Istaryo retrieves
   compact evidence using the actual MCP search implementation, and LFM generates
   interleaved text and audio. Retrieval is fixed by Istaryo; the audio model does
@@ -70,7 +72,7 @@ This can take a few minutes. A top-bar indicator links back to setup while you
 continue using other dashboard pages. Completion enables **Start conversation**;
 it never opens the microphone or starts a conversation automatically.
 
-The **Same local model as Chat** route may download the configured chat model
+With the local model, the **Same model as Chat** route may download the configured chat model
 on your first question. Voice shows its real download bytes and loading stages
 rather than a generic thinking state. This setup has a separate 30-minute
 budget; normal reply generation times out after two minutes without progress.
@@ -130,7 +132,7 @@ Echo's own `voice.stt_backend` setting and the wake listener stay unchanged.
 ## Use Supertonic 3 for speech output
 
 LFM is the default speech backend.
-Supertonic 3 is an opt-in CPU voice for **Same local model as Chat** and supports English and Romanian output.
+Supertonic 3 is an opt-in CPU voice for **Same model as Chat** and supports English and Romanian output.
 Echo still needs the normal LFM runtime for default microphone recognition and the **Small voice model** route.
 The Supertonic process receives only the phrase to speak, the look's preset voice and the language hint.
 Once installed, speech runs offline and uses Echo's existing playback, avatar effect and stop controls.

@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/loaders";
 import { PageHeader } from "@/components/split-page";
 import { switchMode } from "@/components/mode-switch";
+import { ModelConnections } from "@/components/model-connections";
 import { applySimpleSetting, getSimpleSettings, type SimpleGroup, type SimpleItem } from "@/lib/api";
 import { setTheme, useThemeChoice, type ThemeChoice } from "@/lib/theme";
 import { refreshUiState } from "@/lib/ui-mode";
@@ -73,18 +74,19 @@ export function SimpleSettings() {
         )}
         {settings.loading && [0, 1, 2].map((n) => <Skeleton key={n} className="h-48 w-full rounded-xl" />)}
         {groups.map((group) => (
-          <GroupCard key={group.id} group={group} desktop={desktop} busy={busy} onApply={apply} />
+          <GroupCard key={group.id} group={group} desktop={desktop} busy={busy} onApply={apply} onChanged={settings.refresh} />
         ))}
       </div>
     </div>
   );
 }
 
-function GroupCard({ group, desktop, busy, onApply }: {
+function GroupCard({ group, desktop, busy, onApply, onChanged }: {
   group: SimpleGroup;
   desktop: boolean;
   busy: string | null;
   onApply: (item: SimpleItem, choice: { on: boolean } | { option: number }) => void;
+  onChanged: () => void;
 }) {
   const Icon = ICONS[group.id] ?? Bot;
   // What only the desktop app uses is left out of a browser.
@@ -104,7 +106,7 @@ function GroupCard({ group, desktop, busy, onApply }: {
       <CardContent className="mt-4 divide-y divide-border border-t border-border px-0">
         {items.map((item) => (
           <div key={item.id} className="px-4 py-4 sm:px-6">
-            <ItemRow item={item} busy={busy === item.id} disabled={busy !== null} onApply={onApply} />
+            <ItemRow item={item} busy={busy === item.id} disabled={busy !== null} onApply={onApply} onChanged={onChanged} />
           </div>
         ))}
         {group.advanced.length > 0 && (
@@ -145,11 +147,12 @@ function Locked({ env }: { env: string }) {
   );
 }
 
-function ItemRow({ item, busy, disabled, onApply }: {
+function ItemRow({ item, busy, disabled, onApply, onChanged }: {
   item: SimpleItem;
   busy: boolean;
   disabled: boolean;
   onApply: (item: SimpleItem, choice: { on: boolean } | { option: number }) => void;
+  onChanged: () => void;
 }) {
   const id = useId();
   const theme = useThemeChoice();
@@ -197,6 +200,10 @@ function ItemRow({ item, busy, disabled, onApply }: {
     );
   }
 
+  if (item.kind === "connections") {
+    return <div className="space-y-2.5"><Heading id={id} item={item} busy={false} /><ModelConnections onChanged={onChanged} /></div>;
+  }
+
   if (item.kind === "theme") {
     return (
       <Options id={id} item={item} busy={false} disabled={false} value={String(THEMES.findIndex((t) => t.value === theme))}
@@ -240,7 +247,7 @@ function Options({ id, item, busy, disabled, value, options, onChoose }: {
           const selected = value === String(index);
           const off = disabled || !!option.unavailable;
           return (
-            <label key={option.label}
+            <label key={`${index}-${option.label}`}
               className={cn(
                 "flex items-start gap-2.5 rounded-xl border bg-background p-3 text-xs transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring",
                 selected ? "border-foreground ring-1 ring-foreground" : "border-border",

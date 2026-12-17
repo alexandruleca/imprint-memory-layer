@@ -109,7 +109,7 @@ model downloads. Locally, prompts are measured with the loaded model's actual
 tokenizer/template. Remote chat uses `chat.n_ctx` as an analysis budget and a
 UTF-8-byte-based token estimate; it cannot verify the remote tokenizer or actual
 server context limit. Set `chat.n_ctx` for that provider if the budget needs to
-change. Both routes reserve the configured `chat.max_tokens` for synthesis.
+change; a model connection has its own context and longest reply instead. Both routes reserve the configured `chat.max_tokens` for synthesis.
 
 When section analysis has captured an original, a tool-capable coordinator also
 gets **read_chat_section**. It reads bounded exact character ranges using the
@@ -135,6 +135,6 @@ preserve uncertainty and reread originals for exact details. Models without a
 supported tool format can use analysis but cannot call the reread tool. The
 small LFM voice route does not use this chat pipeline.
 
-Remote provider configuration remains supported. Non-thinking template control here applies to the in-process runtime. LLM tagging also asks OpenAI-compatible servers not to think (`chat_template_kwargs` for vLLM and an `openai` provider at another address, `reasoning_effort: "none"` for Ollama); other uses of remote servers configure thinking at the server ([ADR 0166](adr/0166-tagging-never-asks-a-model-to-think.md)). An external model is not automatically equivalent to the pinned GGUF.
+Chat, Echo and summaries can also use a model on another server through a [model connection](configuration.md#model-connections), and the earlier provider settings remain supported. Non-thinking template control here applies to the in-process runtime. LLM tagging also asks OpenAI-compatible servers not to think (`chat_template_kwargs` for vLLM and an `openai` provider at another address, `reasoning_effort: "none"` for Ollama); other uses of remote servers configure thinking at the server ([ADR 0166](adr/0166-tagging-never-asks-a-model-to-think.md)). An external model is not automatically equivalent to the pinned GGUF.
 
 See [model selection rationale](local-model-selection.md), [tagging](tagging.md) and [ADR 0010](adr/0010-qwen-defaults-and-explicit-reindex.md) for validation and remaining evaluation work.

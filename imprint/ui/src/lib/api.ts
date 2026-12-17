@@ -954,6 +954,7 @@ export type SimpleItem = { id: string; title: string; desc: string; desktop: boo
       options: { label: string; detail: string; unavailable: string; working?: boolean }[] }
   | { kind: "link"; href: string; label: string }
   | { kind: "theme" }
+  | { kind: "connections" }
   | { kind: "report"; ok: boolean; lines: string[]; note: string }
 );
 export type SimpleGroup = { id: string; title: string; desc: string; advanced: { id: string; title: string }[]; items: SimpleItem[] };
@@ -965,6 +966,39 @@ export async function applySimpleSetting(id: string, choice: { on: boolean } | {
     method: "PUT",
     body: JSON.stringify(choice),
   });
+}
+
+/** A model server or company API the person added (imprint/connections.py). Its key is never sent here:
+ * `key_in` says where it is kept ("" without one), `key_from_env` which variable stands in for it. */
+export type ModelConnection = {
+  id: string; name: string; kind: string; kind_title: string; url: string; host: string; model: string;
+  context: number; max_tokens: number; key_in: "" | "keychain" | "file"; key_from_env: string;
+  used_by: ("chat" | "recaps")[]; exposed: boolean;
+};
+export type ModelConnections = {
+  connections: ModelConnection[];
+  kinds: { id: string; title: string; url: string }[];
+  defaults: { context: number; max_tokens: number };
+};
+/** What the form sends. Leaving `key` out keeps the saved one; "" removes it. */
+export type ModelConnectionFields = {
+  kind: string; name: string; url?: string; key?: string; model: string; context?: number; max_tokens?: number; use?: string[];
+};
+export type ModelConnectionTest = { ok: boolean; text: string; models: { id: string; context: number | null }[] };
+export async function getConnections() {
+  return fetchAPI<ModelConnections>("/api/connections");
+}
+export async function saveConnection(fields: ModelConnectionFields, id?: string) {
+  return fetchAPI<ModelConnections & { id: string }>(id ? `/api/connections/${encodeURIComponent(id)}` : "/api/connections", {
+    method: id ? "PUT" : "POST",
+    body: JSON.stringify(fields),
+  });
+}
+export async function testConnection(fields: Partial<ModelConnectionFields>, id?: string) {
+  return fetchAPI<ModelConnectionTest>("/api/connections/test", { method: "POST", body: JSON.stringify({ ...fields, id }) });
+}
+export async function removeConnection(id: string) {
+  return fetchAPI<ModelConnections & { stopped: string[] }>(`/api/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function getConfig() {

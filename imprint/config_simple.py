@@ -14,6 +14,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+from . import connections
 from .config_schema import SETTINGS_BY_KEY, Choice, resolve, set_value
 
 
@@ -36,7 +37,9 @@ class Item:
     own_choices: str = ""  # a choice whose options are this setting's own choices
     link: str = ""  # a page of the dashboard instead of a setting
     link_label: str = ""
-    kind: str = ""  # "theme" and "report": drawn by the dashboard or computed here
+    kind: str = ""  # "theme", "connections" and "report": drawn by the dashboard or computed here
+    # The job (connections.JOBS) whose options end with the person's model connections.
+    job: str = ""
     when: tuple[tuple[str, Any], ...] = ()  # shown while these settings have these values
     desktop: bool = False  # only the desktop app uses it
 
@@ -57,8 +60,9 @@ _COMPANY = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Google", "o
 GROUPS: tuple[Group, ...] = (
     Group("assistant", "Assistant", "The model that answers in Chat and when you talk to Echo.", (
         Item("assistant-runs", "Where the assistant runs",
-             "On this computer, nothing you ask leaves it. With a company's model, your questions and the parts of "
-             "your memory used to answer them are sent to that company.",
+             "On this computer, nothing you ask leaves it. With a company's model or your own server, your questions "
+             "and the parts of your memory used to answer them are sent there. Echo always hears and speaks on this computer.",
+             job="chat",
              options=(
                  Option("On this computer", "Private. Downloads its model the first time you chat.", {"chat.provider": "local"}),
                  Option("Anthropic (Claude)", "Needs an Anthropic API key on this computer.", {"chat.provider": "anthropic"},
@@ -68,6 +72,9 @@ GROUPS: tuple[Group, ...] = (
                  Option("Google Gemini", "Needs a Google API key on this computer.", {"chat.provider": "gemini"},
                         needs_env=_KEY_ENV["gemini"]),
              )),
+        Item("assistant-connections", "Model connections",
+             "Servers and companies whose models you can use: your own server, OpenRouter, Anthropic, OpenAI, Google and others. "
+             "A key is saved on this computer and is never shown again.", kind="connections"),
         Item("assistant-model", "Model on this computer",
              "The larger model answers better and needs a computer with a lot of memory.",
              own_choices="chat.local_model", when=(("chat.provider", "local"),)),
@@ -134,6 +141,11 @@ GROUPS: tuple[Group, ...] = (
         Item("tidy-recaps", "A recap after each AI session",
              "When a session with an AI tool ends, a model writes a short recap and keeps its decisions as memories.",
              key="summarizer.enabled"),
+        Item("tidy-recaps-model", "What writes the recaps",
+             "On this computer, the session stays here. A connection receives each session's conversation, "
+             "with known passwords and keys removed.", job="recaps",
+             options=(Option("On this computer", "Private.", {"summarizer.provider": "local"}),),
+             when=(("summarizer.enabled", True),)),
     ), advanced=(("settings-organize", "Organize"), ("settings-tagger", "Tagging"), ("settings-summarizer", "Session summaries"))),
     Group("privacy", "Privacy", "What Istaryo stores, and what leaves this computer.", (
         Item("privacy-leaves", "What leaves this computer", "", kind="report"),
@@ -231,7 +243,18 @@ GROUPS: tuple[Group, ...] = (
 ITEMS: dict[str, Item] = {item.id: item for group in GROUPS for item in group.items}
 
 
+def _connections() -> list[connections.Connection]:
+    try:
+        return connections.every()
+    except ValueError:
+        return []  # the Model connections list says why it cannot be read
+
+
 def _options(item: Item) -> tuple[Option, ...]:
+    if item.job:
+        provider, connection = connections.JOBS[item.job]
+        return (*item.options, *(Option(found.name, f"{found.model} at {found.host}", {provider: connections.PROVIDER, connection: found.id})
+                                 for found in _connections()))
     if not item.own_choices:
         return item.options
     setting = SETTINGS_BY_KEY[item.own_choices]
@@ -257,25 +280,31 @@ def _choices(option: Option) -> list[Choice]:
 
 def _unavailable(option: Option) -> str:
     if option.needs_env and not os.environ.get(option.needs_env):
-        return f"No key found on this computer ({option.needs_env})"
+        return f"Add it below under Model connections, or set {option.needs_env}"
     return next((choice.unavailable for choice in _choices(option) if choice.unavailable), "")
+
+
+def _destination(job: str) -> str:
+    """Where a job that does not run here sends its text."""
+    if (found := connections.chosen(job)) is not None:
+        return found.place
+    provider = resolve(connections.JOBS[job][0])[0]
+    return "a model connection that no longer exists" if provider == connections.PROVIDER else _COMPANY.get(provider, provider)
 
 
 def _leaves() -> list[str]:
     """In plain words, what is sent off this computer with the settings as they are."""
     lines = []
-    provider = resolve("chat.provider")[0]
-    if provider != "local":
+    if resolve("chat.provider")[0] != "local":
         lines.append(f"Chat and Echo: your questions, and the parts of your memory used to answer them, go to "
-                     f"{_COMPANY.get(provider, provider)}.")
+                     f"{_destination('chat')}.")
     if resolve("tagger.llm")[0]:
         provider = resolve("tagger.llm_provider")[0]
         if provider != "local":
             lines.append(f"Smarter labels: each new memory's text goes to {_COMPANY.get(provider, provider)}.")
     if resolve("summarizer.enabled")[0]:
-        provider = resolve("summarizer.provider")[0]
-        if provider != "local":
-            lines.append(f"Session recaps: each session's conversation goes to {_COMPANY.get(provider, provider)}.")
+        if resolve("summarizer.provider")[0] != "local":
+            lines.append(f"Session recaps: each session's conversation goes to {_destination('recaps')}.")
     return lines
 
 
@@ -283,8 +312,8 @@ def _item(item: Item) -> dict:
     row: dict[str, Any] = {"id": item.id, "title": item.title, "desc": item.desc, "desktop": item.desktop}
     if item.link:
         return {**row, "kind": "link", "href": item.link, "label": item.link_label}
-    if item.kind == "theme":
-        return {**row, "kind": "theme"}
+    if item.kind in ("theme", "connections"):
+        return {**row, "kind": item.kind}
     if item.kind == "report":
         lines = _leaves()
         return {**row, "kind": "report", "ok": not lines,
@@ -341,6 +370,7 @@ def apply(item_id: str, *, on: bool | None = None, option: int | None = None) ->
     reason = _unavailable(chosen)
     if reason:
         raise ValueError(reason)
-    for key, value in chosen.values.items():
+    # The provider last: it must not name a connection that is not chosen yet.
+    for key, value in reversed(chosen.values.items()):
         set_value(key, str(value))
     return list(chosen.values)

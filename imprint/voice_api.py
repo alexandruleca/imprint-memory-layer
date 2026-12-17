@@ -22,7 +22,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 import httpx
 
-from . import config, config_schema, dashboard_auth, dictation, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
+from . import config, config_schema, connections, dashboard_auth, dictation, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
 from .http_security import from_another_site, local_host, local_origin, loopback_address
 from .voice_memory import INSTRUCTIONS, VoiceMemoryError, _json
 
@@ -237,6 +237,7 @@ def status():
     return {"configured": root is not None, "installed": bool(root and voice_runtime.installed(root)),
             "supported": voice_runtime.supported(),
             "busy": sessions.active, "chat_provider": config_schema.resolve("chat.provider")[0],
+            "chat_connection": found.name if (found := connections.chosen("chat")) is not None else None,
             "workspace": config.get_active_workspace(), "model": "LFM2.5-Audio · 1.5B", "language": "en"}
 
 
@@ -306,8 +307,11 @@ async def create_session(request: Request):
             raise ValueError()
     except (ValueError, AttributeError):
         raise HTTPException(400, "Invalid workspace, voice engine or chat") from None
-    if engine == "chat" and config_schema.resolve("chat.provider")[0] != "local":
-        raise HTTPException(409, "Select a local chat provider or use the small voice model")
+    if engine == "chat":
+        from . import chat as chat_model
+        # A company named by chat.provider, or a connection: whatever answers in Chat answers here.
+        if chat_model._is_remote_provider() and (problem := chat_model._remote_problem()):
+            raise HTTPException(409, f"{problem}, or use the small voice model")
     if voice_setup.setup.snapshot()["busy"]:
         raise HTTPException(409, "Echo setup is still running")
     if not status()["installed"] or not status()["supported"]:
@@ -1134,7 +1138,9 @@ class Conversation:
                             budget.reschedule(asyncio.get_running_loop().time() + TURN_TIMEOUT)
                             provisioning = False
                         if kind == "error":
-                            raise VoiceMemoryError("The chat model could not reply. Open Chat to check its setup.")
+                            # What a connection said is worded for the person; a local failure is not.
+                            raise VoiceMemoryError(f"{event['error']}." if connections.chosen("chat") is not None and event.get("error")
+                                                   else "The chat model could not reply. Open Chat to check its setup.")
                         if kind == "token":
                             text = event["text"]
                             answer += text

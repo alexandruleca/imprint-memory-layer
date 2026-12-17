@@ -65,12 +65,12 @@ class VoiceBoundaryTests(unittest.TestCase):
         registry.leases[token]["expires"] = 0
         self.assertIsNone(registry.consume(token, "http://localhost:8420"))
 
-    def test_session_boundary_rejects_remote_origins_unknown_workspaces_and_remote_chat(self):
+    def test_session_boundary_rejects_remote_origins_unknown_workspaces_and_a_chat_model_without_its_key(self):
         for headers in ({"Origin": "https://evil.test"}, {"Origin": "http://127.0.0.1:3100"}, {"Origin": "null"}):
             self.assertEqual(self.client.post("/api/voice/sessions", json={}, headers=headers).status_code, 403)
         for body in ({"workspace": "missing"}, {"engine": "remote"}, {"engine": []}, [], {"workspace": []}):
             self.assertEqual(self.client.post("/api/voice/sessions", json=body).status_code, 400)
-        with patch.dict(os.environ, {"IMPRINT_CHAT_PROVIDER": "openai"}):
+        with patch.dict(os.environ, {"IMPRINT_CHAT_PROVIDER": "openai", "OPENAI_API_KEY": ""}):
             self.assertEqual(self.client.post("/api/voice/sessions", json={"engine": "chat"}).status_code, 409)
             self.token(engine="lfm")
 

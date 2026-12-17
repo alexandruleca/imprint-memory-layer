@@ -23,14 +23,14 @@ Complete source snapshots are redacted before splitting into spans. Export/impor
 
 ## Text sent to models
 
-The opt-in LLM tagger (`tagger.llm`) and the session summarizer (`summarizer.enabled`) redact their whole prompt before it reaches any provider: Anthropic, OpenAI, Gemini, Ollama, vLLM or the local model. With Privacy Filter on, it runs on the prompt too. Tags, types and summaries are therefore derived from redacted text, and no secret fragment can come back as a stored tag.
+The opt-in LLM tagger (`tagger.llm`) and the session summarizer (`summarizer.enabled`) redact their whole prompt before it reaches any provider: Anthropic, OpenAI, Gemini, Ollama, vLLM, a [model connection](configuration.md#model-connections) or the local model. With Privacy Filter on, it runs on the prompt too. Tags, types and summaries are therefore derived from redacted text, and no secret fragment can come back as a stored tag.
 
 The local model reads a [Note](notes.md#the-local-model) with its secrets hidden too.
 
 Two paths send text unchanged:
 
 - **Recall's local planning.** Its evidence is already-redacted memory, and its model runs on this computer.
-- **The dashboard chat.** What you type goes to the provider you chose, as you wrote it. Memories its tools read go to that provider as stored: one written since redaction existed holds placeholders, but one stored earlier, or under fewer rules, keeps its secrets until you [scrub](#data-stored-before-istaryo-scrub) it. Memories it stores pass the write step. The running summary of a long conversation is the exception: what its summarizer reads and what it writes are redacted, so the stored summary holds no secret ([ADR 0141](adr/0141-chat-summarizes-what-no-longer-fits-and-can-look-back.md)).
+- **The dashboard chat, and Echo when it uses the same model.** What you type or say goes to the provider or connection you chose, as you put it. Memories its tools read go to that provider as stored: one written since redaction existed holds placeholders, but one stored earlier, or under fewer rules, keeps its secrets until you [scrub](#data-stored-before-istaryo-scrub) it. Memories it stores pass the write step. The running summary of a long conversation is the exception: what its summarizer reads and what it writes are redacted, so the stored summary holds no secret ([ADR 0141](adr/0141-chat-summarizes-what-no-longer-fits-and-can-look-back.md)).
 
 One store keeps the person's text as written: a Note's own words, secrets included, stay in `person_notes.sqlite3` on their device, which only their dashboard reads ([ADR 0441](adr/0441-notes-are-the-persons-documents-with-a-redacted-searchable-copy.md)).
 `istaryo scrub` does not change them.
