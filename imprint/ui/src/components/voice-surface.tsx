@@ -21,7 +21,7 @@ import type { ChatSession, ConfigChoice } from "@/lib/types";
 import "@/styles/voice.css";
 
 const EchoAvatar = dynamic(() => import("./echo-avatar"), { ssr: false });
-type RuntimeStatus = { configured: boolean; installed: boolean; supported: boolean; chat_provider: string; workspace: string };
+type RuntimeStatus = { configured: boolean; installed: boolean; supported: boolean; chat_provider: string; chat_connection?: string | null; workspace: string };
 type TurnActions = { retry: (id: number) => void; replay: (id: number) => void; withdraw: (id: number) => void;
   answer: (questionId: string, text: string) => void };
 
@@ -410,7 +410,7 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
             {compact && picker && <div className="voice-look"><span>Echo&apos;s look and voice</span>{picker(true)}</div>}
             <div className="voice-settings">
               <label>Voice reasoning <select aria-label="Voice reasoning model" value={engine} onChange={event => chooseEngine(event.target.value as "chat" | "lfm")}>
-                <option value="chat" disabled={runtime?.chat_provider !== "local"}>Same local model as Chat</option><option value="lfm">Small voice model · LFM 1.5B</option>
+                <option value="chat">Same model as Chat{runtime && runtime.chat_provider !== "local" ? ` · ${runtime.chat_connection ?? runtime.chat_provider}` : ""}</option><option value="lfm">Small voice model · LFM 1.5B</option>
               </select></label>
               <label>Microphone <select aria-label="Microphone" value={inputDevice} onChange={event => chooseInput(event.target.value)}>
                 {deviceOptions(devices.inputs, inputDevice, devices.defaultInput)}

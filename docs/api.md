@@ -456,6 +456,11 @@ available.
 | GET | `/api/config` | All resolved config values + their source, and each setting's choices; `model.device`'s say what each value does on this device, and `model.gpu_device`'s list the GPUs llama.cpp finds. |
 | PUT | `/api/config/{key}` | Set a config key. Body: `{"value": ...}`. |
 | DELETE | `/api/config/{key}` | Remove the `config.json` override. |
+| GET | `/api/connections` | The [model connections](configuration.md#model-connections), `{connections, kinds, defaults}`. Each has its address, model, limits and `used_by`; `key_in` says where its key is (`keychain`, `file` or empty), and no answer holds a key. |
+| POST | `/api/connections` | Add one: `{"kind", "name", "url", "key", "model", "context", "max_tokens", "use"}`. `use` lists the jobs to give it, `chat` (Chat and Echo) and `recaps`. This and the next three need the per-launch secret. |
+| PUT | `/api/connections/{id}` | Change one; fields left out stay. Without `key` the saved one stays, `""` removes it, and a new host needs it again. |
+| DELETE | `/api/connections/{id}` | Remove one and its key. `stopped` lists the jobs that went back to the local model. |
+| POST | `/api/connections/test` | Ask a server for its models: `{ok, text, models}`. Takes the fields above, with `id` for a saved one, whose key goes only to its own server. |
 | GET | `/api/ui` | `{mode, tutorials}`: the dashboard this device shows (`ui.mode`) and whether tutorials start by themselves (`ui.tutorials`), read by the dashboard before it draws its navigation ([ADR 0182](adr/0182-the-dashboard-has-a-simple-and-an-advanced-form.md)). |
 | GET | `/api/settings/simple` | The simple dashboard's settings: groups of items, each a `switch` (`on`), a `choice` (`options`, `selected` or `null` when the stored values match none), a `link`, the `theme` or the `report` of what leaves the computer. `locked` names the environment variable that holds an item's setting. |
 | PUT | `/api/settings/simple/{item}` | Apply one item: `{"on": bool}` for a switch, `{"option": n}` for a choice, which writes every setting of that option. Returns the keys written and the groups again. 400 for a choice the item does not offer or an option that is unavailable here, 404 for an unknown item. |

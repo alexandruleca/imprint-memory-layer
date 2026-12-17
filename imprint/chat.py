@@ -27,6 +27,7 @@ from typing import Any, Callable, Collection, Generator, NamedTuple
 
 from . import config
 from . import config_schema
+from . import connections
 from . import model_profiles as profiles
 from . import person_notes
 from . import read_api
@@ -82,7 +83,9 @@ def _get_chat_provider() -> str:
 
 
 def _get_chat_model() -> str:
-    """Resolve chat model name: explicit config > provider default."""
+    """Resolve chat model name: the connection's, else explicit config > provider default."""
+    if (found := connections.chosen("chat")) is not None:
+        return found.model
     val, source = config_schema.resolve("chat.model")
     if source != "default" and val:
         return str(val)
@@ -93,6 +96,31 @@ def _get_chat_model() -> str:
 
 def _is_remote_provider() -> bool:
     return _get_chat_provider() != "local"
+
+
+def _remote_problem() -> str | None:
+    """Why the chosen provider cannot answer, as far as is known without asking it."""
+    provider = _get_chat_provider()
+    if provider == connections.PROVIDER:
+        return connections.missing("chat")
+    defaults = _CHAT_PROVIDER_DEFAULTS.get(provider)
+    if not defaults:
+        return f"unknown chat provider: {provider}"
+    key_env = defaults.get("key_env")
+    return f"{key_env} not set for provider '{provider}'" if key_env and not os.environ.get(key_env) else None
+
+
+def _remote_limits() -> tuple[int, int]:
+    """The context and the longest reply of the chosen provider."""
+    if (found := connections.chosen("chat")) is not None:
+        return found.context, found.max_tokens
+    return int(_cfg("chat.n_ctx")), int(_cfg("chat.max_tokens"))
+
+
+def _failure(error: Exception) -> str:
+    """Why a turn failed, in plain words where a connection was asked."""
+    found = connections.chosen("chat")
+    return connections.explain(found, error) if found is not None else f"generation failed: {error}"
 
 
 # ── Tool registry ───────────────────────────────────────────
@@ -608,6 +636,7 @@ def _answer_result(answer: str | None) -> str:
 
 
 SYSTEM_PROMPT = """You are Istaryo Echo, a local AI memory assistant. You help users explore, query, and manage their Istaryo Imprint knowledge base — a semantic index of code, decisions, patterns, conversations, and structured facts. Everything runs locally and offline."""
+LOCAL_ONLY = " Everything runs locally and offline."
 
 # Guidance for using the tools; sent only when tools are offered.
 TOOL_STRATEGY = """
@@ -891,16 +920,16 @@ def status() -> dict:
 
     if provider != "local":
         # Remote provider — always "ready" (no local model needed)
-        defaults = _CHAT_PROVIDER_DEFAULTS.get(provider, {})
-        key_env = defaults.get("key_env")
-        missing_key = key_env and not os.environ.get(key_env)
+        problem = _remote_problem()
+        found = connections.chosen("chat")
         return {
             "installed": True,
             "provider": provider,
+            "connection": found.name if found is not None else None,
             "model": _get_chat_model(),
-            "model_ready": not missing_key,
+            "model_ready": not problem,
             "model_path": "",
-            "error": f"{key_env} not set" if missing_key else None,
+            "error": problem,
         }
 
     # Local provider. A missing model is not an error: the first chat
@@ -1011,6 +1040,8 @@ def _trim_tool_result(result: str, max_chars: int = 4000) -> str:
 def _get_openai_client():
     """Build an OpenAI client for the configured remote provider."""
     import openai
+    if (found := connections.chosen("chat")) is not None:
+        return connections.client(found)
     provider = _get_chat_provider()
     defaults = _CHAT_PROVIDER_DEFAULTS.get(provider, _CHAT_PROVIDER_DEFAULTS["openai"])
 
@@ -1043,7 +1074,8 @@ def _remote_turn(messages: list[dict], tools: list[dict] | None, max_tokens: int
     """One assistant turn of the remote provider. Yields reply text and
     returns the tool calls assembled from the streamed tool_call deltas."""
     parts: dict[int, dict] = {}
-    with _get_openai_client().chat.completions.create(
+    with connections.complete(
+        _get_openai_client(),
         model=_get_chat_model(),
         messages=[_wire_message(m) for m in messages],
         tools=tools,
@@ -1125,7 +1157,7 @@ def _guidelines(llm, remote: bool, *, searchable: bool) -> str:
     none or the store cannot be read."""
     from . import core_memories
     try:
-        context = int(_cfg("chat.n_ctx")) if remote else int(llm.n_ctx())
+        context = _remote_limits()[0] if remote else int(llm.n_ctx())
         return core_memories.guidance(min(core_memories.SESSION_BUDGET, context // 4), searchable=searchable)
     except Exception:
         return ''
@@ -1224,16 +1256,8 @@ def stream_reply(
     llm = None
 
     if remote:
-        # Validate remote provider connectivity
-        provider = _get_chat_provider()
-        defaults = _CHAT_PROVIDER_DEFAULTS.get(provider)
-        if not defaults:
-            yield {"type": "error", "error": f"unknown chat provider: {provider}"}
-            yield {"type": "done"}
-            return
-        key_env = defaults.get("key_env")
-        if key_env and not os.environ.get(key_env):
-            yield {"type": "error", "error": f"{key_env} not set for provider '{provider}'"}
+        if problem := _remote_problem():
+            yield {"type": "error", "error": problem}
             yield {"type": "done"}
             return
     else:
@@ -1280,7 +1304,9 @@ def stream_reply(
     from .device import current
     device_context = json.dumps({'current_device': current(), 'working_directory': os.getcwd()})
     asking = ask is not None and tools is not None
-    instructions = (SYSTEM_PROMPT + ((TOOL_STRATEGY + (ASKING if asking else "") +
+    # The closing sentence is true of the local model only.
+    introduction = SYSTEM_PROMPT.removesuffix(LOCAL_ONLY) if remote else SYSTEM_PROMPT
+    instructions = (introduction + ((TOOL_STRATEGY + (ASKING if asking else "") +
                                       (chat_memory.STRATEGY if history else "")) if tools and not fact else "") +
         '\n\n# Device and path context\n' + device_context +
         '\nShared memories and conversations remain useful on every device. '
@@ -1318,7 +1344,7 @@ def stream_reply(
         system = instructions + chat_memory.block(text, earlier, upto, history is not None)
         return [{"role": "system", "content": system}, *_history(replayed), question]
 
-    max_tokens = int(_cfg("chat.max_tokens"))
+    max_tokens = _remote_limits()[1] if remote else int(_cfg("chat.max_tokens"))
     temperature = float(_cfg("chat.temperature"))
 
     from .chat_analysis import AnalysisCancelled, SectionAnalysis, WORKER_TIMEOUT
@@ -1389,7 +1415,7 @@ def stream_reply(
             finally:
                 INFERENCE_LOCK.release()
 
-    analysis = SectionAnalysis(context=int(_cfg("chat.n_ctx")) if remote else llm.n_ctx(),
+    analysis = SectionAnalysis(context=_remote_limits()[0] if remote else llm.n_ctx(),
                                workers=int(_cfg("chat.analysis_workers")), max_tokens=max_tokens,
                                measure=measure, generate=worker_generate, cancelled=cancelled)
     reread = Tool(analysis.read, "Reread an original passage from section analysis in this reply. "
@@ -1612,7 +1638,7 @@ def stream_reply(
                 yield {'type': 'token', 'text': ending}
                 final_assistant_chunks.append(text + ending)
                 break
-            yield {"type": "error", "error": f"generation failed: {e}"}
+            yield {"type": "error", "error": _failure(e) if remote else f"generation failed: {e}"}
             yield {"type": "done"}
             return
         finally:

@@ -16,6 +16,7 @@ description: Explicit speech runtime, same-chat reasoning, optional VAD and a fl
   - [ADR 0145](0145-a-request-runs-until-it-is-answered-or-explicitly-stopped.md) — speech onset, push-to-talk and a new question no longer flush playback or cancel the reply: a question waits its turn and only an explicit stop cancels; completed replies join the history whether or not they were played; hidden pages release capture and detach from a conversation that goes on in the API
   - [ADR 0146](0146-echo-saves-its-conversations-in-chat-history-and-carries-chats-on.md) — a live session's transcript is saved as text in Chat history unless the user turns saving off; audio and native prompt logs still are not
   - [ADR 0454](0454-try-eek-whisper-for-romanian-and-english.md) — a microphone question can use a separate recognizer
+  - [ADR 0502](0502-the-person-adds-model-connections-with-their-own-address-and-key.md) — the same-chat route uses whatever answers in Chat; remote providers are no longer rejected
 - Related: [ADR 0042](0042-lfm-audio-cpu-experiment.md), [ADR 0024](0024-enforce-local-service-boundaries.md), [ADR 0025](0025-desktop-owned-background-service.md)
 - Restructured: 2026-10-25
 

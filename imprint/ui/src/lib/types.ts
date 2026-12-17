@@ -270,6 +270,7 @@ export interface ChatSummary {
 export interface ChatStatus {
   installed: boolean;
   provider: string;
+  connection?: string | null;
   model?: string;
   model_ready: boolean;
   model_path: string;

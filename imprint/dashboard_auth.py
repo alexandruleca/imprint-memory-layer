@@ -53,6 +53,8 @@ _PERSON_ACTIONS = (
     ("POST", re.compile(r"^/api/sync/peers/[^/]+$")),
     (("PUT", "DELETE"), re.compile(r"^/api/config/(?!desktop\.).+$")),
     ("PUT", re.compile(r"^/api/settings/simple/.+$")),
+    # Model connections: a change names where questions go, and the test sends a saved key.
+    (_WRITES, re.compile(r"^/api/connections(/.*)?$")),
     ("POST", re.compile(r"^/api/update$")),
     # ADR 0386: approving or declining an agent's request to approve a project
     # folder for a workspace, and adding, removing or restoring a workspace's

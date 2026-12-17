@@ -126,7 +126,7 @@ services:
   `llama-cpp-python` from upstream's prebuilt Linux CPU wheel (ADR 0035), which
   runs embeddings, the tagger and the `local` chat provider (ADR 0086). The
   container embeds on the CPU. Remote chat providers (OpenAI, Anthropic,
-  Ollama, vLLM, Gemini) need no local model.
+  Ollama, vLLM, Gemini) and [model connections](configuration.md#model-connections) need no local model.
 
 ### What's lazy (first-run downloads)
 

@@ -115,6 +115,20 @@ def _call_summarizer_llm(full_input: str) -> str:
                 full_input = _SUMMARIZER_PROMPT + body
             return complete(llm, full_input, max_tokens=1500, schema=schema)
 
+    if provider == "connection":
+        from . import connections
+        if problem := connections.missing("recaps"):
+            raise RuntimeError(problem)
+        found = connections.chosen("recaps")
+        try:
+            # A thinking model spends part of its reply on reasoning, so it gets the connection's own allowance.
+            resp = connections.complete(connections.client(found), model=found.model,
+                                        max_tokens=max(1500, found.max_tokens),
+                                        messages=[{"role": "user", "content": full_input}])
+        except Exception as error:
+            raise RuntimeError(connections.explain(found, error)) from error
+        return (resp.choices[0].message.content or "") if resp.choices else ""
+
     is_remote = provider in ("anthropic", "openai", "gemini")
     if is_remote:
         print(

@@ -5,6 +5,19 @@ description: Changes to expect when upgrading Istaryo.
 
 ## Next release
 
+### Use any model in Chat, Echo and recaps
+
+**Settings → Model connections** adds a model that runs somewhere else: your own server (vLLM, Ollama, LM Studio, llama.cpp), OpenRouter, Anthropic, OpenAI or Google Gemini.
+Enter its address and key, press **Test** and pick a model ([how](configuration.md#model-connections)).
+No environment variables are needed.
+
+- **Echo** can now use it too, through **Same model as Chat**. Hearing and speech stay on your computer.
+- **Session recaps** can use it, chosen separately.
+- **Keys** are kept in your system's keychain on Windows and macOS, and in a file only you can read on Linux.
+
+If Chat already used a company's model, Echo's **Same model as Chat** now uses it as well, where it used to refuse to start.
+**What leaves this computer**, in the simple Settings under Privacy, says what goes where.
+
 ### Dictation works in the desktop app
 
 Dictation in Notes and Chat was refused in the desktop app, with a message that blamed the Windows or macOS microphone settings even when they allowed it.

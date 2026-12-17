@@ -105,6 +105,7 @@ Each memory's `origin` names the Istaryo write path that stored it; callers cann
 ## What Istaryo does not protect against
 
 - **Programs running as the same user.** They can read the data folder, including `data/qdrant.key`, the Board's database and the snapshots, and can act as the person.
+  They can read the keys of [model connections](configuration.md#model-connections) too, from the keychain or from `data/connection-keys.json`.
   A Dispatched session whose client has no OS sandbox, only a per-action check, is such a program for whatever that check allows, Istaryo's merge repository included.
   Istaryo's secrets keep out other users' programs and web pages, not malware in the person's own account.
 - **A compromised paired device.** It is trusted as the person's own device for the datasets the pairing offers. Remove its pairing ([ADR 0073](adr/0073-remove-a-pairing-from-one-device.md)).
