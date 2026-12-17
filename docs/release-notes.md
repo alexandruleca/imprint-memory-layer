@@ -3,7 +3,7 @@ title: Release notes
 description: Changes to expect when upgrading Istaryo.
 ---
 
-## Next release
+## v0.80.0
 
 ### Use any model in Chat, Echo and recaps
 
@@ -14,6 +14,7 @@ No environment variables are needed.
 - **Echo** can now use it too, through **Same model as Chat**. Hearing and speech stay on your computer.
 - **Session recaps** can use it, chosen separately.
 - **When it is away,** asleep or out of reach, the model already on your computer answers instead and the reply says so. It [never goes to another service](configuration.md#when-a-connection-is-away), and you can turn it off.
+- **A server that sleeps** when idle, and says so, starts loading its model when you open Echo or ask a question.
 - **Keys** are kept in your system's keychain on Windows and macOS, and in a file only you can read on Linux.
 
 If Chat already used a company's model, Echo's **Same model as Chat** now uses it as well, where it used to refuse to start.
