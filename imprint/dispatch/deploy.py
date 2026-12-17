@@ -889,7 +889,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             ref = f'refs/heads/{name}'
             code, out, err = git.result(path, 'push', '--quiet', f'--force-with-lease={ref}:{work}',
                                         '--delete', '--', remote, ref, timeout=git.NETWORK_TIMEOUT, network=True)
-            if code:
+            if code and git.remote_tip(path, remote, name) != '':  # another device may have removed it first
                 how += f'. Kept {name}: ' + git.diagnostic(out, err, 'could not remove the reviewed branch')
         else:
             git.result(path, 'push', '--quiet', remote, '--delete', name, timeout=git.NETWORK_TIMEOUT, network=True)

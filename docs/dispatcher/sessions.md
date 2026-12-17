@@ -14,6 +14,8 @@ The run is recorded as stopped, not failed, and its claim is released, even when
 At most one session keeps working on a Task; if two devices' clocks disagree, both may start and the second in order is stopped when the other's claim arrives.
 On one device a Task has one session at a time, so a review never starts while its worker is still finishing, and a Task marked Blocked or waiting on another is not reviewed.
 When a session's client ends, whatever it left running in its process group ends too (on Linux, macOS and inside WSL), and on Linux, macOS and inside WSL so does every process that carries its run's marker in its environment, such as the shell commands Cursor CLI runs in sessions of their own, so its worktree is not left in use.
+On Linux and inside WSL the client runs under a [keeper](../adr/0501-a-keeper-ends-what-a-sessions-client-leaves-running.md), a small process that also finds and ends what hides from both, even when the dashboard has restarted.
+Istaryo's learner and its Qdrant server, which a session may start, are left running.
 An automatic update waits while a Dispatched session runs or is being started on the device, whoever started it, since a session can work for a long stretch without calling Istaryo ([ADR 0175](../adr/0175-releases-install-by-themselves-when-nothing-would-be-interrupted.md)).
 
 ## Temp folders and free space

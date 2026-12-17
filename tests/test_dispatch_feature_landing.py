@@ -101,6 +101,17 @@ class FeatureLandingTests(DeployCase):
         self.assertEqual(self.remote(self.branch), work['commit'])
         self.assertEqual(self.remote(work['branch']), later)
 
+    def test_a_task_branch_another_device_removed_first_is_not_called_kept(self):
+        """Both devices land the Task at once: the other one merged it and removed its branch."""
+        work = self.passed()
+        _git(self.other, 'fetch', 'origin')
+        _git(self.other, 'push', 'origin', f"{work['commit']}:refs/heads/{self.branch}")
+        _git(self.other, 'push', 'origin', '--delete', work['branch'])
+        run = self.dispatcher.land()
+        self.assertEqual(run['outcome'], 'deployed')
+        self.assertIn('already in', run['detail'])
+        self.assertNotIn('Kept', run['detail'])
+
     def test_a_different_feature_cannot_use_its_own_copy_of_the_blocker(self):
         reviewed = self.person_done()['commit']
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')

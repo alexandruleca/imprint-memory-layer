@@ -49,8 +49,10 @@ echo held
 
 class Profile:
     def __init__(self):
+        # What macOS opens for a program, or another application does at its
+        # request, runs outside this profile.
         self.rules = ['(version 1)', '(allow default)', '(deny file-write*)',
-                      '(deny network-outbound (remote unix-socket))']
+                      '(deny network-outbound (remote unix-socket))', '(deny lsopen)', '(deny appleevent-send)']
         self.params = []
 
     def rule(self, action, path, *, tree=False, git_write=False):
@@ -63,6 +65,15 @@ class Profile:
             # Git outside the sandbox must never follow a link created inside.
             self.rules.append(f'(deny file-write-create (require-all (vnode-type SYMLINK) {target}))')
 
+    def readable(self, path, home):
+        """Git resolves a path by looking at each folder on the way to it, so
+        what is shown under the hidden home needs those folders' metadata.
+        Their contents stay hidden."""
+        self.rule('allow file-read*', path, tree=True)
+        for folder in path.parents:
+            if folder.is_relative_to(home):
+                self.rule('allow file-read-metadata', folder)
+
     def git_writes(self, folder):
         if folder.is_symlink() or folder.resolve() != folder:
             raise ValueError('a writable Git folder is a symbolic link')
@@ -74,7 +85,7 @@ class Profile:
 
 def _git(*args, optional=False):
     result = subprocess.run(['/usr/bin/git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', *args],
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+                            stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8', errors='replace', timeout=15)
     if result.returncode:
         if optional and result.returncode == 1:
             return ''
@@ -82,7 +93,7 @@ def _git(*args, optional=False):
     return result.stdout.strip()
 
 
-def _repository(profile, cwd, env):
+def _repository(profile, cwd, env, home):
     top = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / '.git')), None)
     if top is None:
         return  # the client availability probe has no repository
@@ -93,10 +104,10 @@ def _repository(profile, cwd, env):
                    _git('rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir').splitlines())
     back = own / 'gitdir'
     if (own.parent != common / 'worktrees' or not (own / 'commondir').is_file()
-            or back.is_symlink() or (own / back.read_text().strip()).resolve() != link
+            or back.is_symlink() or (own / back.read_text(encoding='utf-8').strip()).resolve() != link
             or common.is_relative_to(top) or (common / 'reftable').exists()):
         raise ValueError('macOS dispatch needs an intact linked worktree with file-based refs')
-    profile.rule('allow file-read*', common, tree=True)
+    profile.readable(common, home)
     profile.rule('deny file-write*', link)
     profile.git_writes(own)
     profile.git_writes(common / 'objects')
@@ -146,24 +157,24 @@ def _profile(cwd, tmp, options, shown, env):
     profile = Profile()
     profile.rule('deny file-read*', home, tree=True)
     for path in (cwd, tmp):
-        profile.rule('allow file-read*', path, tree=True)
+        profile.readable(path, home)
         profile.rule('allow file-write*', path, tree=True)
         profile.rule('deny file-write-unlink', path)
     profile.rule('allow file-write*', '/dev/null')
-    _repository(profile, cwd, env)
+    _repository(profile, cwd, env, home)
     for name in shown:
         path = home / name
         if path.resolve() == path:
-            profile.rule('allow file-read*', path, tree=True)
+            profile.readable(path, home)
     if binary := options.get('binary'):
-        profile.rule('allow file-read*', Path(binary).resolve())
+        profile.readable(Path(binary).resolve(), home)
     if options.get('client') == 'grok':
         own = tmp / '.grok'
         if own.is_symlink():
             raise ValueError('the Grok home is a symbolic link')
         if auth := options.get('auth'):
             source = Path(auth).resolve(strict=True)
-            profile.rule('allow file-read*', source)
+            profile.readable(source, home)
         for name in ('auth.json', 'config.toml', 'requirements.toml', 'sandbox.toml', 'managed_config.toml'):
             profile.rule('deny file-write*', own / name)
         profile.rule('deny file-write-unlink', own)
@@ -242,7 +253,7 @@ def _start(words):
     tools.mkdir(mode=0o700)
     for name in ('in', 'out'):
         os.mkfifo(tools / name, mode=0o600)
-    (tools / 'connect').write_text(CONNECT)
+    (tools / 'connect').write_text(CONNECT, encoding='utf-8')
     profile.rule('deny file-write*', tools, tree=True)
     profile.rule('allow file-write-data', tools / 'in')
     profile.rule('deny file-read*', tools / 'server.log')

@@ -163,7 +163,8 @@ def learn_later(transcript, *options, **variables):
     queue lock, and clients stop a hook that outlives its timeout but not the
     processes it started. It inherits the session's workspace and paths, but
     not a Dispatched run's marker: stopping the run ends what carries it, and
-    the learner is meant to outlive the session (ADR 0247).
+    the learner is meant to outlive the session (ADR 0247), which it says to
+    the keeper the session's client runs under (ADR 0501).
 
     It loads no code from the folder it starts in: in a session's folder that
     holds another version of Istaryo, that version learned, against this one's
@@ -172,7 +173,7 @@ def learn_later(transcript, *options, **variables):
     project = Path(__file__).resolve().parent.parent
     detach = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
               if os.name == 'nt' else {'start_new_session': True})
-    env = {key: value for key, value in os.environ.items() if key != 'IMPRINT_DISPATCH_RUN'}
+    env = {key: value for key, value in os.environ.items() if key != 'IMPRINT_DISPATCH_RUN'} | {'IMPRINT_OUTLIVES_SESSION': '1'}
     subprocess.Popen([sys.executable, '-P', '-m', 'imprint.session_learn', *options, transcript], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**env, **variables, 'PYTHONPATH': str(project)},
                      cwd=project, **detach)

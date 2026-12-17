@@ -32,6 +32,10 @@ BRANCH_FIELDS = PERSON_FIELDS | RECORD_FIELDS
 _MANAGED = re.compile(rf'feature/[{ID_ALPHABET}]{{{ID_LENGTH}}}-[a-z0-9][a-z0-9-]*')
 
 
+class Moved(ValueError):
+    """The Feature, its base or its branch went on while its review ran: normal on a busy project."""
+
+
 def enabled() -> bool:
     """Whether Feature branches are on for this device (on by default)."""
     from ..config_schema import resolve
@@ -254,7 +258,7 @@ def verification(feature: dict, project: str, standing: str, result: dict, *, wo
         current = view.public(view.by_uid[uid])
         if (current.get('branches', {}).get(project) != previous or current.get('status') == 'cancelled'
                 or current.get('dispatch') is not True or current['tasks'] != feature['tasks']):
-            raise ValueError('The Feature changed during verification')
+            raise Moved('The Feature changed during verification')
         if claim:
             task, session = claim
             state = view.by_uid[_uid(conn, task)]
@@ -267,7 +271,7 @@ def verification(feature: dict, project: str, standing: str, result: dict, *, wo
                        and t['id'] not in view.by_uid[uid]['branches'][project].get('published', {})]
             if (any(t['status'] != 'done' or t.get('blocked') for t in members)
                     or {t['id']: (t.get('landing_commit') or {}).get('commit') for t in members} != result['members']):
-                raise ValueError('The Feature has more work')
+                raise Moved('The Feature has more work')
         for child in children:
             child_id = uuid.uuid4().hex
             _append(conn, child_id, 'created', dict(child, id=_draw_id(conn), feature=uid), _actor(SYSTEM))

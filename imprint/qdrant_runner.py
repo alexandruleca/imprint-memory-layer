@@ -580,6 +580,7 @@ def _spawn(binary: Path) -> subprocess.Popen:
     # The daemon serves everyone: a Dispatched session's server that starts
     # it must not pass on its run's marker, or stopping the run would end it (ADR 0247).
     env.pop("IMPRINT_DISPATCH_RUN", None)
+    env["IMPRINT_OUTLIVES_SESSION"] = "1"  # nor may the keeper its client runs under (ADR 0501)
     # Configure via env so we don't ship a YAML file.
     env["QDRANT__SERVICE__HOST"] = "127.0.0.1" if QDRANT_HOST == "localhost" else QDRANT_HOST
     env["QDRANT__SERVICE__HTTP_PORT"] = str(QDRANT_PORT)

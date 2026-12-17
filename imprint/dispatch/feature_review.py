@@ -7,10 +7,13 @@ from __future__ import annotations
 
 from collections import Counter
 import json
+import re
 import sys
 
 from .. import tasks
 from . import feature_ci, feature_work, folders, git, guards, prs
+
+_OBJECT = re.compile(r'^[ \t]*(?=\{)', re.M)
 
 
 def _blocked(group: list, children: list, workspace: str) -> bool:
@@ -197,7 +200,7 @@ def current(plan: dict, folder: dict, workspace: str) -> tuple[dict, list]:
                 and feature_work._fetch(path, remote, entry['branch']) == plan['head']
                 and git.is_ancestor(path, plan['base'], plan['head'])):
             return feature, group
-    raise ValueError('The Feature, its base or its branch changed during review')
+    raise tasks.feature_branches.Moved('The Feature, its base or its branch changed during review')
 
 
 def prompt(feature: dict, group: list, plan: dict) -> str:
@@ -213,9 +216,29 @@ def prompt(feature: dict, group: list, plan: dict) -> str:
             + json.dumps(context, ensure_ascii=False))
 
 
+def _verdict(text: str) -> dict:
+    """The one verdict in a reviewer's final message, alone or with its reasons around it.
+
+    Some clients fence the object or explain it. Only an object on lines of its
+    own is given rather than quoted, and two that differ are no verdict."""
+    said, at = [], 0
+    while start := _OBJECT.search(text, at):
+        at = start.end() + 1
+        try:
+            report, end = json.JSONDecoder().raw_decode(text, start.end())
+        except ValueError:
+            continue
+        at = end
+        if not text[end:].split('\n', 1)[0].strip() and 'head' in report and report not in said:
+            said.append(report)
+    if len(said) != 1:
+        raise ValueError('The review gave no verdict' if not said else 'The review gave more than one verdict')
+    return said[0]
+
+
 def _findings(text: str, head: str) -> list:
-    report = json.loads(text.strip())
-    if not isinstance(report, dict) or report.get('head') != head or not isinstance(report.get('findings'), list):
+    report = _verdict(text)
+    if report['head'] != head or not isinstance(report.get('findings'), list):
         raise ValueError('Missing verdict for the reviewed commit')
     found = []
     for item in report['findings']:

@@ -54,8 +54,9 @@ func workspaceFolders(workspace string) []string {
 
 // removeWorkspaceDatabases deletes a workspace's SQLite stores with their
 // -shm and -wal files, and its folders, saying what it removed and what it
-// could not.
-func removeWorkspaceDatabases(dataDir, workspace string) {
+// could not. It reports whether every store is gone.
+func removeWorkspaceDatabases(dataDir, workspace string) bool {
+	gone := true
 	for _, dbBase := range workspaceDatabases(workspace) {
 		for _, suffix := range []string{"", "-shm", "-wal"} {
 			path := filepath.Join(dataDir, dbBase+suffix)
@@ -63,6 +64,7 @@ func removeWorkspaceDatabases(dataDir, workspace string) {
 				continue
 			}
 			if err := os.Remove(path); err != nil {
+				gone = false
 				output.Warn("failed to remove " + filepath.Base(path) + ": " + err.Error())
 			} else {
 				output.Success("removed " + filepath.Base(path))
@@ -80,4 +82,5 @@ func removeWorkspaceDatabases(dataDir, workspace string) {
 			output.Success("removed " + filepath.ToSlash(folder))
 		}
 	}
+	return gone
 }

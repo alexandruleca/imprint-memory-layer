@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from emulation import slack
@@ -470,6 +471,22 @@ class StopTests(HostedCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['models'][0]['id'], 'auto')
         self.assertFalse(asked.call_args.kwargs.get('refresh', False))
+
+    def test_a_session_shown_waiting_has_the_end_of_its_turn_among_its_entries(self):
+        kinds, state = ['prompt', 'reply'], ['working']
+
+        def since(_version):
+            read = [{'kind': kind} for kind in kinds]
+            kinds.append('turn')  # the turn ends right after the entries were read
+            state[0] = 'waiting'
+            return read, len(read)
+
+        session = SimpleNamespace(record=SimpleNamespace(since=since), view=lambda: {'state': state[0]})
+        with patch.dict(sessions._sessions, {'racing': session}):
+            shown = hosted.conversation('racing')
+            self.assertEqual((shown['session']['state'], len(shown['entries'])), ('working', 2))
+            shown = hosted.conversation('racing')
+        self.assertEqual((shown['session']['state'], shown['entries'][-1]['kind']), ('waiting', 'turn'))
 
     def test_the_cap_limits_running_sessions_and_the_api_says_so(self):
         from imprint.api import app

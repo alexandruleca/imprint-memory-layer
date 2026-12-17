@@ -283,6 +283,7 @@ istaryo sync <code> [--workspace <name>] [--two-way | --send-only] [--fresh]
                            # join with that code; receives only unless --two-way/--send-only (confirmed before sending)
 istaryo sync watch          # auto-sync explicitly paired devices while this process runs
 istaryo sync peers          # list pairings; enable/disable/forget <pair-id> controls them
+istaryo sync end <pair-id>  # stop syncing one workspace; its device stays paired for the others
 istaryo sync remove <pair-id>   # drop a pairing on this device only, now (its device is gone)
 istaryo sync export | import <dir>       # snapshot bundle; import re-embeds only memories it scrubs
 istaryo relay              # run the sync relay server

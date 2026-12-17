@@ -79,7 +79,7 @@ func collectionName(workspace string) string {
 //	imprint workspace              — list
 //	imprint workspace list         — list
 //	imprint workspace switch <n>   — switch (create if new)
-//	imprint workspace <n>          — shortcut for switch
+//	imprint workspace <n>          — switch to a workspace that exists
 //	imprint workspace delete <n>   — delete workspace data
 //	imprint workspace use [<n>]    — this folder's workspace (ADR 0072)
 func Workspace(args []string) {
@@ -105,20 +105,40 @@ func Workspace(args []string) {
 		workspaceList(dataDir)
 	case "use":
 		workspaceUse(projectDir, dataDir, args[1:])
-	case "switch":
-		if len(args) < 2 {
-			output.Fail("usage: istaryo workspace switch <name>")
-		}
-		workspaceSwitch(dataDir, args[1])
 	case "delete":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			output.Fail("usage: istaryo workspace delete <name>")
 		}
 		workspaceDelete(projectDir, dataDir, args[1])
 	default:
-		// Bare argument = shortcut for switch
-		workspaceSwitch(dataDir, args[0])
+		name, err := switchTarget(args, readWorkspaceConfig(dataDir).Known)
+		if err != nil {
+			output.Fail(err.Error())
+		}
+		workspaceSwitch(dataDir, name)
 	}
+}
+
+// switchTarget is the workspace `workspace switch <name>` or the short
+// `workspace <name>` asks for. Only the long form may name a new one: a
+// mistyped command would otherwise create a workspace of that name and make
+// it the active one.
+func switchTarget(args, known []string) (string, error) {
+	if args[0] == "switch" {
+		if len(args) != 2 {
+			return "", errors.New("usage: istaryo workspace switch <name>")
+		}
+		return args[1], nil
+	}
+	if !slices.Contains(known, args[0]) {
+		return "", fmt.Errorf("%q is neither a workspace on this device nor a command, so nothing changed.\n"+
+			"  Commands: list, use, switch, delete, map, roots, exclusions\n"+
+			"  To create a workspace: istaryo workspace switch <name>", args[0])
+	}
+	if len(args) != 1 {
+		return "", fmt.Errorf("unexpected %q after the workspace's name; usage: istaryo workspace switch <name>", args[1])
+	}
+	return args[0], nil
 }
 
 func workspaceList(dataDir string) {
@@ -189,6 +209,24 @@ func workspaceDelete(projectDir, dataDir, name string) {
 		output.Fail("workspace not found: " + name)
 	}
 
+	python := func(action string) []string {
+		out, err := runner.PythonOutput(platform.VenvPython(projectDir),
+			[]string{"PYTHONPATH=" + projectDir, "IMPRINT_DATA_DIR=" + dataDir}, "-m", "imprint.workspace_removal", action, name)
+		if err != nil {
+			output.Fail("workspace '" + name + "' was not deleted completely: " + err.Error())
+		}
+		if out == "" {
+			return nil
+		}
+		return strings.Split(out, "\n")
+	}
+	// Before anything goes: a sync of this workspace must not run meanwhile.
+	if platform.FileExists(filepath.Join(dataDir, "sync-pairs.sqlite3")) {
+		for _, host := range python("unpair") {
+			output.Success("no longer syncs with " + host + ", which keeps its copy and drops the pairing when both next connect")
+		}
+	}
+
 	coll := collectionName(name)
 
 	// Delete Qdrant collection via Python
@@ -226,7 +264,11 @@ except Exception as e:
 	}
 
 	// Delete SQLite DB files: facts and the Board
-	removeWorkspaceDatabases(dataDir, name)
+	if !removeWorkspaceDatabases(dataDir, name) && platform.FileExists(venvPython) {
+		if left := python("leave"); len(left) > 0 {
+			output.Info("emptied " + strings.Join(left, ", ") + ", which Istaryo has open; the dashboard deletes it when it next starts")
+		}
+	}
 
 	// Delete WAL file
 	walPath := filepath.Join(dataDir, fmt.Sprintf("wal_%s.jsonl", name))

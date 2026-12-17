@@ -225,10 +225,12 @@ class Session:
             return
         argv = self.started.argv
         env = _env(self.workspace, self.run_id)
-        from ..dispatch import dispatched, wsl
+        from ..dispatch import dispatched, keeper, wsl
         if distro:
             argv = wsl.launch(distro, place['cwd'], argv, self.run_id)   # its group inside the distribution
             env = wsl.launch_env(env, carry=(MARKER,))
+        else:
+            argv = keeper.command(argv)   # ends what it leaves running (ADR 0501)
         folder().mkdir(parents=True, exist_ok=True)
         with open(folder() / f'{self.id}.log', 'wb') as log:
             self.proc = subprocess.Popen(argv, cwd=None if distro else place['path'], stdin=subprocess.PIPE,
@@ -911,8 +913,11 @@ def conversation(session_id: str, after: int = 0) -> dict:
     with _lock:
         session = _sessions.get(session_id)
     if session is not None:
+        # The state first: a turn's end is recorded before the session shows
+        # as waiting, so one that does has that end among its entries.
+        view = session.view()
         entries, version = session.record.since(max(0, int(after or 0)))
-        return {'session': session.view(), 'entries': entries, 'version': version}
+        return {'session': view, 'entries': entries, 'version': version}
     if not session_id.isalnum():
         raise LookupError('No such hosted session on this device')
     meta = _read(folder() / f'{session_id}.json')
@@ -984,14 +989,8 @@ def sweep() -> list[str]:
                 if meta['distro'] in running_distros and wsl.group_alive(meta['distro'], run_id, MARKER):
                     dispatched.kill(0, grace=STOP_GRACE, distro=meta['distro'], run_id=run_id, variable=MARKER)
             else:
-                if processes.same(meta.get('pid'), meta.get('pid_started')):
-                    dispatched._signal_group(meta['pid'], force=False)
-                    deadline = time.monotonic() + STOP_GRACE
-                    while processes.same(meta.get('pid'), meta.get('pid_started')) and time.monotonic() < deadline:
-                        time.sleep(0.1)
-                    if processes.same(meta.get('pid'), meta.get('pid_started')):
-                        dispatched._signal_group(meta['pid'], force=True)
-                dispatched._end_marked(run_id, STOP_GRACE, MARKER)
+                dispatched.kill(meta.get('pid') or 0, grace=STOP_GRACE, run_id=run_id, identity=meta.get('pid_started'),
+                                variable=MARKER)
         except Exception as error:  # noqa: BLE001 - the next start tries again
             print(f"[imprint] could not end hosted session {meta['id']}: {error}", file=sys.stderr, flush=True)
             continue

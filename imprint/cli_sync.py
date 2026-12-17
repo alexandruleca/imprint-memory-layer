@@ -588,6 +588,11 @@ def main():
     for name in ('enable', 'disable', 'forget'):
         control = sub.add_parser(name, help=f'{name.title()} a paired device')
         control.add_argument('pair_id')
+    ending = sub.add_parser('end', help="Stop syncing one pairing's workspace on both devices; the device's other"
+                                        ' paired workspaces go on')
+    ending.add_argument('pair_id')
+    ending.add_argument('--here', action='store_true',
+                        help='Drop it on this device now, without waiting for the other one')
     sub.add_parser('remove', help='Remove a paired device from this device now, without notifying it'
                    ' (for a device that is gone)').add_argument('pair_id')
 
@@ -611,8 +616,8 @@ def main():
     elif args.action == 'peers':
         from .sync_pairs import pairs
         print(json.dumps(pairs(public=True), indent=2))
-    elif args.action in ('enable', 'disable', 'forget', 'remove'):
-        from .sync_pairs import get, forget, remove, set_enabled
+    elif args.action in ('enable', 'disable', 'end', 'forget', 'remove'):
+        from .sync_pairs import end, get, forget, remove, set_enabled
         try:
             if args.action == 'forget':
                 peer = get(args.pair_id)['peer']
@@ -623,6 +628,19 @@ def main():
                 forget(args.pair_id, confirmed=True)
                 _ok('Revoked locally. Remote removal is pending until the devices reconnect. Run istaryo sync watch or keep the dashboard open. '
                     f'If that device is gone for good, run istaryo sync remove {args.pair_id}.')
+            elif args.action == 'end':
+                pair = get(args.pair_id)
+                peer = _device(pair['peer'])
+                answer = input(f"Stop syncing workspace {pair['workspace']} with {peer} on "
+                               f"{'THIS device only, now' if args.here else 'both devices'}? Other workspaces paired with "
+                               'it go on syncing. Existing memories remain. [y/N]: ')
+                if answer.strip().lower() not in ('y', 'yes'):
+                    return
+                end(args.pair_id, confirmed=True, here=args.here)
+                _ok(f"Workspace {pair['workspace']} no longer syncs with {peer}. "
+                    + (f'{peer} is not told: end it there the same way.' if args.here else
+                       f'{peer} drops the pairing when both devices next connect. If it never will, '
+                       f'run istaryo sync end {args.pair_id} --here.'))
             elif args.action == 'remove':
                 peer = get(args.pair_id)['peer']
                 answer = input(f"Remove the pairing with {_device(peer)} from THIS device now, for all paired workspaces? "

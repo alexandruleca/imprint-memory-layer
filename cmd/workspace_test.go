@@ -6,6 +6,35 @@ import (
 	"testing"
 )
 
+func TestSwitchTargetCreatesOnlyWhenAskedTo(t *testing.T) {
+	known := []string{"default", "work"}
+	for _, args := range [][]string{{"work"}, {"switch", "work"}} {
+		if name, err := switchTarget(args, known); err != nil || name != "work" {
+			t.Errorf("%q = %q %v, want work", args, name, err)
+		}
+	}
+	if name, err := switchTarget([]string{"switch", "research"}, known); err != nil || name != "research" {
+		t.Errorf("switch to a new workspace = %q %v, want research", name, err)
+	}
+	for _, args := range [][]string{{"maps"}, {"resolve", "/p"}, {"help"}, {"--help"}} {
+		_, err := switchTarget(args, known)
+		if err == nil {
+			t.Errorf("%q was taken as a workspace", args)
+			continue
+		}
+		for _, want := range []string{args[0], "nothing changed", "list, use, switch, delete", "istaryo workspace switch <name>"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: error lacks %q: %v", args, want, err)
+			}
+		}
+	}
+	for _, args := range [][]string{{"switch"}, {"switch", "work", "now"}, {"work", "now"}} {
+		if _, err := switchTarget(args, known); err == nil || !strings.Contains(err.Error(), "usage: istaryo workspace switch <name>") {
+			t.Errorf("%q = %v, want the usage", args, err)
+		}
+	}
+}
+
 func TestWorkspaceUseNeedsANameOrATerminal(t *testing.T) {
 	if _, _, err := parseWorkspaceUse(nil, false); err == nil || !strings.Contains(err.Error(), "usage: istaryo workspace use") {
 		t.Fatalf("no name without a terminal = %v, want the usage", err)

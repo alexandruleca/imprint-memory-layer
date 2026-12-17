@@ -117,9 +117,9 @@ class PairedSyncTests(unittest.TestCase):
                          provider_events + consumer_events)
         return provider_events, consumer_events
 
-    async def repeat(self, timeout=10):
+    async def repeat(self, timeout=10, pair_id=None):
         async def attempt():
-            await sync_pairs._attempt(sync_pairs.pairs()[0])
+            await sync_pairs._attempt(sync_pairs.get(pair_id) if pair_id else sync_pairs.pairs()[0])
         a = asyncio.create_task(self.at('a', attempt))
         await asyncio.sleep(slack(.02))
         b = asyncio.create_task(self.at('b', attempt))
@@ -435,6 +435,104 @@ class PairedSyncTests(unittest.TestCase):
         sync_pairs.forget(one['id'], confirmed=True)
         self.assertEqual([p['state'] for p in sync_pairs.pairs()], ['forget_pending'] * 2)
 
+    def other_pairing(self):
+        """A second workspace both devices keep in step, beside the first."""
+        first = sync_pairs.pairs()[0]
+        for side, peer in (('a', 'b'), ('b', 'a')):
+            token = self.side.set(side)
+            config.register_workspace('other')
+            record = sync_pairs.offer('other', self.identities[peer], sync_ws.SyncPolicy(), 'other',
+                                      sync_ws.parse_relay(first['relay']))
+            sync_pairs.save({**record, 'id': 'f' * 32, 'room': 'paired_' + 'e' * 32, 'secret': 'd' * 64})
+            self.side.reset(token)
+        return first
+
+    def test_ending_one_pairing_leaves_the_devices_other_workspace_syncing(self):
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint)
+            first = self.other_pairing()
+            with self.assertRaisesRegex(ValueError, 'confirmation'):
+                sync_pairs.end(first['id'])
+            sync_pairs.end(first['id'], confirmed=True)
+            self.assertEqual([(p['workspace'], p['state'], p['enabled']) for p in sync_pairs.pairs()],
+                             [('from-a', 'end_pending', False), ('other', 'active', True)])
+            with self.assertRaises(ValueError):
+                sync_pairs.set_enabled(first['id'], True)
+            self.imports.clear()
+            with patch.object(config, 'get_known_workspaces', return_value=['other']):  # it may be deleted by now
+                await self.repeat(pair_id=first['id'])
+            self.assertEqual(self.imports, [])
+            for side in ('a', 'b'):
+                token = self.side.set(side)
+                self.assertEqual([(p['workspace'], p['state']) for p in sync_pairs.pairs()], [('other', 'active')], side)
+                self.side.reset(token)
+            await self.repeat()  # the one pairing left
+            self.assertEqual({(side, workspace) for side, workspace, _ in self.imports}, {('a', 'other'), ('b', 'other')})
+        self.scenario(scenario)
+
+    def test_the_last_pairing_to_end_forgets_the_device(self):
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint)
+            pair = sync_pairs.pairs()[0]
+            _trust_as_earlier_releases_did(pair['peer'])
+            sync_pairs.end(pair['id'], confirmed=True)
+            await self.repeat()
+            self.assertEqual(sync_pairs.pairs(), [])
+            self.assertNotIn(pair['peer']['fingerprint'], sync_ws.load_trusted_devices())
+        self.scenario(scenario)
+
+    def test_a_release_that_cannot_end_one_pairing_takes_it_for_a_pause(self):
+        exchange = sync_pairs.exchange
+
+        class Older:
+            """A channel of the release before: it neither sends nor reads the new field."""
+            def __init__(self, channel):
+                self.channel = channel
+
+            async def send(self, message):
+                await self.channel.send({k: v for k, v in message.items() if k != 'ends_one'})
+
+            async def recv(self, **options):
+                return {k: v for k, v in (await self.channel.recv(**options)).items() if k != 'ends_one'}
+
+        async def either(channel, pair, peer, *, provider):
+            return await exchange(Older(channel) if self.side.get() == 'b' else channel, pair, peer, provider=provider)
+
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint)
+            pair = sync_pairs.pairs()[0]
+            sync_pairs.end(pair['id'], confirmed=True)
+            self.imports.clear()
+            with patch.object(sync_pairs, 'exchange', side_effect=either):
+                await self.repeat()
+            self.assertEqual(self.imports, [])
+            self.assertEqual(sync_pairs.pairs()[0]['state'], 'end_pending')
+            self.assertTrue(self.record('b')['peer_paused'])
+            await self.repeat()  # the other device was updated
+            self.assertEqual(sync_pairs.pairs(), [])
+        self.scenario(scenario)
+
+    def test_an_ended_pairing_can_be_dropped_here_without_the_other_device(self):
+        one, two = (sync_pairs.offer(name, self.identities['b'], sync_ws.SyncPolicy(), name, sync_ws.parse_relay(None))
+                    for name in ('from-a', 'other'))
+        sync_pairs.save(one)
+        sync_pairs.save(two)
+        sync_pairs.end(one['id'], confirmed=True)
+        sync_pairs.end(one['id'], confirmed=True, here=True)
+        self.assertEqual([p['id'] for p in sync_pairs.pairs()], [two['id']])
+        sync_pairs.forget(two['id'], confirmed=True)
+        with self.assertRaisesRegex(ValueError, 'forgotten'):
+            sync_pairs.end(two['id'], confirmed=True)
+
+    def test_deleting_a_workspace_ends_only_its_pairings(self):
+        for name, peer in (('from-a', 'b'), ('other', 'b')):
+            sync_pairs.save(sync_pairs.offer(name, self.identities[peer], sync_ws.SyncPolicy(), name,
+                                             sync_ws.parse_relay(None)))
+        self.assertEqual([p['peer']['hostname'] for p in sync_pairs.end_workspace('from-a')], ['device-b'])
+        self.assertEqual({p['workspace']: p['state'] for p in sync_pairs.pairs()},
+                         {'from-a': 'end_pending', 'other': 'active'})
+        self.assertEqual(sync_pairs.end_workspace('from-a'), [])
+
     def test_the_approval_route_takes_an_earlier_dashboards_trust_answer_as_accept(self):
         """ADR 0366: a dashboard page loaded before the upgrade still sends "trust"."""
         from imprint.api import app
@@ -465,6 +563,7 @@ class PairedSyncTests(unittest.TestCase):
                 self.assertNotIn(record['secret'], response.text)
                 self.assertNotIn(record['room'], response.text)
                 for body in ({'action': 'forget'}, {'action': 'forget', 'confirm': 'yes'},
+                             {'action': 'end'}, {'action': 'end', 'confirm': 'yes'}, {'action': 'end_here'},
                              {'action': 'enabled', 'enabled': 'false'}, ['bad']):
                     response = await client.post('/api/sync/peers/' + record['id'], json=body)
                     self.assertEqual(response.status_code, 400)
@@ -473,6 +572,24 @@ class PairedSyncTests(unittest.TestCase):
                 self.assertEqual(response.json()['peers'][0]['state'], 'forget_pending')
         asyncio.run(run())
 
+    def test_http_ends_one_pairing_and_leaves_the_others(self):
+        from imprint.api import app
+        peer = self.identities['b']
+        records = [sync_pairs.offer(name, peer, sync_ws.SyncPolicy(), name, sync_ws.parse_relay(None))
+                   for name in ('from-a', 'other')]
+        for record in records:
+            sync_pairs.save(record)
+
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
+                states = []
+                for action in ('end', 'end_here'):
+                    response = await client.post('/api/sync/peers/' + records[0]['id'],
+                                                 json={'action': action, 'confirm': True})
+                    self.assertEqual(response.status_code, 200)
+                    states.append({item['workspace']: item['state'] for item in response.json()['peers']})
+                return states
+        self.assertEqual(asyncio.run(run()), [{'from-a': 'end_pending', 'other': 'active'}, {'other': 'active'}])
 
     def assert_gone_from_this_device(self, pair):
         """No record, credential, digest or trust for the peer is left here."""
@@ -796,6 +913,17 @@ class PairedSyncTests(unittest.TestCase):
         code, prompts, output = cli('remove', record['id'], answer='y')
         self.assertEqual((code, prompts), (1, []))
         self.assertIn('Unknown pairing', output)
+
+        sync_pairs.save(record)
+        code, prompts, _ = cli('end', record['id'], answer='n')
+        self.assertEqual((code, sync_pairs.pairs()[0]['state']), (0, 'active'))
+        self.assertIn('from-a', prompts[0])
+        self.assertIn('Other workspaces', prompts[0])
+        code, _, output = cli('end', record['id'], answer='y')
+        self.assertEqual((code, sync_pairs.pairs()[0]['state']), (0, 'end_pending'))
+        self.assertIn('--here', output)
+        self.assertEqual(cli('end', record['id'], '--here', answer='y')[0], 0)
+        self.assertEqual(sync_pairs.pairs(), [])
 
 
     async def attempts(self, b_started=None):

@@ -235,16 +235,30 @@ so the dashboard shows it whether the dashboard or `istaryo sync watch` runs the
 sync. The Devices and sync page has a tab each for paired devices, live sync and snapshots;
 the address keeps the open one (`/sync/#live`). Each device's actions
 menu (**⋯**) holds **Pause automatic sync**, which stops workspace transfers
-from either side, **Resume automatic sync**, which needs no new code, **Forget
-on both devices…** and **Remove from this device…**. CLI equivalents:
+from either side, **Resume automatic sync**, which needs no new code, **Stop
+syncing this workspace…**, **Forget on both devices…** and **Remove from this
+device…**. CLI equivalents:
 
 ```bash
 istaryo sync peers
 istaryo sync disable <pair-id>
 istaryo sync enable <pair-id>
-istaryo sync forget <pair-id>  # asks for confirmation; no implicit --yes
+istaryo sync end <pair-id>     # this workspace only; asks for confirmation
+istaryo sync end <pair-id> --here  # the same, without waiting for the other device
+istaryo sync forget <pair-id>  # the device, with all its workspaces; asks for confirmation
 istaryo sync remove <pair-id>  # this device only, now; asks for confirmation
 ```
+
+**Stop syncing this workspace…** ends one pairing and leaves the device paired for
+its other workspaces. Transfers stop here at once. The pairing shows **Ending**
+until both devices next connect, and then both delete it; with the last pairing,
+the trust between the two devices goes too. Both keep the memories they have.
+**Drop this pairing now…**, on a pairing that is ending, deletes this device's side
+without waiting: the other device is not told, so end it there the same way. A
+device on a release that cannot end one pairing shows it as paused by the other
+device until it is updated.
+[Deleting a workspace](workspaces.md#workspaces) ends its pairings like this. See
+[ADR 0500](adr/0500-one-workspaces-pairing-can-end-without-the-others.md).
 
 **Forget on both devices…** requires confirmation and affects **all paired workspaces
 with that device**. It revokes automatic transfer locally and removes the device

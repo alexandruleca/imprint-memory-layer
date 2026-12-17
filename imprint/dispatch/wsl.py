@@ -21,6 +21,7 @@ import sys
 from functools import lru_cache
 
 from ..wsl_paths import linux_to_windows
+from . import keeper
 
 TIMEOUT = 30
 # The variables Dispatched sessions get, carried into the distribution and back to Windows.
@@ -161,12 +162,15 @@ def launch(distro: str, cwd: str, argv: list[str], run_id: str, variables: dict[
     """The ``wsl.exe`` command line that starts ``argv`` in ``cwd`` inside
     ``distro`` as the leader of its own process group, whose id it writes
     to ``pid_file(run_id)``; ``setsid --wait`` keeps ``wsl.exe`` running
-    until the client ends and passes its exit code back. ``variables`` are
+    until the client ends and passes its exit code back. The client runs
+    under a keeper, which ends what it leaves running (ADR 0501), where the
+    distribution has a Python to run it. ``variables`` are
     set inside the distribution only (the run's temp folder, ADR 0324):
     on ``wsl.exe``'s own environment a Linux ``TMP`` would be wrong."""
     settings = ['env', *(f'{name}={value}' for name, value in variables.items())] if variables else []
     return ['wsl.exe', '-d', distro, '--cd', cwd, '--exec', 'setsid', '--wait', 'sh', '-c',
-            'echo $$ > "$0"; exec "$@"', pid_file(run_id), *settings, *argv]
+            'echo $$ > "$0"; keeper=$1; shift; python=$(command -v python3) && "$python" -I -S -c "from __future__ import annotations; import ctypes" 2>/dev/null '
+            '&& exec "$python" -I -S -c "$keeper" "$@"; exec "$@"', pid_file(run_id), keeper.source(), *settings, *argv]
 
 
 def launch_env(env: dict, carry: tuple[str, ...] = ()) -> dict:

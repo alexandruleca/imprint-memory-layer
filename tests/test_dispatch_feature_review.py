@@ -127,6 +127,70 @@ class CombinedReviewTests(CombinedCase):
             with self.assertRaises(ValueError):
                 feature_review._findings(json.dumps(verdict), head)
 
+    def test_a_verdict_is_read_with_its_reasons_around_it(self):
+        """OpenCode fenced its verdict and explained it below (T-xm481's trial)."""
+        bare = json.dumps({'head': 'abc', 'findings': []})
+        finding = {'file': 'shop.py', 'reason': 'The total ignores {"tip": 10}'}
+        found = json.dumps({'head': 'abc', 'findings': [finding]}, indent=2)
+        for text in (bare, f'```json\n{bare}\n```\n\nAll 40 tests pass.', f'All 40 tests pass.\n\n{bare}',
+                     f'```\n{bare}\n```', f'```json\n{bare}', f'{bare}\n\nThe same again:\n\n{bare}'):
+            with self.subTest(text=text):
+                self.assertEqual(feature_review._findings(text, 'abc'), [])
+        for text in (found, f'Found one.\n```json\n{found}\n```\nThe rest is fine.'):
+            with self.subTest(text=text):
+                self.assertEqual(feature_review._findings(text, 'abc'), [(finding['file'], finding['reason'])])
+
+    def test_only_one_clear_verdict_counts(self):
+        bare = json.dumps({'head': 'abc', 'findings': []})
+        found = json.dumps({'head': 'abc', 'findings': [{'file': 'shop.py', 'reason': 'Wrong total'}]})
+        for text in ('', 'The tests did not start, so there is no verdict.',
+                     f'I cannot return {bare} because the tests did not start.',  # quoted, not given
+                     f'I cannot return\n{bare} because the tests did not start.',
+                     f'{bare}\n\n{found}',  # contradicts itself
+                     '{"findings": []}', bare.replace('abc', 'old'), '[' + bare + ']'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                feature_review._findings(text, 'abc')
+
+    def test_a_review_overtaken_by_the_base_is_stopped_and_counts_as_no_failure(self):
+        """Another Feature landing meanwhile is normal, and says nothing about this client or Task."""
+        self.merged()
+        read = feature_review._findings
+
+        def overtaken(text, head):
+            self.move_base('new.txt', 'new')
+            return read(text, head)
+
+        with patch.object(feature_review, '_findings', overtaken):
+            run = self.review()
+        self.assertEqual(run['outcome'], 'stopped', run['detail'])
+        self.assertIn('changed during the review', run['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertFalse(tasks.get(self.task)['holder'])
+        feature_review.refresh('default')
+        self.assertEqual(self.review()['outcome'], 'passed')
+
+    def test_a_review_overtaken_by_a_new_task_is_stopped(self):
+        self.merged()
+        read = feature_review._findings
+
+        def overtaken(text, head):
+            tasks.create('More work', project='shop', status='ready', feature=self.feature, acceptance=['One more'])
+            return read(text, head)
+
+        with patch.object(feature_review, '_findings', overtaken):
+            run = self.review()
+        self.assertEqual(run['outcome'], 'stopped', run['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+
+    def test_a_review_without_a_verdict_still_counts_as_a_failure(self):
+        self.merged()
+        state, = loop.reviews('default', choices=['claude-code'])
+        with patch.dict(os.environ, {'FAKE_MODE': 'combined', 'FAKE_VERDICT': 'no verdict'}):
+            run = self.dispatcher._start(state, 'default')
+            self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'failed')
+        self.assertEqual(guards.failures_in_a_row(), 1)
+
     def test_normal_pass_reviews_the_published_tip_once_and_drops_the_old_pass_after_a_push(self):
         head = self.merged()
         before = tasks.handoff(self.task)['commit']

@@ -71,6 +71,7 @@ class QdrantBoundaryTests(unittest.TestCase):
                     self.assertEqual(env['QDRANT__LOG_LEVEL'], 'info,actix_web=warn')
                     # A Dispatched run's stop ends what carries its marker: never the shared daemon (ADR 0247).
                     self.assertNotIn('IMPRINT_DISPATCH_RUN', env)
+                    self.assertEqual(env['IMPRINT_OUTLIVES_SESSION'], '1')  # the keeper leaves it (ADR 0501)
                 finally:
                     options['stdout'].close()
 

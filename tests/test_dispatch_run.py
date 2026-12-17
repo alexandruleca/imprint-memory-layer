@@ -17,7 +17,7 @@ import textwrap
 import time
 import tomllib
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -79,6 +79,21 @@ FAKE_CLAUDE = textwrap.dedent('''\
         if mode.endswith('hang'):
             time.sleep(600)
         sys.exit(0)
+    if mode in ('hidden-and-exit', 'hidden-and-hang'):
+        # A child no search finds: in a session of its own, its environment hidden, an orphan at the end (as
+        # Cursor CLI's sandbox since 2026.12.15).
+        import subprocess
+        if os.fork():
+            os.wait()
+        else:
+            os.setsid()
+            if os.fork():
+                os._exit(0)
+            subprocess.run([sys.executable, '-c', 'import ctypes, os, time; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); '
+                            'open(os.environ["FAKE_RECORD"] + ".child", "w").write(str(os.getpid())); time.sleep(600)'])
+            os._exit(0)
+        time.sleep(600 if mode.endswith('hang') else 0.5)
+        sys.exit(0)
     task_match = re.search(r'- Task: (T-[0-9a-z]+)', prompt)
     token_match = re.search(r'- Your claim token: (\\S+)', prompt)
     task = task_match.group(1) if task_match else ''
@@ -114,7 +129,8 @@ FAKE_CLAUDE = textwrap.dedent('''\
             else:
                 subprocess.run(['git', 'commit', '-m',
                                 'Resolve conflict\\n\\n(cherry picked from commit ' + cherry.stdout.strip() + ')'], check=True)
-            tasks.checkpoint(task, 'Resolved the integrated changes', files=files, actor=me)
+            if mode not in ('landing-one-checkpoint', 'landing-unnamed-files'):
+                tasks.checkpoint(task, 'Resolved the integrated changes', files=files, actor=me)
         if mode == 'fix-ci':
             with open('fixed.txt', 'w') as stream:
                 stream.write('Fixed failing CI')
@@ -125,6 +141,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
         tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
         tasks.checkpoint(task, 'Checked the integrated tree', branch=branch, commit=tip,
+                         files=files if mode == 'landing-one-checkpoint' else None,
                          next_step='Ready for Land', actor=me)
         sys.exit(0)
     if mode == 'ask':
@@ -301,13 +318,22 @@ def gone(pid: int) -> bool:
 
 
 def end(pid: int) -> None:
-    """End ``pid`` and its children, whatever a test left running."""
+    """End ``pid`` and its children, whatever a test left running, and wait until they have ended."""
+    from imprint import processes
+    from imprint.dispatch import keeper
     if gone(pid):
         return
     if sys.platform == 'win32':
         subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True)
-    else:
-        os.kill(pid, 9)
+        return
+    below = keeper.below(pid) if sys.platform.startswith('linux') else []   # a client runs below its keeper
+    os.kill(pid, 9)
+    for child in below:
+        with suppress(ProcessLookupError):
+            os.kill(child, 9)
+    deadline = time.monotonic() + 10
+    while any(processes.is_alive(child) for child in below) and time.monotonic() < deadline:
+        time.sleep(0.01)
 
 
 def child_of(record: Path, timeout: float = 60) -> int | None:
@@ -525,6 +551,35 @@ class DispatchRunTests(DispatchCase):
                     time.sleep(0.1)
                 self.assertTrue(gone(child), f'{mode}: the child outlived the session')
                 self.assertEqual(dispatched.marked(run['id']), [])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'only Linux gives a process the orphans below it')
+    def test_a_child_that_hides_ends_with_its_session_however_that_ends(self):
+        """Found by neither the group nor the marker: the keeper ends it (ADR 0501)."""
+        for how, mode in (('finished', 'hidden-and-exit'), ('nobody watching', 'hidden-and-exit'),
+                          ('stopped', 'hidden-and-hang'), ('stopped after a restart', 'hidden-and-hang')):
+            with self.subTest(how=how), patch.dict(os.environ, {'FAKE_MODE': mode}):
+                self.record.unlink(missing_ok=True)
+                Path(str(self.record) + '.child').unlink(missing_ok=True)
+                task = tasks.create(f'Hide a child ({how})', project='shop', status='ready', acceptance=['ok'])['id']
+                run, proc = dispatched.start(task)
+                self.addCleanup(proc.wait)
+                child = child_of(self.record)
+                self.assertIsNotNone(child, 'the fake client never started its child')
+                self.addCleanup(end, child)
+                self.assertNotIn(child, dispatched.marked(run['id']))
+                self.assertNotEqual(os.getpgid(child), run['pid'])
+                if how == 'nobody watching':
+                    proc.wait(timeout=30)   # reaps it, as init would
+                    self.assertTrue(gone(child), 'the child outlived a session whose Dispatcher was gone')
+                session = dispatched.Session(dispatched.store.get(run['id']), None if 'restart' in how else proc)
+                if how.startswith('stopped'):
+                    if 'restart' in how:
+                        import threading
+                        threading.Thread(target=proc.wait, daemon=True).start()
+                    session.stop('was stopped by the test')
+                while session.step() is None:
+                    time.sleep(0.1)
+                self.assertTrue(gone(child), f'{how}: the child outlived the session')
 
     def test_on_macos_the_marker_is_read_from_ps_for_the_persons_own_processes(self):
         """``ps -E`` adds each process's environment to its command line (ADR 0269)."""

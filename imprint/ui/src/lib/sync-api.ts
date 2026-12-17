@@ -158,7 +158,7 @@ export interface PairedDevice {
   direction: SyncDirection;
   enabled: boolean;
   lets_peer_answer?: boolean;
-  state: "active" | "forget_pending";
+  state: "active" | "end_pending" | "forget_pending";
   created_at: number;
   /** When the device last answered on its pairing; null until the first reconnect. */
   last_seen: number | null;
@@ -196,8 +196,9 @@ export async function getPairedDevices(): Promise<PairedDevice[]> {
   return (await res.json()).peers;
 }
 
-/** Pause/resume; forget on both devices (the peer is told); remove from this device only, now. */
-export type PairedDeviceAction = "enabled" | "lets_peer_answer" | "forget" | "remove";
+/** Pause/resume; end this workspace's pairing on both devices, or only here; forget the device on both
+ * (the peer is told); remove it from this device only, now. */
+export type PairedDeviceAction = "enabled" | "lets_peer_answer" | "end" | "end_here" | "forget" | "remove";
 
 export async function controlPairedDevice(id: string, action: PairedDeviceAction, enabled?: boolean): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sync/peers/${encodeURIComponent(id)}`, {

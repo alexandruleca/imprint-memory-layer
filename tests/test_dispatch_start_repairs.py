@@ -222,7 +222,7 @@ class GoneBaseTests(RepairCase):
         self.blocked(self.squash_and_delete())
         self.assertEqual(self.waits_for(), ([], []))
         tip = self.out(self.repo, 'rev-parse', 'origin/dev')
-        self.assertEqual(guards.blocker_tips(tasks.get(self.work), 'default', {}), (str(self.repo), {tip}))
+        self.assertEqual(guards.blocker_tips(tasks.get(self.work), 'default', {}), (str(self.repo.resolve()), {tip}))
 
     def test_a_blocker_that_is_on_no_base_still_holds_the_task_up(self):
         self.squash_and_delete()

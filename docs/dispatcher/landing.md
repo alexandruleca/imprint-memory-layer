@@ -72,7 +72,10 @@ If there are no workflows, the Feature says no CI ran and the review decides.
 Once the repository's Tasks are Done or Cancelled and their changes have landed on the shared branch, Land brings the project base into that branch.
 With branch reviews enabled, one Review session checks the combined change against the Feature description in a detached checkout.
 It uses another client than the one that worked the most Tasks when available.
+The session ends with one verdict for that commit, which may come with its reasons around it.
+Without a clear verdict the review counts as failed and runs again.
 The completed Task used for the claim stays Done.
+When the base or the Feature changes during the review, such as when another Feature lands, the run ends as stopped without counting as a failure, and the new commit gets its own review.
 Each finding becomes a Ready Task in the Feature, with its file and reason.
 At `dispatch.review_rounds`, the findings wait in Backlog assigned to you in **Needs you**.
 Choose which ones to work and return those to the agents through the Board.
@@ -103,6 +106,7 @@ Land brings base updates into the shared branch, including any [ADR renumbering]
 A conflict or failed full CI starts a landing session to fix the Feature on its branch.
 The changed commit needs a new combined review and full CI.
 After two unsuccessful attempts, a Task in **Needs you** explains the problem and the queue continues.
+Fix the cause and move that Task to **Done** to have Land try again.
 
 Use `istaryo tasks branches FEATURE pause` to hold publication while the branch takes in base changes.
 Other Features can land in the meantime.
@@ -180,6 +184,7 @@ Istaryo starts the session's Git operation on a fresh branch from the current up
 It merges the reviewed commit for ordinary conflicts, or cherry-picks only commits naming the Task with `-x` for a stack.
 A stack without identifiable commits waits for you to identify the work.
 The session records conflict resolutions and project checks in checkpoints.
+One checkpoint can hold both, as long as it names the files it resolved.
 When it needs a product decision, it asks a [Question](../tasks.md#questions) and Land waits for the answer or an assumed recommendation.
 The Task stays available past its usual archive date until Land records its deployment.
 

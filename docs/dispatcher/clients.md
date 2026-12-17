@@ -60,12 +60,14 @@ On macOS, the client checks use [process groups](../adr/0488-bound-macos-client-
 The [Seatbelt launcher](../../imprint/sandbox_macos.py) needs Apple Silicon, `/usr/bin/sandbox-exec` and a linked worktree with file-based Git refs.
 Before a run, the Dispatcher tries the sandbox and refuses to start the client if the check fails.
 The client has a private home, the worktree, its scratch folder and the parts of Git that a Task commit writes.
+It cannot open applications or send Apple events, since macOS would run those outside the sandbox.
 OpenCode uses private XDG folders and Grok reads its existing sign-in through a read-only link.
 Istaryo's server stays outside and connects through named pipes.
 Hosted Grok and OpenCode sessions remain unavailable on macOS.
 
-The production launcher and live client sessions still need native verification.
-The disposable probe in `tests/test_seatbelt.py` compares a Task commit, protected paths, private files and a listener named `docker.sock` without using the real Docker daemon or client profiles.
+Live sessions of both clients on a Mac still need verification.
+CI runs the launcher on a Mac with a disposable repository.
+The probe in `tests/test_seatbelt.py` compares a Task commit, protected paths, private files and a listener named `docker.sock` without using the real Docker daemon or client profiles.
 
 On Windows, `istaryo tasks dispatch status` waits up to two seconds for client checks, including checks in the WSL distributions where projects live ([ADR 0307](../adr/0307-the-dispatchers-status-answers-from-what-the-device-knows.md)).
 If a location's checks are incomplete, the command names it under `Client checks incomplete` (`client_checks_pending` in JSON).

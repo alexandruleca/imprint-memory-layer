@@ -3,9 +3,10 @@ title: ADR 0073 — Remove a pairing from one device without the other's acknowl
 description: A paired device can be removed from this device alone, at once, without contacting the relay or the peer; forgetting on both devices stays the normal path.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-10-26
 - Amends: [ADR 0020](0020-explicit-pairing-and-automatic-workspace-sync.md) — a pairing can also be removed from this device alone, at once, without the encrypted forget acknowledgement
+- Amended by: [ADR 0500](0500-one-workspaces-pairing-can-end-without-the-others.md) — one workspace's pairing can also be dropped from this device alone
 - Related: [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (the encrypted session a paired attempt opens), [sync](../sync.md#automatic-sync-between-paired-devices)
 
 ## Context

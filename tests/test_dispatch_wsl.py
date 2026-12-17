@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 from imprint import git_isolation, tasks, workspace_policy
-from imprint.dispatch import clients, dispatched, folders, git, runners, store, worktrees, wsl
+from imprint.dispatch import clients, dispatched, folders, git, keeper, runners, store, worktrees, wsl
 
 from test_dispatch_run import DispatchCase
 
@@ -26,7 +26,7 @@ class WslCommandTests(DispatchCase):
         argv = wsl.launch(DISTRO, '/home/me/.imprint/worktrees/shop/T-1', ['claude', '-p'], 'run1')
         self.assertEqual(argv[:9], ['wsl.exe', '-d', DISTRO, '--cd', '/home/me/.imprint/worktrees/shop/T-1', '--exec',
                                     'setsid', '--wait', 'sh'])
-        self.assertEqual(argv[-3:], ['/tmp/imprint-dispatch-run1.pid', 'claude', '-p'])
+        self.assertEqual(argv[-4:], ['/tmp/imprint-dispatch-run1.pid', keeper.source(), 'claude', '-p'])
 
     def test_the_workspace_and_run_cross_into_the_distribution_and_back(self):
         env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r', 'WSLENV': 'USERPROFILE/p'})
