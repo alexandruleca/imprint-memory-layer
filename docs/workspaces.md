@@ -177,6 +177,9 @@ istaryo workspace use research
 
 In the dashboard, the workspace menu at the top right of every page shows the active workspace, switches to another one (the dashboard reloads) and creates one. **Manage workspaces** in that menu lists every workspace with its roots and lets you create, switch, edit roots, wipe, copy/move memories and delete. Deleting requires typing the workspace name and is unavailable for `default` and for the active workspace.
 
+Deleting a workspace also [stops its sync](sync.md#automatic-sync-between-paired-devices) with paired devices, which keep their copy.
+On Windows, a file that Istaryo has open cannot be deleted: it is emptied at once and goes when the dashboard next starts.
+
 **Naming rules:** lowercase alphanumeric + hyphens, max 40 characters, must start with letter or digit.
 
 **Data per workspace:**

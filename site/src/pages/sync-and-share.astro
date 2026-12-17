@@ -306,11 +306,13 @@ istaryo sync f5b9c62d-CYHSeQEC --workspace from-alice</code></pre>
               Both devices keep their existing copies.
               Removal shows as pending until the other device reconnects and removes the pairing too.
               If the device is gone for good, you can remove the pairing on this machine alone.
+              To stop one workspace and keep the others syncing, choose Stop syncing this workspace instead.
             </p>
             <Shot class="mt-5" src={forgetPending} machine="alice-laptop" alt="sam-workstation marked Removal pending: revoked locally, remote removal pending until both devices reconnect" />
             <pre class="mt-5 overflow-x-auto rounded-xl bg-[color:var(--color-bg-elevated)] border border-[color:var(--color-border)] p-4 text-[13px] leading-relaxed font-mono"><code>istaryo sync peers              <span class="text-[color:var(--color-text-dim)]"># list paired devices</span>
 istaryo sync watch              <span class="text-[color:var(--color-text-dim)]"># sync them without the dashboard</span>
 istaryo sync disable &lt;id&gt;       <span class="text-[color:var(--color-text-dim)]"># pause; enable resumes</span>
+istaryo sync end &lt;id&gt;           <span class="text-[color:var(--color-text-dim)]"># stop one workspace on both sides</span>
 istaryo sync forget &lt;id&gt;        <span class="text-[color:var(--color-text-dim)]"># remove on both sides</span>
 istaryo sync remove &lt;id&gt;        <span class="text-[color:var(--color-text-dim)]"># this side only, now: the other device is gone</span></code></pre>
           </div>

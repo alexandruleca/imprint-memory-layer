@@ -217,6 +217,50 @@ def forget(pair_id, *, confirmed=False):
     cancel_peer(fingerprint)
 
 
+def end(pair_id, *, confirmed=False, here=False):
+    """Stop syncing this pairing's workspace, here now and on the other device
+    once both connect. The other workspaces paired with it go on syncing.
+    ``here`` deletes this device's side without waiting for the other one."""
+    if confirmed is not True:
+        raise ValueError('Explicit confirmation is required to end this pairing on both devices')
+    with _database() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT body FROM pairs WHERE id = ?', (pair_id,)).fetchone()
+        if row is None:
+            raise ValueError('Unknown pairing')
+        record = _loaded(row[0])
+        if record['state'] == 'forget_pending':
+            raise ValueError('This device is being forgotten on both sides already, with all its workspaces')
+        if not here:
+            record.update(state='end_pending', enabled=False, last_error='')
+            _put(conn, record)
+    if here:
+        _remove_one(pair_id)
+    else:
+        cancel_peer(record['peer']['fingerprint'])
+
+
+def end_workspace(workspace):
+    """End every pairing of a workspace that is being deleted; returns them."""
+    ended = [record for record in pairs() if record['workspace'] == workspace and record['state'] == 'active']
+    for record in ended:
+        end(record['id'], confirmed=True)
+    return ended
+
+
+def _remove_one(pair_id):
+    """Delete one ended pairing. With the last one, the device is as good as forgotten."""
+    record = get(pair_id)
+    fingerprint = record['peer']['fingerprint']
+    if not any(other['id'] != pair_id and other['peer']['fingerprint'] == fingerprint for other in pairs()):
+        remove_peer(fingerprint)
+        return
+    with _database() as conn:
+        conn.execute('DELETE FROM pairs WHERE id = ?', (pair_id,))
+    cancel_peer(fingerprint)
+    _forget_refusals([pair_id])
+
+
 def remove(pair_id, *, confirmed=False):
     """Delete this device's pairings with that peer now, without telling it.
 
@@ -251,7 +295,8 @@ async def exchange(channel, pair, peer, *, provider):
     if peer['fingerprint'] != pair['peer']['fingerprint']:
         raise ValueError('Paired device identity changed; pair again explicitly')
     active = pair['state'] == 'active' and pair['enabled']
-    local = {'pair_id': pair['id'], 'state': pair['state'], 'enabled': active, 'workspace': pair['workspace']}
+    local = {'pair_id': pair['id'], 'state': pair['state'], 'enabled': active, 'workspace': pair['workspace'],
+             'ends_one': True}  # this release can end one pairing and keep the device's others
     if provider:
         await channel.send(local)
         remote = await channel.recv(timeout=60)
@@ -268,6 +313,15 @@ async def exchange(channel, pair, peer, *, provider):
             raise ValueError('Forget acknowledgement missing')
         remove_peer(peer['fingerprint'])
         return False
+    if 'end_pending' in (pair['state'], remote.get('state')) and remote.get('ends_one') is True:
+        await channel.send({'ended': pair['id']})
+        reply = await channel.recv(timeout=30)
+        if reply.get('ended') != pair['id']:
+            raise ValueError('End acknowledgement missing')
+        _remove_one(pair['id'])
+        return False
+    # A release that cannot end one pairing takes this for a pause: nothing
+    # syncs, and the pairing ends once that device is updated.
     peer_paused = remote.get('enabled') is not True or remote.get('state') != 'active'
     update(pair['id'], last_seen=time.time(), last_error='', peer_paused=peer_paused)
     if not active or peer_paused:

@@ -65,6 +65,45 @@ test('paired-device actions pause and require confirmation to forget both device
   await expect(page.getByRole('menuitem')).toHaveText(['Remove from this device…']);
 });
 
+test('one workspace can stop syncing, and its pairing can be dropped here without waiting', async ({ page }) => {
+  let peers = [{
+    id: 'pair-1', peer: { hostname: 'workstation', fingerprint: 'bbbbbbbb', user: 'bob', os: 'linux' },
+    workspace: 'team', remote_workspace: 'team-laptop', relay: 'wss://relay.example.com', direction: 'both',
+    enabled: true, state: 'active', created_at: Date.now() / 1000, last_sync: null, last_seen: null, last_error: '',
+  }];
+  const changes: Record<string, unknown>[] = [];
+  await page.route('**/api/sync/peers', route => route.fulfill({ json: { peers } }));
+  await page.route('**/api/sync/peers/pair-1', async route => {
+    const body = route.request().postDataJSON();
+    changes.push(body);
+    peers = body.action === 'end' ? [{ ...peers[0], state: 'end_pending', enabled: false }] : [];
+    await route.fulfill({ json: { peers } });
+  });
+  await page.goto('/sync/');
+  const actions = page.getByRole('button', { name: 'Actions for workstation' });
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Stop syncing this workspace…' }).click();
+  const end = page.getByRole('alertdialog', { name: 'Stop syncing this workspace?' });
+  await expect(end).toContainText('team stops syncing with workstation on both devices');
+  await expect(end).toContainText('Other workspaces you paired with it go on syncing');
+  await end.getByRole('button', { name: 'Cancel' }).click();
+  expect(changes).toEqual([]);
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Stop syncing this workspace…' }).click();
+  await end.getByRole('button', { name: 'Stop syncing', exact: true }).click();
+  await expect(page.getByText('Syncing stopped. workstation drops this pairing when both devices next connect.')).toBeVisible();
+  // Neither resumed nor ended twice; the rest acts on the device.
+  await actions.click();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Drop this pairing now…', 'Forget on both devices…', 'Remove from this device…']);
+  await page.getByRole('menuitem', { name: 'Drop this pairing now…' }).click();
+  const here = page.getByRole('alertdialog', { name: 'Drop this pairing without waiting?' });
+  await expect(here).toContainText('workstation is not told');
+  await here.getByRole('button', { name: 'Drop it here' }).click();
+  await expect(page.getByText('No paired devices yet')).toBeVisible();
+  expect(changes).toEqual([{ action: 'end', confirm: true }, { action: 'end_here', confirm: true }]);
+});
+
 test('a pairing can be removed from this device alone, from the keyboard, after its own confirmation', async ({ page }) => {
   let peers = [{
     id: 'pair-1', peer: { hostname: 'workstation', fingerprint: 'bbbbbbbb', user: 'bob', os: 'linux' },

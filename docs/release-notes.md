@@ -40,3 +40,11 @@ Hosted sessions are unchanged.
 
 With the GitHub CLI that Ubuntu 24.04 ships, Istaryo could not read the CI of a branch, so Land waited and then went ahead without it.
 It now reads CI with any version.
+
+### Stop syncing one workspace
+
+**Stop syncing this workspace…** in a paired device's menu, or `istaryo sync end <pair-id>`, [ends the pairing of one workspace](sync.md#automatic-sync-between-paired-devices) on both devices.
+Forgetting or removing a device still ends all of them.
+Deleting a workspace now ends its pairings too, and on Windows the files that had to wait are emptied at once and deleted when the dashboard next starts.
+
+Update both devices: until then, the older one shows the pairing as paused.

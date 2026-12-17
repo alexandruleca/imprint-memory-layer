@@ -71,7 +71,7 @@ func syncArgs(args []string) []string {
 		return []string{"--help"}
 	}
 	switch args[0] {
-	case "serve", "export", "import", "watch", "peers", "enable", "disable", "forget", "remove", "-h", "--help":
+	case "serve", "export", "import", "watch", "peers", "enable", "disable", "end", "forget", "remove", "-h", "--help":
 		return args
 	}
 	return append([]string{"join"}, args...)

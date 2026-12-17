@@ -189,6 +189,24 @@ func workspaceDelete(projectDir, dataDir, name string) {
 		output.Fail("workspace not found: " + name)
 	}
 
+	python := func(action string) []string {
+		out, err := runner.PythonOutput(platform.VenvPython(projectDir),
+			[]string{"PYTHONPATH=" + projectDir, "IMPRINT_DATA_DIR=" + dataDir}, "-m", "imprint.workspace_removal", action, name)
+		if err != nil {
+			output.Fail("workspace '" + name + "' was not deleted completely: " + err.Error())
+		}
+		if out == "" {
+			return nil
+		}
+		return strings.Split(out, "\n")
+	}
+	// Before anything goes: a sync of this workspace must not run meanwhile.
+	if platform.FileExists(filepath.Join(dataDir, "sync-pairs.sqlite3")) {
+		for _, host := range python("unpair") {
+			output.Success("no longer syncs with " + host + ", which keeps its copy and drops the pairing when both next connect")
+		}
+	}
+
 	coll := collectionName(name)
 
 	// Delete Qdrant collection via Python
@@ -226,7 +244,11 @@ except Exception as e:
 	}
 
 	// Delete SQLite DB files: facts and the Board
-	removeWorkspaceDatabases(dataDir, name)
+	if !removeWorkspaceDatabases(dataDir, name) && platform.FileExists(venvPython) {
+		if left := python("leave"); len(left) > 0 {
+			output.Info("emptied " + strings.Join(left, ", ") + ", which Istaryo has open; the dashboard deletes it when it next starts")
+		}
+	}
 
 	// Delete WAL file
 	walPath := filepath.Join(dataDir, fmt.Sprintf("wal_%s.jsonl", name))

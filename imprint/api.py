@@ -222,6 +222,11 @@ def _scheduled_prompt(entry: dict) -> dict:
 
 @app.on_event("startup")
 async def _start_queue_dispatcher():
+    from . import workspace_removal
+    try:
+        workspace_removal.finish()  # files of a deleted workspace that were open then
+    except OSError as error:
+        print(f"[imprint] could not finish removing a workspace: {error}", file=sys.stderr)
     job_queue.recover_on_startup()
     from . import embedding_migration
     if embedding_migration.supported():
@@ -2524,13 +2529,15 @@ async def api_sync_peers():
 
 @app.post('/api/sync/peers/{pair_id}')
 async def api_sync_peer_control(pair_id: str, request: Request):
-    from .sync_pairs import forget, remove, set_enabled, set_lets_peer_answer, pairs
+    from .sync_pairs import end, forget, remove, set_enabled, set_lets_peer_answer, pairs
     try:
         body = await request.json()
         if not isinstance(body, dict):
             raise ValueError('JSON object body required')
         if body.get('action') == 'forget':
             forget(pair_id, confirmed=body.get('confirm') is True)
+        elif body.get('action') in ('end', 'end_here'):
+            end(pair_id, confirmed=body.get('confirm') is True, here=body['action'] == 'end_here')
         elif body.get('action') == 'remove':
             remove(pair_id, confirmed=body.get('confirm') is True)
         elif body.get('action') == 'enabled':
@@ -2538,7 +2545,7 @@ async def api_sync_peer_control(pair_id: str, request: Request):
         elif body.get('action') == 'lets_peer_answer':
             set_lets_peer_answer(pair_id, body.get('enabled'))
         else:
-            raise ValueError('action must be enabled, lets_peer_answer, forget or remove')
+            raise ValueError('action must be enabled, lets_peer_answer, end, end_here, forget or remove')
         return {'peers': pairs(public=True)}
     except ValueError as exc:
         return JSONResponse({'error': str(exc)}, status_code=400)

@@ -12,6 +12,7 @@ from .sqlite_wal import enable_wal
 
 _TIMEOUT = 5  # sqlite3.connect's default; a first connection may wait for another creating the file
 _conns: dict[str, sqlite3.Connection] = {}
+_files: dict[str, tuple[int, int] | None] = {}  # the file each connection opened
 # Each workspace shares one connection across threads (MCP tool calls,
 # recall's concurrent steps). A sqlite3 connection must not run statements
 # from two threads at once: they share prepared statements, and concurrent
@@ -28,12 +29,14 @@ def _connection(workspace: str | None = None):
 
 def _get_conn(workspace: str | None = None) -> sqlite3.Connection:
     ws = workspace or config.get_active_workspace()
+    db_path = config.graph_db_path(ws)
     if ws in _conns:
-        return _conns[ws]
+        if ws not in _files or _files[ws] == _identity(db_path):
+            return _conns[ws]
+        _let_go(_conns.pop(ws))  # the workspace was deleted: facts written there would be lost
 
     data_dir = config.get_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
-    db_path = config.graph_db_path(ws)
 
     conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=_TIMEOUT)
     conn.row_factory = sqlite3.Row
@@ -61,8 +64,26 @@ def _get_conn(workspace: str | None = None) -> sqlite3.Connection:
         "CREATE INDEX IF NOT EXISTS idx_facts_predicate ON facts(predicate)"
     )
     conn.commit()
-    _conns[ws] = conn
+    _conns[ws], _files[ws] = conn, _identity(db_path)
     return conn
+
+
+def _identity(path) -> tuple[int, int] | None:
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
+def _let_go(conn: sqlite3.Connection) -> None:
+    """Close a connection whose file was deleted. Closing the last connection
+    deletes the WAL by name, which may belong to a new file of that name by
+    now, so this one leaves it alone."""
+    with contextlib.suppress(sqlite3.Error):
+        if hasattr(conn, 'setconfig'):  # Python 3.12
+            conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+        conn.close()
 
 
 def _close_all() -> None:
@@ -73,6 +94,7 @@ def _close_all() -> None:
             except Exception:
                 pass
         _conns.clear()
+        _files.clear()
 
 
 atexit.register(_close_all)

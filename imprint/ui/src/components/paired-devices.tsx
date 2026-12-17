@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowRight, Link2, MonitorSmartphone, MoreHorizontal, Pause, Play, Search, Trash2, Unlink } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowRight, CircleStop, Link2, MonitorSmartphone, MoreHorizontal, Pause, Play, Search, Trash2, Unlink } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -121,23 +121,39 @@ function unseenDays(peer: PairedDevice): number {
   return Math.floor((Date.now() / 1000 - (peer.last_seen ?? peer.created_at)) / 86400);
 }
 
-/** What each confirmation says; forgetting tells the peer, removing does not. */
-const CONFIRM = {
+/** What each confirmation says. Ending covers one workspace, the others every one; ending and
+ * forgetting tell the peer, the rest do not. */
+const CONFIRM: Record<"end" | "end_here" | "forget" | "remove", {
+  title: string; button: string; body: (host: string, workspace: string) => string;
+}> = {
+  end: {
+    title: "Stop syncing this workspace?",
+    button: "Stop syncing",
+    body: (host, workspace) => `${workspace} stops syncing with ${host} on both devices. `
+      + "Other workspaces you paired with it go on syncing, and both devices keep the memories they have. "
+      + `${host} drops this pairing when both next connect.`,
+  },
+  end_here: {
+    title: "Drop this pairing without waiting?",
+    button: "Drop it here",
+    body: (host, workspace) => `This device drops the pairing of ${workspace} now. `
+      + `${host} is not told, so stop syncing it there the same way. Other paired workspaces go on syncing.`,
+  },
   forget: {
     title: "Forget this device on both sides?",
     button: "Forget device",
-    body: (host: string) => `Remove automatic pairing with ${host} for ALL paired workspaces. Existing memories remain. `
+    body: (host) => `Remove automatic pairing with ${host} for ALL paired workspaces. Existing memories remain. `
       + "The other device forgets this one when both reconnect to the relay; offline removal stays pending.",
   },
   remove: {
     title: "Remove this pairing from this device only?",
     button: "Remove from this device",
-    body: (host: string) => `This device deletes its automatic pairing with ${host} for ALL paired workspaces now, `
+    body: (host) => `This device deletes its automatic pairing with ${host} for ALL paired workspaces now, `
       + `with the keys and trust it holds for it. ${host} is not notified: if it comes back, its automatic sync reports `
       + "that this device hasn't answered until its pairing is removed there the same way. Existing memories remain. "
       + "Pair again with a new code to sync with it.",
   },
-} as const;
+};
 
 const WARN = "border-warning/30 bg-warning/10 text-warning";
 
@@ -151,13 +167,15 @@ const PER_PAGE = 8;
 
 /** Removal pending, not seen for a week, or the last connection failed. */
 function needsAttention(peer: PairedDevice) {
-  return peer.state === "forget_pending" || unseenDays(peer) >= STALE_DAYS || !!peer.last_error;
+  return peer.state !== "active" || unseenDays(peer) >= STALE_DAYS || !!peer.last_error;
 }
 
 function State({ peer }: { peer: PairedDevice }) {
   const [tone, text] =
     peer.state === "forget_pending"
       ? [WARN, "Removal pending"]
+      : peer.state === "end_pending"
+      ? [WARN, "Ending"]
       : peer.enabled
         ? ["border-success/30 bg-success/10 text-success", "Active"]
         : ["border-border bg-muted text-foreground", "Paused"];
@@ -213,6 +231,7 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
       const host = peer.peer.hostname;
       toast.success(action === "forget" ? `Forgot ${host} on this device`
         : action === "remove" ? `Removed ${host} from this device`
+        : action === "end" || action === "end_here" ? `${peer.workspace} no longer syncs with ${host}`
           : peer.enabled ? `Paused automatic sync with ${host}` : `Resumed automatic sync with ${host}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -223,7 +242,7 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
   const attention = peers.filter(needsAttention).length;
   const needle = query.trim().toLowerCase();
   const filtered = peers.filter((peer) => (
-    (show === "all" || (show === "attention" ? needsAttention(peer) : show === "paused" ? !peer.enabled && peer.state !== "forget_pending" : peer.enabled && peer.state !== "forget_pending"))
+    (show === "all" || (show === "attention" ? needsAttention(peer) : show === "paused" ? !peer.enabled && peer.state === "active" : peer.enabled && peer.state === "active"))
     && (!needle || [peer.peer.hostname, peer.workspace, peer.remote_workspace, peer.relay, peer.peer.fingerprint]
       .some((field) => field?.toLowerCase().includes(needle)))
   ));
@@ -243,12 +262,13 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
           </p>
           <Collapsible>
             <CollapsibleTrigger render={<Button variant="link" size="xs" className="h-auto px-0 text-xs font-normal text-muted-foreground" />}>
-              Pausing, forgetting and removing
+              Pausing, ending, forgetting and removing
             </CollapsibleTrigger>
             <CollapsibleContent>
               <p className="mt-1 max-w-2xl text-xs text-muted-foreground">
-                Pausing either side stops transfers. Forgetting a device keeps the memories it already shared. A device
-                that is gone for good, uninstalled or reset, can be removed from this one alone.
+                Pausing either side stops transfers. Ending a pairing stops one workspace; forgetting a device stops
+                every workspace paired with it. Both keep the memories already shared. A device that is gone for good,
+                uninstalled or reset, can be removed from this one alone.
               </p>
             </CollapsibleContent>
           </Collapsible>
@@ -319,6 +339,7 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
             const direction = DIRECTION[peer.direction] ?? DIRECTION.both;
             const Arrow = direction.icon;
             const removing = peer.state === "forget_pending";
+            const ending = peer.state === "end_pending";
             const unseen = unseenDays(peer);
             const stale = unseen >= STALE_DAYS;
             // Point to local removal when the peer may never answer again.
@@ -350,8 +371,9 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
                   <p className="text-xs text-muted-foreground" role="status">
                     {removing
                       ? "Revoked locally. Remote removal pending: keep Istaryo running on both devices until they reconnect."
+                      : ending ? `Syncing stopped. ${peer.peer.hostname} drops this pairing when both devices next connect.`
                       : peer.enabled ? "Automatic sync enabled" : "Automatic sync paused on this device"}
-                    {!removing && syncSummary(peer)}
+                    {!removing && !ending && syncSummary(peer)}
                   </p>
                   <AgentAccessSwitch peer={peer} onChanged={refresh} />
                   <SyncProgress peer={peer} />
@@ -371,13 +393,22 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-60">
                     {!removing && (<>
-                      <DropdownMenuItem onClick={() => void change(peer, "enabled")}>
-                        {peer.enabled ? <Pause /> : <Play />} {peer.enabled ? "Pause automatic sync" : "Resume automatic sync"}
-                      </DropdownMenuItem>
+                      {ending ? (
+                        <DropdownMenuItem variant="destructive" onClick={() => ask(peer, "end_here")}>
+                          <CircleStop /> Drop this pairing now…
+                        </DropdownMenuItem>
+                      ) : (<>
+                        <DropdownMenuItem onClick={() => void change(peer, "enabled")}>
+                          {peer.enabled ? <Pause /> : <Play />} {peer.enabled ? "Pause automatic sync" : "Resume automatic sync"}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem variant="destructive" onClick={() => ask(peer, "end")}>
+                          <CircleStop /> Stop syncing this workspace…
+                        </DropdownMenuItem>
+                      </>)}
+                      <DropdownMenuSeparator />
                       <DropdownMenuItem variant="destructive" onClick={() => ask(peer, "forget")}>
                         <Trash2 /> Forget on both devices…
                       </DropdownMenuItem>
-                      <DropdownMenuSeparator />
                     </>)}
                     {/* Emphasized when the other device may never answer again. */}
                     <DropdownMenuItem variant="destructive" onClick={() => ask(peer, "remove")}
@@ -401,7 +432,7 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
         <AlertDialogContent aria-busy={busy}>
           <AlertDialogHeader>
             <AlertDialogTitle>{asked.title}</AlertDialogTitle>
-            <AlertDialogDescription>{asked.body(confirm?.peer.peer.hostname ?? "this device")}</AlertDialogDescription>
+            <AlertDialogDescription>{asked.body(confirm?.peer.peer.hostname ?? "this device", confirm?.peer.workspace ?? "The workspace")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>

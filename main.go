@@ -158,7 +158,8 @@ Usage:
   istaryo sync export         Export snapshot bundle (no re-embed on import)
   istaryo sync import <dir>   Import snapshot bundle from another device
   istaryo sync peers          List paired devices; enable|disable <id> resumes|pauses one,
-                             forget <id> unpairs on both devices, remove <id> on this one now
+                             end <id> stops one workspace, forget <id> unpairs the device
+                             on both sides, remove <id> on this one now
 %[3]s  istaryo ui [--port N]      Dashboard UI foreground (FastAPI + Next.js; Ctrl+C to stop)
   istaryo ui start [--port N]  Start the UI server detached in the background
   istaryo ui stop            Stop the running UI server (also the desktop app's)
