@@ -6,6 +6,9 @@ import time
 import unittest
 from unittest.mock import patch
 
+import httpx
+import openai
+
 from imprint import chat, chat_store, cli_summarize, config_schema, connections, tool_formats
 from model_server import ModelServer
 from test_chat_stream import LocalModel, llama_binding
@@ -224,6 +227,26 @@ class ChatFallbackTests(FallbackCase):
             self.assertEqual(len(server.chats), 1)
         self.assertTrue(any('Waiting for Home server' in event['text'] for event in events if event['type'] == 'analysis'))
         self.assertIn('Home server did not answer in time', events[-2]['error'])
+
+    def test_a_silent_server_is_asked_once_whichever_limit_notices_first(self):
+        self.local_ready = False
+        self.add(closed_port(), use=['chat'])
+        request = httpx.Request('POST', 'http://127.0.0.1/v1/chat/completions')
+        for error in (connections.Silent('nothing arrived at all'), openai.APITimeoutError(request)):
+            asked = []
+
+            def turn(*_, deadline, **__):
+                # Both limits end with the reply's time: the wait's own, and the one the request was sent with.
+                asked.append(1)
+                if len(asked) == 1:
+                    time.sleep(max(0, deadline - time.monotonic()))
+                raise error
+                yield
+            with self.subTest(type(error).__name__), patch.object(chat, '_remote_turn', turn), \
+                 patch.object(chat, '_cfg', self.config({'chat.research_timeout_sec': 1})):
+                events = self.ask()
+                self.assertEqual(len(asked), 1)
+                self.assertIn('Home server did not answer in time', events[-2]['error'])
 
     def test_a_local_model_that_says_nothing_is_an_error(self):
         self.local = LocalModel([], [])

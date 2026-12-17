@@ -1789,9 +1789,9 @@ def stream_reply(
         except Exception as e:
             if cancelled():
                 return
-            # Nothing was found and nothing came: asking the same silent connection again would not help.
-            silent = connection is not None and isinstance(e, connections.Silent) and not completed_rounds
-            if not finalizing and (isinstance(e, ResearchExhausted) or not budget.remaining() and not silent):
+            # Nothing was found and nothing came: asking the same connection again would not help.
+            gone = remote and connection is not None and connections.unavailable(e) and not text and not completed_rounds
+            if not finalizing and (isinstance(e, ResearchExhausted) or not budget.remaining() and not gone):
                 if text.strip():
                     final_assistant_chunks.append(text.strip() + '\n')
                     messages.append({'role': 'assistant', 'content': text})
