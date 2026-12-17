@@ -17,7 +17,7 @@ import textwrap
 import time
 import tomllib
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -318,13 +318,22 @@ def gone(pid: int) -> bool:
 
 
 def end(pid: int) -> None:
-    """End ``pid`` and its children, whatever a test left running."""
+    """End ``pid`` and its children, whatever a test left running, and wait until they have ended."""
+    from imprint import processes
+    from imprint.dispatch import keeper
     if gone(pid):
         return
     if sys.platform == 'win32':
         subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True)
-    else:
-        os.kill(pid, 9)
+        return
+    below = keeper.below(pid) if sys.platform.startswith('linux') else []   # a client runs below its keeper
+    os.kill(pid, 9)
+    for child in below:
+        with suppress(ProcessLookupError):
+            os.kill(child, 9)
+    deadline = time.monotonic() + 10
+    while any(processes.is_alive(child) for child in below) and time.monotonic() < deadline:
+        time.sleep(0.01)
 
 
 def child_of(record: Path, timeout: float = 60) -> int | None:

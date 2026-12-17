@@ -49,7 +49,7 @@ The process group and the marker stay as they were and find what they can.
 - No process a session started runs on after it, whichever client it was.
 - Each session has one more process, a Python of about 12 MB, 4 MB of it its own.
 - A session whose client leaves something behind ends up to 8 seconds later than its client.
-- A keeper that is itself killed leaves what its client left. The process group and the marker then find what they found before.
+- A keeper that is itself killed takes its client with it (`PR_SET_PDEATHSIG`), as killing the client did before: its run counts as over, and the Task is free for the next session. What the client left stays. The process group and the marker then find what they found before.
 - macOS has no such request. What hides there is still found only by its group and its marker.
 
 ## Invalidation conditions

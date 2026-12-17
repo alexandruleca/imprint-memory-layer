@@ -79,6 +79,24 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual(proc.wait(timeout=20), 0)
         self.assertTrue(gone(child))
 
+    def test_a_client_ends_with_a_keeper_that_is_killed(self):
+        record = self.folder / 'client'
+        proc = subprocess.Popen(keeper.command([
+            sys.executable, '-c', f'import os, time; open({str(record)!r} + ".part", "w").write(str(os.getpid())); '
+                                  f'os.rename({str(record)!r} + ".part", {str(record)!r}); time.sleep(600)']))
+        self.addCleanup(lambda: (proc.kill(), proc.wait()))
+        deadline = time.monotonic() + 30
+        while not record.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        client = int(record.read_text())
+        self.addCleanup(end, client)
+        self.assertNotEqual(client, proc.pid)
+        proc.kill()   # nobody watches the client any more, and its run counts as over
+        proc.wait()
+        while not gone(client) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(gone(client))
+
     def test_what_istaryo_starts_to_outlive_the_session_is_left_alone(self):
         visible = self.hidden.read_text(encoding='utf-8').replace('ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)', '')
         self.hidden.write_text(visible, encoding='utf-8')

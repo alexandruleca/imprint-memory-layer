@@ -77,10 +77,10 @@ def _outlives(pid: int) -> bool:
         return False
 
 
-def _adopt_orphans() -> bool:
+def _prctl(option: int, value: int) -> bool:
     try:
         import ctypes
-        return ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0   # PR_SET_CHILD_SUBREAPER
+        return ctypes.CDLL(None).prctl(option, value, 0, 0, 0) == 0
     except (ImportError, OSError, AttributeError):
         return False
 
@@ -103,10 +103,14 @@ def _environment() -> dict:
 
 
 def _start(argv: list[str], mask) -> int:
+    keeper = os.getpid()
     client = os.fork()
     if client:
         return client
     try:
+        _prctl(1, signal.SIGKILL)   # PR_SET_PDEATHSIG: a client nobody keeps would work on after its run is over
+        if os.getppid() != keeper:
+            os._exit(127)
         for sign in (signal.SIGPIPE, signal.SIGXFSZ):   # Python ignores them; a program expects them
             signal.signal(sign, signal.SIG_DFL)
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
@@ -152,7 +156,7 @@ def _keep(client: int) -> int:
 
 
 def main(argv: list[str]) -> None:
-    if not _adopt_orphans():
+    if not _prctl(36, 1):   # PR_SET_CHILD_SUBREAPER
         os.execvpe(argv[0], argv, _environment())   # the process group and the run's marker still find most of it
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGCHLD, *_ASKS))
     client = _start(argv, mask)
