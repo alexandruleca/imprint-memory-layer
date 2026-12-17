@@ -48,3 +48,9 @@ Forgetting or removing a device still ends all of them.
 Deleting a workspace now ends its pairings too, and on Windows the files that had to wait are emptied at once and deleted when the dashboard next starts.
 
 Update both devices: until then, the older one shows the pairing as paused.
+
+### A mistyped workspace command changes nothing
+
+`istaryo workspace <name>` switches only to a [workspace that exists](workspaces.md#workspaces).
+It used to create one from any word and switch to it.
+To create a workspace, use `istaryo workspace switch <name>`.
