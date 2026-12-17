@@ -41,6 +41,12 @@ for path in sys.argv[2:4]:
                 failed.append('read ' + os.path.basename(path))
     except (PermissionError, FileNotFoundError):
         pass
+if sys.platform == 'darwin':  # bubblewrap empties the private folders instead of hiding the home
+    try:
+        os.listdir(sys.argv[5])
+        failed.append('home folder listed')
+    except PermissionError:
+        pass
 with socket.socket(socket.AF_UNIX) as sock:
     sock.settimeout(2)
     try:
@@ -109,7 +115,7 @@ class SandboxParityTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout.strip()
 
-        failed = inside([sys.executable, '-I', '-B', '-c', PROBE, json.dumps(denied, default=str), str(key), str(secret), address])
+        failed = inside([sys.executable, '-I', '-B', '-c', PROBE, json.dumps(denied, default=str), str(key), str(secret), address, str(root)])
         self.assertEqual(json.loads(failed), [])
         inside(['/bin/sh', '-ec', 'echo ok > "$TMPDIR/check"; echo task > note; git add note; git commit -qm change'])
         self.assertEqual(outside('show', 'task/probe:note'), 'task')
