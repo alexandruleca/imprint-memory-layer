@@ -127,6 +127,46 @@ class CombinedReviewTests(CombinedCase):
             with self.assertRaises(ValueError):
                 feature_review._findings(json.dumps(verdict), head)
 
+    def test_a_review_overtaken_by_the_base_is_stopped_and_counts_as_no_failure(self):
+        """Another Feature landing meanwhile is normal, and says nothing about this client or Task."""
+        self.merged()
+        read = feature_review._findings
+
+        def overtaken(text, head):
+            self.move_base('new.txt', 'new')
+            return read(text, head)
+
+        with patch.object(feature_review, '_findings', overtaken):
+            run = self.review()
+        self.assertEqual(run['outcome'], 'stopped', run['detail'])
+        self.assertIn('changed during the review', run['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertFalse(tasks.get(self.task)['holder'])
+        feature_review.refresh('default')
+        self.assertEqual(self.review()['outcome'], 'passed')
+
+    def test_a_review_overtaken_by_a_new_task_is_stopped(self):
+        self.merged()
+        read = feature_review._findings
+
+        def overtaken(text, head):
+            tasks.create('More work', project='shop', status='ready', feature=self.feature, acceptance=['One more'])
+            return read(text, head)
+
+        with patch.object(feature_review, '_findings', overtaken):
+            run = self.review()
+        self.assertEqual(run['outcome'], 'stopped', run['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+
+    def test_a_review_without_a_verdict_still_counts_as_a_failure(self):
+        self.merged()
+        state, = loop.reviews('default', choices=['claude-code'])
+        with patch.dict(os.environ, {'FAKE_MODE': 'combined', 'FAKE_VERDICT': 'no verdict'}):
+            run = self.dispatcher._start(state, 'default')
+            self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'failed')
+        self.assertEqual(guards.failures_in_a_row(), 1)
+
     def test_normal_pass_reviews_the_published_tip_once_and_drops_the_old_pass_after_a_push(self):
         head = self.merged()
         before = tasks.handoff(self.task)['commit']

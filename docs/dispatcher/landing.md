@@ -73,6 +73,7 @@ Once the repository's Tasks are Done or Cancelled and their changes have landed 
 With branch reviews enabled, one Review session checks the combined change against the Feature description in a detached checkout.
 It uses another client than the one that worked the most Tasks when available.
 The completed Task used for the claim stays Done.
+When the base or the Feature changes during the review, such as when another Feature lands, the run ends as stopped without counting as a failure, and the new commit gets its own review.
 Each finding becomes a Ready Task in the Feature, with its file and reason.
 At `dispatch.review_rounds`, the findings wait in Backlog assigned to you in **Needs you**.
 Choose which ones to work and return those to the agents through the Board.

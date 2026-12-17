@@ -197,7 +197,7 @@ def current(plan: dict, folder: dict, workspace: str) -> tuple[dict, list]:
                 and feature_work._fetch(path, remote, entry['branch']) == plan['head']
                 and git.is_ancestor(path, plan['base'], plan['head'])):
             return feature, group
-    raise ValueError('The Feature, its base or its branch changed during review')
+    raise tasks.feature_branches.Moved('The Feature, its base or its branch changed during review')
 
 
 def prompt(feature: dict, group: list, plan: dict) -> str:

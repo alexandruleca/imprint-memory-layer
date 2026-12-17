@@ -2038,6 +2038,8 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             elif not reason and exit_code in (0, None):
                 text = log_tail(store.log_path(run_id), limit=20000, client=run['client'])
                 outcome, detail = feature_review.finish(plan, run, text)
+        except tasks.feature_branches.Moved:
+            outcome, detail = 'stopped', 'the Feature changed during the review, so what it is now is reviewed again'
         except (ValueError, LookupError, git.GitError, OSError) as error:
             detail = f'Could not verify the combined review: {error}'
         finally:
