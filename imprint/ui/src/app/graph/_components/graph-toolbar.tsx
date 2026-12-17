@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { Maximize, Share2, Shuffle, SlidersHorizontal, Sparkles, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
+import { Layers, Maximize, Orbit, Pause, Play, ScanEye, Share2, Shuffle, SlidersHorizontal, ZoomIn, ZoomOut, type LucideIcon } from "lucide-react";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -10,6 +10,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import type { GraphDesign } from "./graph-design";
 import type { GraphForces } from "./graph-model";
 
 export type GraphMode = "graph" | "stars";
@@ -17,6 +18,7 @@ export type GraphMode = "graph" | "stars";
 export interface GraphSettings {
   /** The flat graph, or the animated star system. */
   mode: GraphMode;
+  design: GraphDesign;
   showLabels: boolean;
   showEdges: boolean;
   depth: number;
@@ -31,7 +33,7 @@ const BREADTH = [
 
 function ToolButton({ icon: Icon, label, onClick, pressed }: { icon: LucideIcon; label: string; onClick: () => void; pressed?: boolean }) {
   return (
-    <Hint label={label} side="left">
+    <Hint label={label} side="top">
       <Button
         variant="ghost"
         size="icon"
@@ -50,41 +52,59 @@ export function GraphToolbar({
   settings,
   onSettings,
   breadthApplies,
-  onZoom,
-  onFit,
-  onRelayout,
   onReset,
 }: {
   settings: GraphSettings;
   onSettings: (s: GraphSettings) => void;
   /** Whether the current scope lists more items at a higher breadth. */
   breadthApplies: boolean;
-  onZoom: (ratio: number) => void;
-  onFit: () => void;
-  onRelayout: () => void;
   onReset: () => void;
 }) {
   const set = (patch: Partial<GraphSettings>) => onSettings({ ...settings, ...patch });
   const force = (patch: Partial<GraphForces>) => set({ forces: { ...settings.forces, ...patch } });
 
   return (
-    <div className="flex flex-col gap-0.5 rounded-xl border border-border bg-card/90 p-1 shadow-lg backdrop-blur" role="toolbar" aria-label="Graph view" aria-orientation="vertical" data-tour="graph-toolbar">
-      <ToolButton icon={Share2} label="Graph view" pressed={settings.mode === "graph"} onClick={() => set({ mode: "graph" })} />
-      <ToolButton icon={Sparkles} label="Star view" pressed={settings.mode === "stars"} onClick={() => set({ mode: "stars" })} />
-      <Separator className="mx-1.5 my-0.5 data-horizontal:w-auto" />
-      <ToolButton icon={ZoomIn} label="Zoom in" onClick={() => onZoom(1.3)} />
-      <ToolButton icon={ZoomOut} label="Zoom out" onClick={() => onZoom(1 / 1.3)} />
-      <ToolButton icon={Maximize} label="Fit to view" onClick={onFit} />
-      <Separator className="mx-1.5 my-0.5 data-horizontal:w-auto" />
-      <ToolButton icon={Shuffle} label="Re-run layout" onClick={onRelayout} />
+    <div className="flex items-center gap-1" role="toolbar" aria-label="Graph view" data-tour="graph-toolbar">
+      <div className="flex gap-0.5 rounded-xl border border-border bg-muted/50 p-0.5">
+        {(["stars", "graph"] as const).map((mode) => {
+          const Icon = mode === "stars" ? Orbit : Share2;
+          const label = mode === "stars" ? "Star view" : "Graph view";
+          return (
+            <Button key={mode} variant="ghost" size="sm" aria-label={label} aria-pressed={settings.mode === mode}
+              onClick={() => set({ mode })}
+              className="gap-1.5 rounded-[9px] px-2.5 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
+              <Icon aria-hidden /><span className="hidden min-[445px]:inline">{label}</span>
+            </Button>
+          );
+        })}
+      </div>
       <Popover>
-        <Hint label="Graph settings" side="left">
+        <Hint label="Graph settings" side="bottom">
           <PopoverTrigger render={<Button variant="ghost" size="icon" aria-label="Graph settings" className="text-muted-foreground" />}>
             <SlidersHorizontal aria-hidden />
           </PopoverTrigger>
         </Hint>
-        <PopoverContent side="left" align="end" sideOffset={10} className="w-72 gap-0 p-4">
+        <PopoverContent side="bottom" align="end" sideOffset={8} className="max-h-[min(85dvh,var(--available-height))] w-76 max-w-[95vw] gap-0 overflow-y-auto rounded-2xl p-4">
           <PopoverTitle className="font-semibold">Graph settings</PopoverTitle>
+
+          <Section title="Design">
+            <RadioGroup aria-label="Graph design" value={settings.design} className="grid-cols-2"
+              onValueChange={(design) => { if (design === "atlas" || design === "iris") set({ design }); }}>
+              {(["atlas", "iris"] as const).map((design) => {
+                const Icon = design === "atlas" ? Layers : ScanEye;
+                return (
+                  <Label key={design} className="cursor-pointer gap-2 rounded-xl border border-border px-2.5 py-3 has-data-checked:border-primary/40 has-data-checked:bg-accent">
+                    <Icon className="size-4" aria-hidden />
+                    {design === "atlas" ? "Atlas" : "Iris"}
+                    <RadioGroupItem value={design} className="ml-auto" />
+                  </Label>
+                );
+              })}
+            </RadioGroup>
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              {settings.design === "atlas" ? "Explore groups around projects and main topics." : "Follow connections around one central node."}
+            </p>
+          </Section>
 
           <Section title="Display">
             <Row label="Labels" htmlFor="graph-labels">
@@ -165,6 +185,25 @@ function ForceSlider({ label, value, min, max, step, onChange }: {
         step={step}
         onValueChange={(v) => onChange(Array.isArray(v) ? v[0] : (v as number))}
       />
+    </div>
+  );
+}
+
+export function GraphControls({ onZoom, onFit, onRelayout, paused, onPause }: {
+  onZoom: (ratio: number) => void;
+  onFit: () => void;
+  onRelayout: () => void;
+  paused: boolean;
+  onPause?: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-0.5 rounded-xl border border-border bg-card/95 p-1 shadow-lg">
+      {onPause && <ToolButton icon={paused ? Play : Pause} label={paused ? "Resume motion" : "Pause motion"} onClick={onPause} />}
+      <ToolButton icon={Shuffle} label="Re-run layout" onClick={onRelayout} />
+      <Separator orientation="vertical" className="mx-1 data-vertical:h-4" />
+      <ToolButton icon={ZoomOut} label="Zoom out" onClick={() => onZoom(1 / 1.3)} />
+      <ToolButton icon={ZoomIn} label="Zoom in" onClick={() => onZoom(1.3)} />
+      <ToolButton icon={Maximize} label="Fit to view" onClick={onFit} />
     </div>
   );
 }
