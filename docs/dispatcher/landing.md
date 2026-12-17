@@ -103,6 +103,7 @@ Land brings base updates into the shared branch, including any [ADR renumbering]
 A conflict or failed full CI starts a landing session to fix the Feature on its branch.
 The changed commit needs a new combined review and full CI.
 After two unsuccessful attempts, a Task in **Needs you** explains the problem and the queue continues.
+Fix the cause and move that Task to **Done** to have Land try again.
 
 Use `istaryo tasks branches FEATURE pause` to hold publication while the branch takes in base changes.
 Other Features can land in the meantime.
@@ -180,6 +181,7 @@ Istaryo starts the session's Git operation on a fresh branch from the current up
 It merges the reviewed commit for ordinary conflicts, or cherry-picks only commits naming the Task with `-x` for a stack.
 A stack without identifiable commits waits for you to identify the work.
 The session records conflict resolutions and project checks in checkpoints.
+One checkpoint can hold both, as long as it names the files it resolved.
 When it needs a product decision, it asks a [Question](../tasks.md#questions) and Land waits for the answer or an assumed recommendation.
 The Task stays available past its usual archive date until Land records its deployment.
 

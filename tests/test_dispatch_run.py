@@ -114,7 +114,8 @@ FAKE_CLAUDE = textwrap.dedent('''\
             else:
                 subprocess.run(['git', 'commit', '-m',
                                 'Resolve conflict\\n\\n(cherry picked from commit ' + cherry.stdout.strip() + ')'], check=True)
-            tasks.checkpoint(task, 'Resolved the integrated changes', files=files, actor=me)
+            if mode not in ('landing-one-checkpoint', 'landing-unnamed-files'):
+                tasks.checkpoint(task, 'Resolved the integrated changes', files=files, actor=me)
         if mode == 'fix-ci':
             with open('fixed.txt', 'w') as stream:
                 stream.write('Fixed failing CI')
@@ -125,6 +126,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
         tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
         tasks.checkpoint(task, 'Checked the integrated tree', branch=branch, commit=tip,
+                         files=files if mode == 'landing-one-checkpoint' else None,
                          next_step='Ready for Land', actor=me)
         sys.exit(0)
     if mode == 'ask':

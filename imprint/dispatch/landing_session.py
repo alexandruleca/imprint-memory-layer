@@ -141,8 +141,8 @@ def complete(run: dict, history: list[dict], sessions: set[str]) -> dict:
     final = checkpoints[-1] if checkpoints else {}
     if final.get('next') != READY:
         raise ValueError(f'ended without a final checkpoint marked "{READY}"')
-    if landing.get('conflicts') and not any(checkpoint.get('files') for checkpoint in checkpoints[:-1]):
-        raise ValueError('ended without checkpointing the conflict resolution')
+    if landing.get('conflicts') and not any(checkpoint.get('files') for checkpoint in checkpoints):
+        raise ValueError('ended without checkpointing the conflict resolution: no checkpoint names its files')
     where = worktrees.wsl_native(run, run['worktree'])
     tip = git.run(where, 'rev-parse', 'HEAD')
     branch = git.run(where, 'symbolic-ref', '--short', 'HEAD')

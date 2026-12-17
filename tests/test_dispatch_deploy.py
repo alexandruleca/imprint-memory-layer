@@ -1029,6 +1029,29 @@ class ConflictTests(DeployCase):
         self.assertTrue(self.in_remote_dev(handoff['commit']))
         self.assertEqual(_out('--git-dir', str(self.bare), 'show', 'dev:done.txt'), 'resolved base and task')
 
+    def test_one_checkpoint_that_names_the_resolved_files_is_enough(self):
+        """Real sessions record the resolution and its checks together, as their final checkpoint."""
+        handoff = self.passed()
+        self.move_base('done.txt', 'someone else\n')
+        with patch.dict(os.environ, {'FAKE_MODE': 'landing-one-checkpoint'}):
+            run = self.dispatcher.land()
+            self.settle()
+        result = store.get(run['id'])
+        self.assertEqual(result['outcome'], 'prepared', result['detail'])
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+
+    def test_a_resolution_whose_files_no_checkpoint_names_is_refused(self):
+        self.passed()
+        base = self.move_base('done.txt', 'someone else\n')
+        with patch.dict(os.environ, {'FAKE_MODE': 'landing-unnamed-files'}):
+            run = self.dispatcher.land()
+            self.settle()
+        result = store.get(run['id'])
+        self.assertEqual(result['outcome'], 'failed')
+        self.assertIn('checkpointing the conflict resolution', result['detail'])
+        self.assertEqual(self.remote('refs/heads/dev'), base)
+
     def test_landing_question_stops_the_session_and_leaves_the_task_done(self):
         self.passed()
         base = self.move_base('done.txt', 'someone else\n')
