@@ -115,6 +115,7 @@ The reply says so underneath.
 
 - It never goes to another service, and never from this computer to a connection.
 - A wrong key, an unknown model or a reached limit is shown as an error, so you can fix it.
+- While a server is silent, the reply says how long it has waited.
 - A server that says it is asleep starts loading at once, also when you open Echo, and answers a later question.
 - Session recaps wait up to five minutes for a sleeping server, then fall back.
 

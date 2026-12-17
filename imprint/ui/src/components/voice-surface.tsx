@@ -184,8 +184,13 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
       setInputDevice(preferences.inputDevice); setOutputDevice(preferences.outputDevice);
       // A reply that went on without this window is picked up, or shown if it finished (ADR 0145).
       engineRef.current = preferences.engine;
-      if (!document.hidden) void client.current?.restore(preferences.engine);
+      if (!document.hidden) opened();
     }, 0);
+    // A question is likely soon, and a server that sleeps when idle takes minutes to load its model (ADR 0503).
+    function opened() {
+      void client.current?.restore(engineRef.current);
+      if (engineRef.current === "chat") void fetch(`${API_BASE}/api/voice/warm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+    }
     // The main process owns the window, so pinning shows the state it reports.
     function companion(state: { pinned: boolean; docked?: boolean; shortcutAvailable?: boolean } | null) {
       if (state) { setPinned(state.pinned); setDocked(!!state.docked); setShortcutAvailable(state.shortcutAvailable !== false); }
@@ -231,7 +236,7 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
     }
     // Hidden, the page lets go of the microphone and the conversation; a reply
     // in progress goes on in the API, and showing the page picks it up (ADR 0145).
-    function hidden() { if (document.hidden) client.current?.detach(); else void client.current?.restore(engineRef.current); }
+    function hidden() { if (document.hidden) client.current?.detach(); else opened(); }
     function blur() { client.current?.release(false); }
     function transfer() { if (!compact) client.current?.detach(); }
     document.addEventListener("visibilitychange", hidden);

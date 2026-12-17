@@ -717,6 +717,7 @@ export class VoiceClient {
           : event.state === "analyzing" ? event.text || "Reading sections…" : "Thinking…" }) });
         return;
       case "note":
+        if (!known || this.stale(id)) return;
         this.refresh({ turns: this.patchTurn(id, { note: event.text || "" }) });
         return;
       // The server words the step, e.g. "Searching earlier in this conversation for …" (ADR 0141).

@@ -111,12 +111,30 @@ class ListTests(ConnectionCase):
         with patch.object(connections, '_store', side_effect=OSError('disk full')), self.assertRaises(OSError):
             self.add(key=KEY)
         self.assertEqual(self.keychain.kept, {})
+        # Nor is the key it had lost, when its address and key were being changed.
+        found = self.add(key=KEY)
+        with patch.object(connections, '_store', side_effect=OSError('disk full')), self.assertRaises(OSError):
+            connections.save({'url': 'http://10.0.0.6:8000/v1', 'key': 'sk-for-six'}, found.id)
+        self.assertEqual((list(self.keychain.kept.values()), connections.key_of(connections.get(found.id))), ([KEY], KEY))
+
+    def test_a_key_that_cannot_be_deleted_keeps_the_connection_as_it_was(self):
+        self.keychain = Keychain()
+        found = self.add(key=KEY)
+        real = self.keychain.delete_password
+
+        def stuck(service, name):
+            if '10.0.0.5' in name:
+                raise RuntimeError('locked')
+            real(service, name)
+        with patch.object(self.keychain, 'delete_password', stuck), self.assertRaisesRegex(ValueError, 'Unlock it'):
+            connections.save({'url': 'http://10.0.0.6:8000/v1', 'key': 'sk-for-six'}, found.id)
+        self.assertEqual((connections.get(found.id), list(self.keychain.kept.values())), (found, [KEY]))
 
     def test_a_key_the_keychain_no_longer_gives_is_asked_for_again(self):
         self.keychain = Keychain()
         found = self.add(key=KEY)
         self.keychain.broken = True
-        with self.assertRaisesRegex(connections.KeyUnavailable, 'Enter it again'):
+        with self.assertRaisesRegex(connections.KeyUnavailable, 'Unlock it'):
             connections.key_of(found)
 
     def test_editing_keeps_replaces_or_removes_the_key(self):
@@ -137,6 +155,19 @@ class ListTests(ConnectionCase):
         with ModelServer() as other:
             connections.check({'url': other.url}, found.id)
             self.assertEqual([key for _, key, _ in other.requests], [''])
+
+    def test_a_new_key_is_never_found_by_whoever_still_has_the_old_address(self):
+        for chain in (None, Keychain()):
+            with self.subTest(chain):
+                self.keychain = chain
+                before = self.add(name=f'Server {bool(chain)}', key=KEY)
+                after = connections.save({'url': 'http://10.0.0.6:8000/v1', 'key': 'sk-for-six'}, before.id)
+                self.assertEqual(connections.key_of(after), 'sk-for-six')
+                with self.assertRaisesRegex(connections.KeyUnavailable, 'If you just changed the connection, ask again'):
+                    connections.key_of(before)
+                connections.remove(after.id)
+                kept = chain.kept if chain else json.loads((self.data / 'connection-keys.json').read_text())
+                self.assertEqual(kept, {})  # the key for the old address went when it changed
 
     def test_bad_entries_are_refused_in_plain_words(self):
         for fields, said in (({'url': 'ftp://x/v1'}, 'http'), ({'url': 'http://me:pw@x/v1'}, 'own field'), ({'url': 'http://x/v1?key=1'}, 'own field'),
@@ -279,6 +310,16 @@ class ChatTests(ConnectionCase):
                 self.assertEqual(last, ends) if ends else self.assertIn('no longer chosen', last['error'])
                 self.assertEqual({str(call.kwargs['base_url']) for call in made.call_args_list}, {server.url})
 
+    def test_an_address_and_key_changed_mid_reply_never_meet_the_old_server(self):
+        with ModelServer() as new, ModelServer(replies=[{'name': 'search', 'args': {'query': 'x'}}, 'More.']) as old:
+            found = self.add(old.url, key=KEY, use=['chat'])
+            change = lambda *_: (connections.save({'url': new.url, 'key': 'sk-for-new'}, found.id), 'nothing')[1]
+            with patch.object(chat, '_run_tool', change):
+                events = self.ask()
+            self.assertEqual({key for _, key, _ in old.requests}, {KEY})
+            self.assertEqual(new.requests, [])
+            self.assertIn('If you just changed the connection, ask again', events[-2]['error'])
+
     def test_a_connection_that_is_gone_is_an_error_not_another_model(self):
         config_schema.set_value('chat.connection', 'gone')
         config_schema.set_value('chat.provider', 'connection')
@@ -397,6 +438,11 @@ class APITests(ConnectionCase, unittest.IsolatedAsyncioTestCase):
                 # Opening Echo wakes the server it will ask.
                 self.assertEqual((await client.post('/api/voice/sessions', json={'engine': 'chat'})).status_code, 200)
                 warm.assert_called_once_with(found)
+                # So does opening its window, before any conversation; another site cannot.
+                self.assertEqual((await client.post('/api/voice/warm', json={})).status_code, 200)
+                self.assertEqual(warm.call_count, 2)
+                self.assertEqual((await client.post('/api/voice/warm', json={}, headers={'Origin': 'http://evil.example'})).status_code, 403)
+                self.assertEqual(warm.call_count, 2)
                 config_schema.set_value('chat.connection', 'gone')
                 refused = await client.post('/api/voice/sessions', json={'engine': 'chat'})
                 self.assertEqual(refused.status_code, 409)

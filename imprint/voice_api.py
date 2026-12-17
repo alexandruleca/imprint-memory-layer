@@ -599,7 +599,7 @@ def stored_chat(chat: str, workspace: str) -> tuple[dict | None, list[dict], dic
     session = chat_store.get_session(chat, workspace)
     if session is None:
         return None, [], None
-    history = [{key: message[key] for key in ("role", "content", "tool_name", "tool_args", "seq")
+    history = [{key: message[key] for key in ("role", "content", "tool_name", "tool_args", "seq", "note")
                 if message.get(key) is not None}
                for message in chat_store.get_messages(chat, workspace)]
     summary = chat_store.get_summary(chat, workspace)
@@ -608,15 +608,17 @@ def stored_chat(chat: str, workspace: str) -> tuple[dict | None, list[dict], dic
     return session, history, summary
 
 
-def exchanges(history: list[dict]) -> list[tuple[str, str]]:
-    """Each question with the answer that followed it; tool results are left out."""
-    pairs: list[list[str]] = []
+def exchanges(history: list[dict]) -> list[tuple[str, str, str]]:
+    """Each question with the answer that followed it and which model stood in
+    for that, if one did; tool results are left out."""
+    found: list[list[str]] = []
     for message in history:
         if message["role"] == "user":
-            pairs.append([message["content"], ""])
-        elif message["role"] == "assistant" and pairs:
-            pairs[-1][1] = f"{pairs[-1][1]}\n\n{message['content']}".strip()
-    return [(question, answer) for question, answer in pairs]
+            found.append([message["content"], "", ""])
+        elif message["role"] == "assistant" and found:
+            found[-1][1] = f"{found[-1][1]}\n\n{message['content']}".strip()
+            found[-1][2] = message.get("note") or found[-1][2]
+    return [(question, answer, note) for question, answer, note in found]
 
 
 class Turn:
@@ -725,8 +727,9 @@ class Conversation:
         self.history, self.summary = history[-HISTORY_LIMIT:], summary
         # Below zero, so they never take an id the window numbers its questions with.
         shown = exchanges(history)[-KEPT_TURNS:]
-        for index, (question, answer) in enumerate(shown):
+        for index, (question, answer, note) in enumerate(shown):
             turn = Turn(index - len(shown), {"text": question})
+            turn.note = note
             turn.answer, turn.state, turn.loaded, turn.kept = answer, "done", True, True
             self.turns[turn.id] = turn
 
@@ -1231,11 +1234,14 @@ class Conversation:
             raise
         except Exception as error:  # noqa: BLE001 — a failed reply says so and can be asked again
             budget = None
+            stopped = turn.state == "cancelled"
             self.keep_partial(turn)
             turn.state = "failed"
             turn.error = (str(error) if isinstance(error, VoiceMemoryError)
                           else "Echo couldn't finish this answer. Try again, or ask a shorter question.")
-            await emit({"type": "error", "error": turn.error})
+            # A reply that timed out has its flag set, which stops its model; the window must still hear of it.
+            if not stopped:
+                await self.emit(turn, {"type": "error", "error": turn.error})
             await sessions.stop_speech()
         finally:
             # A reply that ends while its question waits stops waiting with it (ADR 0159).
@@ -1249,6 +1255,17 @@ def conversation_status(request: Request):
     check_setup_origin(request)
     conversation = sessions.current()
     return {"conversation": conversation.snapshot() if conversation else None}
+
+
+@router.post("/warm")
+async def warm(request: Request):
+    """Echo was opened, so a question is likely soon: a connection that says
+    its model is asleep starts loading it (ADR 0503)."""
+    check_setup_origin(request, mutate=True)
+    await empty_setup_body(request)
+    if (found := connections.chosen("chat")) is not None:
+        connections.warm(found)
+    return {"ok": True}
 
 
 @router.post("/conversation/end")

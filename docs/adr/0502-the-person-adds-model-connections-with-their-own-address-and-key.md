@@ -43,6 +43,8 @@ A company's connection without a key uses the environment variable that already 
 
 A saved key is sent only to the server it was entered for.
 Changing the scheme, host or port of a connection asks for the key again, and testing another address sends none.
+A key is kept under its connection and the server it was entered for.
+A reply that began before the address and key changed therefore finds no key for the old server and stops, instead of sending it the new one.
 A server that redirects is refused rather than followed, because the conversation would go with it.
 Adding, changing, removing and testing need the dashboard's per-launch secret, and a Dispatched session can do none of them.
 

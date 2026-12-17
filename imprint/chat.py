@@ -17,6 +17,7 @@ The first local chat downloads the model; every installation has the binding (AD
 from __future__ import annotations
 
 import json
+import logging
 import ntpath
 import os
 import queue
@@ -36,6 +37,8 @@ from . import tool_formats
 from . import chat_memory
 from . import chat_research
 from .chat_research import ResearchBudget, ResearchExhausted
+
+log = logging.getLogger(__name__)
 
 
 # ── Optional deps ────────────────────────────────────────────
@@ -121,7 +124,7 @@ def _remote_limits() -> tuple[int, int]:
 def _local_ready() -> bool:
     """Whether the model on this computer can answer without a download."""
     path, error = _resolve_local_model_path()
-    return not error and path is not None and not _model_missing()
+    return not error and path is not None and path.exists()
 
 
 # ── Tool registry ───────────────────────────────────────────
@@ -783,13 +786,16 @@ def _resolve_model_path() -> tuple[Path | None, str | None]:
     return download_model()
 
 
-def load_model() -> tuple[Any, str | None]:
+def load_model(download: bool = True) -> tuple[Any, str | None]:
     """Lazy-load the Llama model. Thread-safe singleton that follows
-    chat.local_model: another choice releases the loaded model."""
+    chat.local_model: another choice releases the loaded model. Without
+    ``download``, one that is not on this computer is an error."""
     global _llm, _llm_path
     wanted, _ = _resolve_local_model_path()
     if _llm is not None and wanted == _llm_path:
         return _llm, None
+    if not download and (wanted is None or not wanted.exists()):
+        return None, "the local model is not downloaded"
     if _llama() is None:
         return None, _BINDING_BROKEN.format(_llama_import_error)
 
@@ -800,7 +806,7 @@ def load_model() -> tuple[Any, str | None]:
             _release_chat_model(_llm_path)
             _llm, _llm_path = None, None
 
-        path, err = _resolve_model_path()
+        path, err = _resolve_model_path() if download else (wanted, None)
         if err or path is None:
             return None, err or "could not resolve model path"
 
@@ -1072,12 +1078,17 @@ def _wire_message(message: dict) -> dict:
     ]}
 
 
+# How often a reply says it still waits for its server. Echo gives up on one that says nothing for longer.
+_STILL_WAITING = 10
+
+
 def _arriving(request: Callable[[], Any], *, first: float | None, deadline: float | None,
               cancelled: Callable[[], bool]) -> Generator[Any, None, None]:
     """The chunks of a streamed request. It is read on a thread of its own, so
-    a stop is noticed while the server is still silent. ``Silent`` when
-    nothing came within ``first`` seconds. A request left this way goes on
-    until its next chunk or timeout, which is what loads a sleeping model."""
+    a stop is noticed while the server is still silent. Until its first text
+    there is a None now and then, and ``Silent`` when nothing came for
+    ``first`` seconds, or at all before the deadline. A request left this way
+    goes on until its next chunk or timeout, which is what loads a sleeping model."""
     from .chat_analysis import AnalysisCancelled
     arrived: queue.SimpleQueue = queue.SimpleQueue()
     left = threading.Event()
@@ -1095,15 +1106,19 @@ def _arriving(request: Callable[[], Any], *, first: float | None, deadline: floa
 
     threading.Thread(target=read, daemon=True, name="chat-stream").start()
     silent_at = time.monotonic() + first if first is not None else None
+    say_at, heard = time.monotonic() + _STILL_WAITING, False
     try:
         while True:
             if cancelled():
                 raise AnalysisCancelled()
             now = time.monotonic()
             if deadline is not None and now >= deadline:
-                raise TimeoutError('Model stream exceeded its deadline')
+                raise TimeoutError('Model stream exceeded its deadline') if heard else connections.Silent("nothing arrived at all")
             if silent_at is not None and now >= silent_at:
                 raise connections.Silent("nothing arrived in time")
+            if say_at is not None and now >= say_at:
+                yield None
+                say_at = now + _STILL_WAITING
             try:
                 chunk, error = arrived.get(timeout=.1)
             except queue.Empty:
@@ -1112,7 +1127,11 @@ def _arriving(request: Callable[[], Any], *, first: float | None, deadline: floa
                 raise error
             if chunk is None:
                 return
-            silent_at = None
+            if chunk.choices and chunk.choices[0].delta.content:
+                silent_at = say_at = None
+            elif silent_at is not None:
+                silent_at = time.monotonic() + first
+            heard = True
             yield chunk
     finally:
         left.set()
@@ -1123,8 +1142,9 @@ def _remote_turn(messages: list[dict], tools: list[dict] | None, max_tokens: int
                  cancelled=lambda: False, connection: connections.Connection | None = None,
                  first: float | None = None) -> Generator[str, None, list[dict]]:
     """One assistant turn of the remote provider, or of ``connection``. Yields
-    reply text and returns the tool calls assembled from the streamed
-    tool_call deltas. ``first`` bounds the wait for the first sign of life."""
+    reply text, "" now and then while there is none yet, and returns the tool
+    calls assembled from the streamed tool_call deltas. ``first`` bounds each
+    silence before the first text."""
     def request():
         client, model = ((connections.client(connection), connection.model) if connection is not None
                          else (_get_openai_client(), _get_chat_model()))
@@ -1144,6 +1164,9 @@ def _remote_turn(messages: list[dict], tools: list[dict] | None, max_tokens: int
     chunks = _arriving(request, first=first, deadline=deadline, cancelled=cancelled)
     try:
         for chunk in chunks:
+            if chunk is None:
+                yield ""
+                continue
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
@@ -1315,9 +1338,7 @@ def stream_reply(
     # and whether the model on this computer may answer in its place (ADR 0503).
     connection = connections.chosen("chat") if remote else None
     stand_in = connection is not None and bool(_cfg("chat.fallback")) and _local_ready()
-
-    def instead(why):
-        return {"type": "fallback", "text": f"{why}, so the model on this computer answered."}
+    away = ""  # Why this computer answers instead. Said with its first word, so never of an answer it did not give.
 
     if remote:
         if problem := _remote_problem():
@@ -1327,21 +1348,26 @@ def stream_reply(
         state = connections.reach(connection) if connection is not None else "ready"
         if state == "asleep":
             waking = connections.wake(connection)
-            if stand_in:
+        if state != "ready" and stand_in:
+            if _llm is None:
+                yield {"type": "load_start"}
+            llm, problem = load_model(download=False)
+            if llm is not None:
                 remote = False
-                yield instead(f"{connection.name} was asleep and is waking up")
+                away = (f"{connection.name} was asleep and is waking up" if state == "asleep"
+                        else f"{connection.name} could not be reached at {connection.host}")
             else:
-                started = time.monotonic()
-                while not waking.done.is_set():
-                    if cancelled():
-                        return
-                    yield {"type": "analysis", "text": f"Waking {connection.name}… {int(time.monotonic() - started)} s"}
-                    waking.done.wait(2)
-        elif state == "unreachable" and stand_in:
-            remote = False
-            yield instead(f"{connection.name} could not be reached at {connection.host}")
+                stand_in = False
+                log.warning("the model on this computer cannot stand in: %s", problem)
+        if remote and state == "asleep":
+            started = time.monotonic()
+            while not waking.done.is_set():
+                if cancelled():
+                    return
+                yield {"type": "analysis", "text": f"Waking {connection.name}… {int(time.monotonic() - started)} s"}
+                waking.done.wait(2)
 
-    if not remote:
+    if not remote and llm is None:
         # ── Local: download the model on first use ──
         if _model_missing():
             job = _provision()
@@ -1447,11 +1473,12 @@ def stream_reply(
     def use_local(error):
         """Carry this reply on with the model on this computer, keeping what
         its tools already found and did. False when that model does not load."""
-        nonlocal remote, llm, fmt, tools, max_tokens, finish_reason
+        nonlocal remote, llm, fmt, tools, max_tokens, finish_reason, away
         if _llm is None:
             yield {"type": "load_start"}
-        loaded, problem = load_model()
+        loaded, problem = load_model(download=False)
         if problem or loaded is None:
+            log.warning("the model on this computer cannot stand in: %s", problem)
             return False
         remote, llm = False, loaded
         fmt, _ = _local_format(llm)
@@ -1470,8 +1497,14 @@ def stream_reply(
                 call["id"] = renamed.setdefault(call["id"], f"past{len(renamed):05d}")
             if message.get("tool_call_id") in renamed:
                 message["tool_call_id"] = renamed[message["tool_call_id"]]
-        yield instead(connections.explain(connection, error))
+        away = connections.explain(connection, error)
         return True
+
+    def wrong(error, partway=False):
+        """What to tell the person about a model that failed."""
+        if remote and connection is not None:
+            return connections.explain(connection, error, partway=partway)
+        return f"{away}, and the model on this computer failed: {error}" if away else f"generation failed: {error}"
 
     def charge(items, offered, allowance):
         """Reserve a research request. The leading messages it shares with
@@ -1611,7 +1644,7 @@ def stream_reply(
                     if cancelled():
                         raise AnalysisCancelled()
                     pieces.append(piece)
-                    if number % 16 == 0:
+                    if not piece or number % 16 == 0:
                         yield {"type": "analysis", "text": label}
             finally:
                 generation.close()
@@ -1712,7 +1745,7 @@ def stream_reply(
                 # leave room to answer with the evidence already obtained.
                 finish_reason = 'context'
                 continue
-            yield {"type": "error", "error": f"section analysis failed: {e}"}
+            yield {"type": "error", "error": wrong(e) if remote and connections.failed(e) else f"section analysis failed: {e}"}
             yield {"type": "done"}
             return
         if cancelled():
@@ -1734,12 +1767,19 @@ def stream_reply(
         else:
             turn = _local_turn(llm, messages, active_tools, fmt, max_tokens, temperature,
                                deadline=deadline, cancelled=cancelled, stable=instructions)
-        text = ""
+        text, asked = "", time.monotonic()
         try:
             while True:
                 piece = next(turn)
                 if cancelled():
                     return
+                if not piece:
+                    yield {"type": "analysis", "text": f"Waiting for {connection.name if connection is not None else 'the model'}… "
+                                                       f"{int(time.monotonic() - asked)} s"}
+                    continue
+                if away:
+                    yield {"type": "fallback", "text": f"{away}, so the model on this computer answered."}
+                    away = ""
                 text += piece
                 yield {"type": "token", "text": piece}
         except StopIteration as end:
@@ -1749,7 +1789,9 @@ def stream_reply(
         except Exception as e:
             if cancelled():
                 return
-            if not finalizing and (isinstance(e, ResearchExhausted) or not budget.remaining()):
+            # Nothing was found and nothing came: asking the same silent connection again would not help.
+            silent = connection is not None and isinstance(e, connections.Silent) and not completed_rounds
+            if not finalizing and (isinstance(e, ResearchExhausted) or not budget.remaining() and not silent):
                 if text.strip():
                     final_assistant_chunks.append(text.strip() + '\n')
                     messages.append({'role': 'assistant', 'content': text})
@@ -1764,12 +1806,15 @@ def stream_reply(
             if finalizing:
                 # Preserve any streamed answer and end it with what research
                 # found. A bounded research stop is never a failed reply.
-                ending = _cut_short(text, found, spoken)
-                yield {'type': 'token', 'text': ending}
-                final_assistant_chunks.append(text + ending)
-                break
-            yield {"type": "error", "error": connections.explain(connection, e, partway=bool(text)) if remote and connection is not None
-                   else f"generation failed: {e}"}
+                refused = remote and connection is not None and connections.failed(e)
+                ending = '' if refused and spoken else _cut_short(text, found, spoken)
+                if ending:
+                    yield {'type': 'token', 'text': ending}
+                if not refused:
+                    final_assistant_chunks.append(text + ending)
+                    break
+                # The connection refused or was lost, which the person must hear of beside what was found.
+            yield {"type": "error", "error": wrong(e, partway=bool(text))}
             yield {"type": "done"}
             return
         finally:
@@ -1845,6 +1890,8 @@ def stream_reply(
         budget.observe(round_results)
 
     final_text = "".join(final_assistant_chunks).strip()
-    if final_text:
+    if away:
+        yield {"type": "error", "error": f"{away}, and the model on this computer gave no answer"}
+    elif final_text:
         yield {"type": "assistant_message", "text": final_text}
     yield {"type": "done"}

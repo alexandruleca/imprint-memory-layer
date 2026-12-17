@@ -444,8 +444,8 @@ class VoiceRunsToCompletionTests(unittest.TestCase):
         self.addCleanup(self.client.__exit__, None, None, None)
     ORIGIN = {"Origin": "http://127.0.0.1:8420"}
 
-    def connect(self, engine="chat"):
-        token = self.token(engine=engine)
+    def connect(self, engine="chat", **options):
+        token = self.token(engine=engine, **options)
         ws = self.client.websocket_connect("ws://127.0.0.1:8420/api/voice/stream", headers=self.ORIGIN)
         return token, ws
 
@@ -805,7 +805,20 @@ class VoiceRunsToCompletionTests(unittest.TestCase):
             ws.send_json({"type": "turn", "id": 2, "text": "second"})
             self.until(ws, lambda event: event["type"] == "done")
         self.assertEqual([turn.get("note") for turn in self.snapshot()["turns"]], [note, None])
-        self.assertEqual([message["note"] for message in chat_store.get_messages(chat_store.list_sessions()[0]["id"])], [None, note, None, None])
+        saved = chat_store.list_sessions()[0]["id"]
+        self.assertEqual([message["note"] for message in chat_store.get_messages(saved)], [None, note, None, None])
+        self.client.portal.call(voice.sessions.current().end)
+        token, socket = self.connect(chat=saved)
+        with socket as ws:
+            self.assertEqual([turn.get("note") for turn in self.open(ws, token)["turns"]], [note, None])
+
+    def test_a_reply_that_stalls_says_so_in_its_window(self):
+        self.fixtures({"first": [threading.Event()]})
+        token, socket = self.connect()
+        with socket as ws, patch.object(voice, "TURN_TIMEOUT", slack(.3)):
+            self.open(ws, token)
+            ws.send_json({"type": "turn", "id": 1, "text": "first"})
+            self.assertIn("couldn't finish", self.until(ws, lambda event: event["type"] == "error")[-1]["error"])
 
     def test_a_stopped_reply_is_saved_as_far_as_it_got_and_the_next_question_sees_it(self):
         _, histories = self.fixtures({"long": ["The first part.", threading.Event()], "next": ["Next."]})

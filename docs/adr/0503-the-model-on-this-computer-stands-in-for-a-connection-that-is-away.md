@@ -25,23 +25,28 @@ The reply says which connection was away, why, and that this computer answered. 
 Three rules bound it:
 
 - **Only to this computer.** A connection never falls back to another connection or company, and the local model never falls back to a connection. Text goes only where the person chose to send it.
-- **Only for being away.** A wrong key, an unknown model, a reached limit or any other refusal is an error, because the person has to act on it.
+- **Only for being away.** A wrong key, an unknown model, a reached limit or any other refusal is an error, because the person has to act on it. Requests are not retried unseen, so a server that asks to wait is not mistaken for a silent one.
 - **Only before the turn has said anything.** Once text shows, a lost connection is reported and no other model starts over.
 
 A reply can switch between lookups and before its final answer. It keeps what its tools found and did, so nothing is searched or written twice.
 A local model without a tool-call format gets the findings as notes and answers from them.
+A refusal at the final answer shows what was found, and the error beside it.
+The note appears with the local model's first word. A reply it did not give, because it was stopped or the model failed to load, never claims one.
 
 Before a question, Istaryo asks a server on the person's own networks for its list of models, which takes milliseconds there.
 One that reports itself asleep gets a one-token request in the background, so it loads while this computer answers.
-Opening Echo does the same before the first question.
+Opening Echo's window does the same before a conversation starts.
 With no local model to stand in, the reply waits for the server and says that it is waking.
 
 Silence counts as away after `chat.fallback_after_sec`, 30 s by default, plus a second for every 1,000 tokens the server must read.
+Each silence before the first text counts, so a server that stalls while it thinks is stood in for, and one that keeps thinking is waited for.
+Every 10 s without text the reply says that it is waiting, which also keeps Echo from giving up on it.
+With nothing to stand in, the wait ends with the reply's own time budget, and an error that names the connection.
 This applies to servers, not to companies, whose models may think for longer without sending anything.
 
 `chat.fallback` and `summarizer.fallback` turn it off.
 Recaps follow the same rules, except that they wait for a sleeping server, since nobody is watching.
-For them, silence counts as away after 300 s.
+For them, silence counts as away after 300 s, and ends the recap with an error when nothing stands in.
 A recap that broke off is written again from the start, because nobody has read it yet.
 
 ## Rejected alternatives
@@ -55,7 +60,7 @@ A recap that broke off is written again from the start, because nobody has read 
 ## Consequences
 
 - The first answers after a break come from the smaller model, and say so.
-- On an address that does not respond, a question waits about 3 s on the person's own networks and about 10 s elsewhere before this computer takes over. On a server that accepts it and says nothing, it waits up to the limit above.
+- On an address that does not respond, a question waits about 3 s on the person's own networks and about 5 s elsewhere before this computer takes over. On a server that accepts it and says nothing, it waits up to the limit above.
 - A server that loads its model on demand without reporting it, and needs longer than the limit, is stood in for on the first question and has loaded by a later one. Raising the limit waits for it instead.
 - The local model loads into memory when it stands in, as it does when it is the chosen one.
 
@@ -68,7 +73,7 @@ A recap that broke off is written again from the start, because nobody has read 
 
 Run on Linux (WSL2):
 
-- `tests/test_connection_fallback.py`, against a real HTTP model server: each kind of away, each refusal, a cut after text, a switch after a lookup, the settings, a stop during silence, waking once, and that no other connection is ever asked.
+- `tests/test_connection_fallback.py`, against a real HTTP model server: each kind of away, each refusal, a cut after text, a switch after a lookup and before the final answer, a stall while thinking, a limit with a wait, a local model that is missing or fails, the settings, a stop during silence, waking once, and that no other connection is ever asked.
 - `tests/test_voice.py`, `imprint/ui/tests/chat.spec.ts` and `voice.spec.ts`: the note shows in Chat and Echo and is kept in Chat history.
 - Against the person's own server: asleep, the local model answered and the server was awake about two minutes later and answered the next question in 1.0 s; at a closed port the local model answered; with a wrong key the error was shown.
 

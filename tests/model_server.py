@@ -13,10 +13,14 @@ class ModelServer:
     call ``{"name", "args"}`` and an int an error status. ``delay`` holds a
     reply's first byte back, ``pause`` each later chunk, and ``cut_after`` drops
     the connection after that many chunks; ``trouble_from`` spares the replies
-    before that one."""
+    before that one. ``thoughts`` is how often it reasons before its answer,
+    ``stall_after`` the chunks after which it goes silent with the connection
+    open, and ``retry_after`` the seconds an error status asks to wait."""
 
     def __init__(self, key='', replies=('Hello.',), models=None, delay=0.0, refuse=None, cut_after=None,
-                 pause=0.0, trouble_from=0):
+                 pause=0.0, trouble_from=0, thoughts=1, stall_after=None, retry_after=None):
+        self.thoughts, self.stall_after, self.retry_after = thoughts, stall_after, retry_after
+        self.left = threading.Event()
         self.pause, self.trouble_from = pause, trouble_from
         self.key, self.replies, self.delay, self.refuse, self.cut_after = key, list(replies), delay, refuse, cut_after
         self.models = models if models is not None else [{'id': 'big', 'max_model_len': 65536}]
@@ -39,6 +43,8 @@ class ModelServer:
                 self.send_response(status)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(data)))
+                if status >= 400 and outer.retry_after is not None:
+                    self.send_header('Retry-After', str(outer.retry_after))
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -92,8 +98,11 @@ class ModelServer:
                     deltas = [{'tool_calls': [{'index': 0, 'id': 'call-1', 'type': 'function', 'function': {
                         'name': answer['name'], 'arguments': json.dumps(answer['args'])}}]}]
                 else:
-                    deltas = [{'reasoning_content': 'Let me think.'}, *({'content': word} for word in re.findall(r'\S+\s*', answer))]
-                for delta in deltas[:cut_after]:
+                    deltas = [*[{'reasoning_content': 'Let me think.'}] * outer.thoughts, *({'content': word} for word in re.findall(r'\S+\s*', answer))]
+                for number, delta in enumerate(deltas[:cut_after]):
+                    if number == outer.stall_after:
+                        outer.left.wait(20)
+                        return
                     chunk = {'id': 'a', 'object': 'chat.completion.chunk', 'created': 0, 'model': body['model'],
                              'choices': [{'index': 0, 'delta': delta, 'finish_reason': None}]}
                     self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
@@ -110,6 +119,7 @@ class ModelServer:
         return self
 
     def __exit__(self, *_):
+        self.left.set()
         self.http.shutdown()
         self.http.server_close()
         self.thread.join(5)

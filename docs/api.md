@@ -26,7 +26,9 @@ See [project organization](workspaces.md#associate-one-source-with-several-proje
 
 Experimental voice routes are documented in [Echo voice companion](live-voice.md):
 `GET /api/voice/status`, `POST /api/voice/sessions`, `WS /api/voice/stream`,
-`GET /api/voice/conversation` and `POST /api/voice/conversation/end`.
+`GET /api/voice/conversation`, `POST /api/voice/conversation/end` and
+`POST /api/voice/warm` (same-origin, empty body), which the window sends when it
+opens, so that a connection whose model is asleep starts loading it.
 Voice requires exact same-origin loopback access and a one-use session capability;
 the native speech listener is private to the API. The capability pins the
 workspace, the reasoning `engine` (`chat` or `lfm`) and the voice of the
