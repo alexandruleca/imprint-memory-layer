@@ -1085,10 +1085,10 @@ _STILL_WAITING = 10
 def _arriving(request: Callable[[], Any], *, first: float | None, deadline: float | None,
               cancelled: Callable[[], bool]) -> Generator[Any, None, None]:
     """The chunks of a streamed request. It is read on a thread of its own, so
-    a stop is noticed while the server is still silent. Until its first text,
-    ``Silent`` when nothing came for ``first`` seconds, and a None now and then
-    while that runs or the server works unseen. A request left this way goes
-    on until its next chunk or timeout, which is what loads a sleeping model."""
+    a stop is noticed while the server is still silent. Until its first text
+    there is a None now and then, and ``Silent`` when nothing came for
+    ``first`` seconds, or at all before the deadline. A request left this way
+    goes on until its next chunk or timeout, which is what loads a sleeping model."""
     from .chat_analysis import AnalysisCancelled
     arrived: queue.SimpleQueue = queue.SimpleQueue()
     left = threading.Event()
@@ -1113,13 +1113,12 @@ def _arriving(request: Callable[[], Any], *, first: float | None, deadline: floa
                 raise AnalysisCancelled()
             now = time.monotonic()
             if deadline is not None and now >= deadline:
-                raise TimeoutError('Model stream exceeded its deadline')
+                raise TimeoutError('Model stream exceeded its deadline') if heard else connections.Silent("nothing arrived at all")
             if silent_at is not None and now >= silent_at:
                 raise connections.Silent("nothing arrived in time")
             if say_at is not None and now >= say_at:
-                if heard or silent_at is not None:
-                    yield None
-                say_at, heard = now + _STILL_WAITING, False
+                yield None
+                say_at = now + _STILL_WAITING
             try:
                 chunk, error = arrived.get(timeout=.1)
             except queue.Empty:
@@ -1790,7 +1789,9 @@ def stream_reply(
         except Exception as e:
             if cancelled():
                 return
-            if not finalizing and (isinstance(e, ResearchExhausted) or not budget.remaining()):
+            # Nothing was found and nothing came: asking the same silent connection again would not help.
+            silent = connection is not None and isinstance(e, connections.Silent) and not completed_rounds
+            if not finalizing and (isinstance(e, ResearchExhausted) or not budget.remaining() and not silent):
                 if text.strip():
                     final_assistant_chunks.append(text.strip() + '\n')
                     messages.append({'role': 'assistant', 'content': text})
@@ -1889,6 +1890,8 @@ def stream_reply(
         budget.observe(round_results)
 
     final_text = "".join(final_assistant_chunks).strip()
-    if final_text:
+    if away:
+        yield {"type": "error", "error": f"{away}, and the model on this computer gave no answer"}
+    elif final_text:
         yield {"type": "assistant_message", "text": final_text}
     yield {"type": "done"}

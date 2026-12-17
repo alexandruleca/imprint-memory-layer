@@ -40,7 +40,8 @@ With no local model to stand in, the reply waits for the server and says that it
 
 Silence counts as away after `chat.fallback_after_sec`, 30 s by default, plus a second for every 1,000 tokens the server must read.
 Each silence before the first text counts, so a server that stalls while it thinks is stood in for, and one that keeps thinking is waited for.
-The reply says that it is waiting every 10 s, which also keeps Echo from giving up on it.
+Every 10 s without text the reply says that it is waiting, which also keeps Echo from giving up on it.
+With nothing to stand in, the wait ends with the reply's own time budget, and an error that names the connection.
 This applies to servers, not to companies, whose models may think for longer without sending anything.
 
 `chat.fallback` and `summarizer.fallback` turn it off.

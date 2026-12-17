@@ -214,6 +214,24 @@ class ChatFallbackTests(FallbackCase):
             kinds = [event['type'] for event in self.ask()]
         self.assertLess(kinds.index('analysis'), kinds.index('fallback'))
 
+    def test_a_silent_wait_with_nothing_to_stand_in_says_so_and_names_the_connection(self):
+        self.local_ready = False
+        limits = {'chat.research_timeout_sec': 1}
+        with ModelServer(replies=['Too late.'], delay=3) as server, patch.object(chat, '_cfg', self.config(limits)), \
+             patch.object(chat, '_STILL_WAITING', .3):
+            self.add(server.url, use=['chat'])
+            events = self.ask()
+            self.assertEqual(len(server.chats), 1)
+        self.assertTrue(any('Waiting for Home server' in event['text'] for event in events if event['type'] == 'analysis'))
+        self.assertIn('Home server did not answer in time', events[-2]['error'])
+
+    def test_a_local_model_that_says_nothing_is_an_error(self):
+        self.local = LocalModel([], [])
+        self.add(closed_port(), use=['chat'])
+        events = self.ask()
+        self.assertNotIn('fallback', [event['type'] for event in events])
+        self.assertIn('could not be reached at 127.0.0.1, and the model on this computer gave no answer', events[-2]['error'])
+
     def test_a_local_model_that_does_not_load_is_never_said_to_have_answered(self):
         self.loadable = False
         self.add(closed_port(), use=['chat'])

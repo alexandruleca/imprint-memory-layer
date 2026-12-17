@@ -111,6 +111,24 @@ class ListTests(ConnectionCase):
         with patch.object(connections, '_store', side_effect=OSError('disk full')), self.assertRaises(OSError):
             self.add(key=KEY)
         self.assertEqual(self.keychain.kept, {})
+        # Nor is the key it had lost, when its address and key were being changed.
+        found = self.add(key=KEY)
+        with patch.object(connections, '_store', side_effect=OSError('disk full')), self.assertRaises(OSError):
+            connections.save({'url': 'http://10.0.0.6:8000/v1', 'key': 'sk-for-six'}, found.id)
+        self.assertEqual((list(self.keychain.kept.values()), connections.key_of(connections.get(found.id))), ([KEY], KEY))
+
+    def test_a_key_that_cannot_be_deleted_keeps_the_connection_as_it_was(self):
+        self.keychain = Keychain()
+        found = self.add(key=KEY)
+        real = self.keychain.delete_password
+
+        def stuck(service, name):
+            if '10.0.0.5' in name:
+                raise RuntimeError('locked')
+            real(service, name)
+        with patch.object(self.keychain, 'delete_password', stuck), self.assertRaisesRegex(ValueError, 'Unlock it'):
+            connections.save({'url': 'http://10.0.0.6:8000/v1', 'key': 'sk-for-six'}, found.id)
+        self.assertEqual((connections.get(found.id), list(self.keychain.kept.values())), (found, [KEY]))
 
     def test_a_key_the_keychain_no_longer_gives_is_asked_for_again(self):
         self.keychain = Keychain()
@@ -142,7 +160,7 @@ class ListTests(ConnectionCase):
         for chain in (None, Keychain()):
             with self.subTest(chain):
                 self.keychain = chain
-                before = self.add(name=f'Server {chain}', key=KEY)
+                before = self.add(name=f'Server {bool(chain)}', key=KEY)
                 after = connections.save({'url': 'http://10.0.0.6:8000/v1', 'key': 'sk-for-six'}, before.id)
                 self.assertEqual(connections.key_of(after), 'sk-for-six')
                 with self.assertRaisesRegex(connections.KeyUnavailable, 'If you just changed the connection, ask again'):

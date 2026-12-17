@@ -349,26 +349,26 @@ def save(fields: dict, id: str | None = None) -> Connection:
         use_for = fields.get("use") or []
         if not isinstance(use_for, list) or not all(isinstance(job, str) and job in JOBS for job in use_for):
             raise ValueError("Unknown use of a connection")
-        key = fields.get("key")
+        key, moved = fields.get("key"), before is None or _key_name(before) != _key_name(found)
         if key is None and before is not None and before.key_in and origin(before.url) != origin(found.url):
             raise ValueError("The address changed, so enter the key again")
         if key is not None:
             key = _clean_key(key)
             if key:
                 found = replace(found, key_in=_save_key(found, key))
-                if before is not None and before.key_in and _key_name(before) != _key_name(found):
-                    try:
-                        _delete_key(before)
-                    except ValueError:
-                        _delete_key(found)
-                        raise
             elif before is not None:
                 _delete_key(before)
                 found = replace(found, key_in="")
         try:
             _store([found if other.id == found.id else other for other in known] if before else [*known, found])
-        except OSError:
-            if before is None:
+            if key and moved and before is not None and before.key_in:
+                try:
+                    _delete_key(before)
+                except ValueError:
+                    _store(known)
+                    raise
+        except (OSError, ValueError):
+            if key and moved:
                 _delete_key(found)  # nothing lists it, so nothing could delete it later
             raise
         for job in use_for:
