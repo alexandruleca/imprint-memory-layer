@@ -105,7 +105,7 @@ Add it in **Settings → Model connections**, in either dashboard.
 
 - **Context** is how much of a conversation fits. Test fills it in from the server when it says, up to 131,072 tokens; raise it if you like, at the cost of slower answers in long chats.
 - **Longest reply** counts the thinking of models that think first. If answers stop midway, raise it.
-- **Keys** are kept in Windows Credential Manager or the macOS Keychain, and on Linux in `connection-keys.json` in the data directory, which only you can read. They are never shown again. If you change the server's address, enter the key again.
+- **Keys** are kept in Windows Credential Manager or the macOS Keychain, and on Linux in `connection-keys.json` in the data directory, which only your user can read. If the keychain refuses a new key, it goes in that file too, with the data directory's own permissions on Windows. They are never shown again. If you change the server's address, enter the key again.
 - **A company's connection without a key** uses `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GOOGLE_API_KEY` from the environment, when set.
 
 The connections themselves are in `connections.json` in the data directory, without their keys.

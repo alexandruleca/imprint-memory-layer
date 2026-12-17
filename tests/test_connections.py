@@ -83,6 +83,35 @@ class ListTests(ConnectionCase):
         self.keychain = Keychain(broken=True)
         self.assertEqual(self.add(key=KEY).key_in, 'file')
 
+    def test_a_key_in_a_locked_keychain_is_neither_replaced_elsewhere_nor_forgotten(self):
+        self.keychain = Keychain()
+        found = self.add(key=KEY, use=['chat'])
+        self.keychain.broken = True
+        for act in (lambda: connections.save({'key': 'sk-new'}, found.id), lambda: connections.save({'key': ''}, found.id),
+                    lambda: connections.remove(found.id)):
+            with self.assertRaisesRegex(ValueError, 'Unlock it'):
+                act()
+        self.assertFalse((self.data / 'connection-keys.json').exists())
+        self.assertEqual(connections.chosen('chat'), found)  # nothing was half done
+        self.keychain.broken = False
+        connections.remove(found.id)
+        self.assertEqual(self.keychain.kept, {})
+
+    def test_a_connection_copied_from_another_computer_can_be_removed_or_given_a_key(self):
+        self.keychain = Keychain()
+        found = self.add(key=KEY)
+        self.keychain.kept.clear()
+        self.assertEqual(connections.key_of(connections.save({'key': 'sk-here'}, found.id)), 'sk-here')
+        self.keychain.kept.clear()
+        connections.remove(found.id)
+        self.assertEqual(connections.every(), [])
+
+    def test_a_key_is_not_left_behind_when_the_list_cannot_be_written(self):
+        self.keychain = Keychain()
+        with patch.object(connections, '_store', side_effect=OSError('disk full')), self.assertRaises(OSError):
+            self.add(key=KEY)
+        self.assertEqual(self.keychain.kept, {})
+
     def test_a_key_the_keychain_no_longer_gives_is_asked_for_again(self):
         self.keychain = Keychain()
         found = self.add(key=KEY)
@@ -113,7 +142,7 @@ class ListTests(ConnectionCase):
         for fields, said in (({'url': 'ftp://x/v1'}, 'http'), ({'url': 'http://me:pw@x/v1'}, 'own field'), ({'url': 'http://x/v1?key=1'}, 'own field'),
                              ({'url': 'http://x:port/v1'}, 'not valid'), ({'url': ''}, 'address'), ({'name': ' '}, 'name'), ({'model': ''}, 'model'),
                              ({'key': 'two words'}, 'key'), ({'context': 12}, 'context'), ({'max_tokens': 60000}, 'half'), ({'kind': 'x'}, 'kind'),
-                             ({'use': ['x']}, 'use')):
+                             ({'use': ['x']}, 'use'), ({'use': [['chat']]}, 'use'), ({'use': 'chat'}, 'use')):
             with self.subTest(fields), self.assertRaisesRegex(ValueError, f'(?i){said}'):
                 self.add(**{'url': 'http://x/v1', **fields})
         self.assertEqual(connections.every(), [])
@@ -174,6 +203,17 @@ class CheckTests(ConnectionCase):
             self.assertIn('/v1', connections.check({'url': server.url.removesuffix('/v1'), 'key': KEY})['text'])
         self.assertIn('Nothing answers', connections.check({'url': server.url, 'key': KEY})['text'])
 
+    def test_anthropic_is_asked_its_own_way_and_a_company_by_its_key(self):
+        for kind, header, value in (('anthropic', 'x-api-key', KEY), ('openai', 'authorization', f'Bearer {KEY}'),
+                                    ('gemini', 'authorization', f'Bearer {KEY}')):
+            with self.subTest(kind), ModelServer(key=KEY, models=[{'id': 'models/big' if kind == 'gemini' else 'big'}]) as server, \
+                 patch.dict(connections.KINDS, {kind: connections.Kind('Company', server.url, 'COMPANY_API_KEY')}):
+                self.assertEqual(connections.check({'kind': kind, 'key': KEY, 'model': 'big'})['ok'], True)
+                self.assertEqual(server.headers[0].get(header), value)
+                self.assertEqual('anthropic-version' in server.headers[0], kind == 'anthropic')
+                with patch.dict(os.environ, {'COMPANY_API_KEY': KEY}):
+                    self.assertTrue(connections.check({'kind': kind})['ok'])
+
     def test_a_saved_connection_is_tested_with_its_key(self):
         with ModelServer(key=KEY) as server:
             found = self.add(server.url, key=KEY)
@@ -208,6 +248,27 @@ class ChatTests(ConnectionCase):
             self.assertIn('Home server refused the key', self.ask()[-2]['error'])
             connections.save({'key': KEY}, found.id)
             self.assertIn('no model named big', self.ask()[-2]['error'])
+
+    def test_a_redirect_is_refused_and_nothing_is_sent_on(self):
+        with ModelServer() as elsewhere, ModelServer() as server:
+            server.redirect = elsewhere.url
+            found = self.add(server.url, key=KEY, use=['chat'])
+            self.assertIn('answered with error 307', self.ask()[-2]['error'])
+            said = connections.check({}, found.id)
+            self.assertIn(elsewhere.url.removesuffix('/v1'), said['text'])
+            self.assertEqual((said['ok'], elsewhere.requests), (False, []))
+
+    def test_a_model_no_longer_chosen_mid_reply_is_not_replaced_by_a_company(self):
+        with ModelServer(replies=[{'name': 'search', 'args': {'query': 'x'}}, 'More.']) as server, \
+             patch.dict(os.environ, {'OPENAI_API_KEY': KEY}), patch('openai.OpenAI', wraps=__import__('openai').OpenAI) as made:
+            found = self.add(server.url, use=['chat'])
+
+            def run(*_):
+                connections.remove(found.id)
+                return 'nothing'
+            with patch.object(chat, '_run_tool', run):
+                self.assertEqual(self.ask()[-2]['type'], 'error')
+            self.assertEqual({str(call.kwargs['base_url']) for call in made.call_args_list}, {server.url})
 
     def test_a_connection_that_is_gone_is_an_error_not_another_model(self):
         config_schema.set_value('chat.connection', 'gone')

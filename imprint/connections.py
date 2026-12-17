@@ -187,8 +187,9 @@ def _keychain():
         return None
 
 
-def _save_key(id: str, key: str) -> str:
-    """Store the key and say where it went."""
+def _save_key(id: str, key: str, was_in: str) -> str:
+    """Store the key and say where it went. A key that was in the keychain
+    is only ever replaced there, so that none is left behind in it."""
     chain = _keychain()
     if chain is not None:
         try:
@@ -196,6 +197,8 @@ def _save_key(id: str, key: str) -> str:
             _drop_from_file(id)
             return "keychain"
         except Exception as error:  # noqa: BLE001 — said in the log and in the dashboard, which shows where a key is
+            if was_in == "keychain":
+                raise ValueError("The system keychain did not take the new key. Unlock it and try again") from error
             log.warning("the system keychain did not take a connection's key (%s); it goes in %s",
                         type(error).__name__, _keys_path())
     _write(_keys_path(), {**_read(_keys_path()), id: key})
@@ -209,11 +212,15 @@ def _drop_from_file(id: str) -> None:
 
 
 def _delete_key(found: Connection) -> None:
+    """Delete the key, or raise ValueError where it is still there afterwards.
+    A data directory copied from another computer names a key this keychain
+    never had, which is as good as deleted."""
     if found.key_in == "keychain" and (chain := _keychain()) is not None:
         try:
-            chain.delete_password(SERVICE, found.id)
-        except Exception as error:  # noqa: BLE001 — already gone, or a keychain that refuses
-            log.warning("a connection's key could not be removed from the system keychain (%s)", type(error).__name__)
+            if chain.get_password(SERVICE, found.id) is not None:
+                chain.delete_password(SERVICE, found.id)
+        except Exception as error:  # noqa: BLE001 — locked, or refused
+            raise ValueError("The system keychain did not let the key be deleted. Unlock it and try again") from error
     _drop_from_file(found.id)
 
 
@@ -326,7 +333,8 @@ def save(fields: dict, id: str | None = None) -> Connection:
         found = _cleaned(fields, before)
         if any(other.name.casefold() == found.name.casefold() and other.id != found.id for other in known):
             raise ValueError(f"There is already a connection named {found.name}")
-        if not isinstance(fields.get("use") or [], list) or any(job not in JOBS for job in fields.get("use") or ()):
+        use_for = fields.get("use") or []
+        if not isinstance(use_for, list) or not all(isinstance(job, str) and job in JOBS for job in use_for):
             raise ValueError("Unknown use of a connection")
         key = fields.get("key")
         if key is None and before is not None and before.key_in and origin(before.url) != origin(found.url):
@@ -334,12 +342,17 @@ def save(fields: dict, id: str | None = None) -> Connection:
         if key is not None:
             key = _clean_key(key)
             if key:
-                found = replace(found, key_in=_save_key(found.id, key))
+                found = replace(found, key_in=_save_key(found.id, key, found.key_in))
             elif before is not None:
                 _delete_key(before)
                 found = replace(found, key_in="")
-        _store([found if other.id == found.id else other for other in known] if before else [*known, found])
-        for job in fields.get("use") or ():
+        try:
+            _store([found if other.id == found.id else other for other in known] if before else [*known, found])
+        except OSError:
+            if before is None:
+                _delete_key(found)  # nothing lists it, so nothing could delete it later
+            raise
+        for job in use_for:
             use(job, found.id)
         return found
 
@@ -354,11 +367,11 @@ def remove(id: str) -> list[str]:
         if found is None:
             raise KeyError("That connection no longer exists")
         jobs = used_by(id)
+        _delete_key(found)
         for job in jobs:
             provider, connection = JOBS[job]
             config_schema.set_value(provider, "local")
             config_schema.reset_value(connection)
-        _delete_key(found)
         _store([other for other in every() if other.id != id])
         return jobs
 
@@ -461,6 +474,9 @@ def check(fields: dict, id: str | None = None) -> dict:
         found = models(kind, url, key or "", CHECK_TIMEOUT)
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
+        if error.response.next_request is not None:
+            return failed(f"That address only leads on to another one ({error.response.next_request.url.copy_with(path='/', query=None, fragment=None)}). "
+                          "Enter that one instead: questions are not sent on.")
         if status in (401, 403):
             return failed("The server refused the key." if key else "The server needs a key.")
         if status == 404:
@@ -485,10 +501,12 @@ def check(fields: dict, id: str | None = None) -> dict:
 # ── Requests ─────────────────────────────────────────────────
 
 def client(found: Connection):
-    import httpx
+    """A client for this connection's address alone: a redirect is an error,
+    not a reason to send the conversation to another server."""
     import openai
-    return openai.OpenAI(api_key=key_of(found) or "no-key-needed", base_url=found.url, max_retries=1,
-                         timeout=httpx.Timeout(600, connect=CONNECT_TIMEOUT))
+    timeout = openai.Timeout(600, connect=CONNECT_TIMEOUT)
+    return openai.OpenAI(api_key=key_of(found) or "no-key-needed", base_url=found.url, max_retries=1, timeout=timeout,
+                         http_client=openai.DefaultHttpxClient(follow_redirects=False, timeout=timeout))
 
 
 # What a server refused, by (address, model): sent the way it wants from then on.

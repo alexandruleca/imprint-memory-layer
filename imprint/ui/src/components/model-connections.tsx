@@ -77,7 +77,7 @@ export function ModelConnections({ onChanged }: { onChanged?: () => void }) {
 
 function KeyState({ connection }: { connection: ModelConnection }) {
   const key = connection.key_in === "keychain" ? "Key saved in this computer's keychain"
-    : connection.key_in === "file" ? "Key saved in a file only you can read"
+    : connection.key_in === "file" ? "Key saved in a file in Istaryo's data folder"
     : connection.key_from_env ? `Key from ${connection.key_from_env}` : "No key";
   return (
     <>

@@ -34,12 +34,15 @@ The earlier providers, settings and environment variables keep working as they d
 Tagging is left out and recall stays on this computer.
 
 **Keys** are kept apart from the list, in Windows Credential Manager or the macOS Keychain.
-On Linux, and wherever the keychain refuses, they go in `connection-keys.json` in the data directory, readable by its owner only.
+On Linux, and wherever the keychain refuses a new key, they go in `connection-keys.json` in the data directory.
+That file is readable by its owner only on Linux and macOS, and has the data directory's permissions on Windows, like `config.json` ([ADR 0033](0033-stored-secret-settings.md)).
+A key that is in the keychain is replaced and deleted there or not at all, so none is left behind unseen.
 No route, log or setting returns a key or a part of one.
 A company's connection without a key uses the environment variable that already served it.
 
 A saved key is sent only to the server it was entered for.
 Changing the scheme, host or port of a connection asks for the key again, and testing another address sends none.
+A server that redirects is refused rather than followed, because the conversation would go with it.
 Adding, changing, removing and testing need the dashboard's per-launch secret, and a Dispatched session can do none of them.
 
 Removing a connection sends the jobs that used it back to this computer's model.

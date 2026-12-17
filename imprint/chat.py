@@ -1043,7 +1043,10 @@ def _get_openai_client():
     if (found := connections.chosen("chat")) is not None:
         return connections.client(found)
     provider = _get_chat_provider()
-    defaults = _CHAT_PROVIDER_DEFAULTS.get(provider, _CHAT_PROVIDER_DEFAULTS["openai"])
+    defaults = _CHAT_PROVIDER_DEFAULTS.get(provider)
+    if defaults is None:
+        # Settings changed while a reply was being written. It must not move to a company nobody chose.
+        raise ValueError("the model that was answering is no longer chosen in Settings")
 
     key_env = defaults.get("key_env")
     api_key = (os.environ.get(key_env) if key_env

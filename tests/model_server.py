@@ -15,7 +15,8 @@ class ModelServer:
     def __init__(self, key='', replies=('Hello.',), models=None, delay=0.0, refuse=None):
         self.key, self.replies, self.delay, self.refuse = key, list(replies), delay, refuse
         self.models = models if models is not None else [{'id': 'big', 'max_model_len': 65536}]
-        self.requests, self.asked = [], 0
+        self.requests, self.headers, self.asked = [], [], 0
+        self.redirect = ''  # where every request is sent on to
 
     @property
     def chats(self):
@@ -39,6 +40,13 @@ class ModelServer:
             def allowed(self, body):
                 key = (self.headers.get('x-api-key') or self.headers.get('Authorization') or '').removeprefix('Bearer ')
                 outer.requests.append((self.path, key, body))
+                outer.headers.append({name.lower(): value for name, value in self.headers.items()})
+                if outer.redirect:
+                    self.send_response(307)
+                    self.send_header('Location', outer.redirect + self.path.removeprefix('/v1'))
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return False
                 if outer.key and key != outer.key:
                     self.reply(401, {'error': {'message': 'bad key'}})
                     return False
