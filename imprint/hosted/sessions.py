@@ -911,8 +911,11 @@ def conversation(session_id: str, after: int = 0) -> dict:
     with _lock:
         session = _sessions.get(session_id)
     if session is not None:
+        # The state first: a turn's end is recorded before the session shows
+        # as waiting, so one that does has that end among its entries.
+        view = session.view()
         entries, version = session.record.since(max(0, int(after or 0)))
-        return {'session': session.view(), 'entries': entries, 'version': version}
+        return {'session': view, 'entries': entries, 'version': version}
     if not session_id.isalnum():
         raise LookupError('No such hosted session on this device')
     meta = _read(folder() / f'{session_id}.json')
