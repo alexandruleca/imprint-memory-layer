@@ -52,4 +52,5 @@ On Linux under WSL, tests used two Board workspaces and two clones competing on 
 Only the first push succeeded, the other device recovered the merge and the next Feature required a fresh review and CI.
 Tests also covered pause and resume, default branch opt-in, conflict resolution, a simulated CI failure and two failed repairs.
 CI and agent responses were simulated.
-Live GitHub workflows and native Windows and macOS runs remain unverified.
+The live trial of 2026-12-17 ([ADR 0498](0498-new-features-land-together-by-default.md)) covered GitHub workflows, landings from Windows and Linux, and an interruption on each side of the push.
+Landing from macOS remains unverified.

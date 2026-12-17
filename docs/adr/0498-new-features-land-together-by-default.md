@@ -38,5 +38,12 @@ If an upgrade changes the base of work already started, then revert the default 
 
 ## Validation
 
-The default change has not been tested.
-The owner will run the two-device trial after shipping, including conflict handling and an interruption during publication.
+The two-device trial ran on 2026-12-17 with real sessions, git and GitHub CI, on v0.79.0-dev.1 and a throwaway repository (T-xm481).
+Five Features and two standalone Tasks landed, and the project's 45 tests pass on the base.
+In a second round, with three of the fixes below installed, two overlapping Features and a standalone Task landed without anyone stepping in.
+A conflict reached the person after two refused repairs, and one that only the person can decide came as a Question.
+Killing the publishing device just before and just after its push left the base without the Feature and with all of it, and the other device finished both landings.
+
+The trial found five faults, all fixed since: the base's CI could not be read with an older GitHub CLI, a landing session's only checkpoint was refused, a combined review overtaken by its base counted as a failure, a verdict with its reasons around it was not read, and a Task branch another device had removed was reported as kept.
+One device ran every session.
+Pull requests, a Feature across two repositories and macOS were not part of the trial.
