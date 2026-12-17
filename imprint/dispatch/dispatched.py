@@ -33,7 +33,7 @@ from ..tasks import refinement, settlements
 from ..tasks.actors import SYSTEM
 from ..tasks.feature_trials import lines as branch_warnings
 from ..tasks.text import indented, one_line
-from . import feature_repair, feature_review, feature_work, folders, git, grok, guards, landing_session, mend_work, opencode, refguard, run_temp, runners, store, waiting, worktrees
+from . import feature_repair, feature_review, feature_work, folders, git, grok, guards, keeper, landing_session, mend_work, opencode, refguard, run_temp, runners, store, waiting, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -70,7 +70,7 @@ LOG_TAIL = 1500
 # Variables of the process that starts a session that must not reach it: a
 # client's own session markers, the WSL bridge's, Istaryo's own and refused ones.
 _DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SSE_PORT',
-                'IMPRINT_CLIENT_SESSION', *OWN_ENV, dashboard_auth.ENV, dashboard_auth.FILE_ENV, *runners.REFUSED_ENV)
+                'IMPRINT_CLIENT_SESSION', keeper.OUTLIVES, *OWN_ENV, dashboard_auth.ENV, dashboard_auth.FILE_ENV, *runners.REFUSED_ENV)
 
 
 class ClaimLost(LookupError):
@@ -702,24 +702,31 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
     (a tree kill on Windows; the group inside its WSL distribution for a
     project there), then SIGKILL after ``grace`` seconds; the same for what
     it started outside its group, found by its run's marker on Linux and
-    inside the distribution (ADR 0247). Works on a session another process started, by its pid and the ``identity`` it
+    inside the distribution (ADR 0247). On Linux the keeper a client runs
+    under does most of this itself, and gets the time for it: killed sooner,
+    what it keeps would be lost sight of (ADR 0501).
+    Works on a session another process started, by its pid and the ``identity`` it
     started with (``processes.started``): a pid that now belongs to another
     process, or one whose identity is unknown, is never signalled.
     ``variable`` names the marker: a hosted session's is its own (ADR 0278)."""
     def alive():
         return proc.poll() is None if proc else processes.same(pid, identity)
+    if distro or sys.platform.startswith('linux'):
+        patience = grace + 2 * keeper.GRACE
+    else:
+        patience = grace
     if distro and run_id:
         # The group inside the distribution first: ending wsl.exe alone leaves it running.
         from . import wsl
         if wsl.kill(distro, run_id, force=False, variable=variable):
-            deadline = time.monotonic() + grace
+            deadline = time.monotonic() + patience
             while wsl.group_alive(distro, run_id, variable) and time.monotonic() < deadline:
                 time.sleep(0.2)
             if wsl.group_alive(distro, run_id, variable):
                 wsl.kill(distro, run_id, force=True, variable=variable)
     if pid and alive():
         _signal_group(pid, force=False)
-        deadline = time.monotonic() + grace
+        deadline = time.monotonic() + patience
         while alive() and time.monotonic() < deadline:
             time.sleep(0.1)
         if alive():
@@ -1488,7 +1495,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             output.write(runner.heading(context).encode('utf-8'))
             output.flush()
             try:
-                proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
+                proc = subprocess.Popen(argv if distro else keeper.command(argv),  # wsl.launch has its own keeper
+                                        cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
                                         stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
             except OSError:
                 clients.forget(distro)

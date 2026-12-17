@@ -79,6 +79,21 @@ FAKE_CLAUDE = textwrap.dedent('''\
         if mode.endswith('hang'):
             time.sleep(600)
         sys.exit(0)
+    if mode in ('hidden-and-exit', 'hidden-and-hang'):
+        # A child no search finds: in a session of its own, its environment hidden, an orphan at the end (as
+        # Cursor CLI's sandbox since 2026.12.15).
+        import subprocess
+        if os.fork():
+            os.wait()
+        else:
+            os.setsid()
+            if os.fork():
+                os._exit(0)
+            subprocess.run([sys.executable, '-c', 'import ctypes, os, time; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); '
+                            'open(os.environ["FAKE_RECORD"] + ".child", "w").write(str(os.getpid())); time.sleep(600)'])
+            os._exit(0)
+        time.sleep(600 if mode.endswith('hang') else 0.5)
+        sys.exit(0)
     task_match = re.search(r'- Task: (T-[0-9a-z]+)', prompt)
     token_match = re.search(r'- Your claim token: (\\S+)', prompt)
     task = task_match.group(1) if task_match else ''
@@ -527,6 +542,35 @@ class DispatchRunTests(DispatchCase):
                     time.sleep(0.1)
                 self.assertTrue(gone(child), f'{mode}: the child outlived the session')
                 self.assertEqual(dispatched.marked(run['id']), [])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'only Linux gives a process the orphans below it')
+    def test_a_child_that_hides_ends_with_its_session_however_that_ends(self):
+        """Found by neither the group nor the marker: the keeper ends it (ADR 0501)."""
+        for how, mode in (('finished', 'hidden-and-exit'), ('nobody watching', 'hidden-and-exit'),
+                          ('stopped', 'hidden-and-hang'), ('stopped after a restart', 'hidden-and-hang')):
+            with self.subTest(how=how), patch.dict(os.environ, {'FAKE_MODE': mode}):
+                self.record.unlink(missing_ok=True)
+                Path(str(self.record) + '.child').unlink(missing_ok=True)
+                task = tasks.create(f'Hide a child ({how})', project='shop', status='ready', acceptance=['ok'])['id']
+                run, proc = dispatched.start(task)
+                self.addCleanup(proc.wait)
+                child = child_of(self.record)
+                self.assertIsNotNone(child, 'the fake client never started its child')
+                self.addCleanup(end, child)
+                self.assertNotIn(child, dispatched.marked(run['id']))
+                self.assertNotEqual(os.getpgid(child), run['pid'])
+                if how == 'nobody watching':
+                    proc.wait(timeout=30)   # reaps it, as init would
+                    self.assertTrue(gone(child), 'the child outlived a session whose Dispatcher was gone')
+                session = dispatched.Session(dispatched.store.get(run['id']), None if 'restart' in how else proc)
+                if how.startswith('stopped'):
+                    if 'restart' in how:
+                        import threading
+                        threading.Thread(target=proc.wait, daemon=True).start()
+                    session.stop('was stopped by the test')
+                while session.step() is None:
+                    time.sleep(0.1)
+                self.assertTrue(gone(child), f'{how}: the child outlived the session')
 
     def test_on_macos_the_marker_is_read_from_ps_for_the_persons_own_processes(self):
         """``ps -E`` adds each process's environment to its command line (ADR 0269)."""

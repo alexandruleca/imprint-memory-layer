@@ -173,6 +173,7 @@ class HookTests(unittest.TestCase):
         # The workspace goes on; a Dispatched run's marker does not, or its stop would end the learner (ADR 0247).
         self.assertEqual(options['env']['IMPRINT_WORKSPACE'], 'work')
         self.assertNotIn('IMPRINT_DISPATCH_RUN', options['env'])
+        self.assertEqual(options['env']['IMPRINT_OUTLIVES_SESSION'], '1')  # the keeper leaves it (ADR 0501)
         if sys.platform == 'win32':
             self.assertTrue(options['creationflags'] & subprocess.CREATE_NEW_PROCESS_GROUP)
         else:

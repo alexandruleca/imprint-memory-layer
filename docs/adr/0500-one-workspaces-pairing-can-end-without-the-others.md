@@ -56,10 +56,12 @@ A workspace made again under that name before then keeps its files.
 
 ## Validation
 
-Run on Linux (WSL2):
+Run on Linux (WSL2), unless it says otherwise:
 
 - `tests/test_sync_pairs.py`, over a real WebSocket relay with two isolated device profiles: ending one of two pairings leaves the other syncing on both devices, the last one takes the trust with it, an older release keeps its pairings and transfers nothing, deleting a workspace ends only its pairings, and the HTTP and command-line controls ask for confirmation.
 - `tests/test_workspace_removal.py`: a store that cannot be deleted holds no rows afterwards and goes at the next start, a workspace made again keeps its files, and facts go to the new file after the old one was deleted. Four deliberate breaks in that code each made a test fail.
 - `imprint/ui/tests/sync.spec.ts`: ending, cancelling and dropping a pairing from its menu.
 
-Not validated: a file that Windows keeps locked, which the tests imitate, and an exchange with a real older release.
+On Windows 11, with a second process holding the facts store open: the delete was refused, the store was emptied at once and its text was no longer in it, and the files went at the next start.
+
+Not validated: an exchange with a real older release.

@@ -9,6 +9,7 @@ description: Cursor CLI becomes the third client the Dispatcher starts, in print
 - Amended by:
   - [ADR 0269](0269-the-dispatcher-starts-cursor-cli-on-macos-where-its-sandbox-runs.md) — its "Sandbox" for macOS: a probe instead of a refusal; and its "What the marker cannot reach": on macOS the marker is read too
   - [ADR 0440](0440-cursor-cli-is-told-from-other-programs-that-take-its-name.md) — its "Command": how Cursor CLI is found when another program holds its names
+  - [ADR 0501](0501-a-keeper-ends-what-a-sessions-client-leaves-running.md) — its "Stopping": a keeper finds what a client started outside its process group, with or without the run's marker
 - Related: [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (the worktree), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (the CLI refuses Dispatched sessions), [ADR 0052](0052-learn-cursor-conversations-from-their-folder-names.md) (Cursor's conversations are learned from its projects folder)
 
 ## Context

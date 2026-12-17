@@ -49,6 +49,12 @@ Deleting a workspace now ends its pairings too, and on Windows the files that ha
 
 Update both devices: until then, the older one shows the pairing as paused.
 
+### Agent sessions leave nothing running
+
+On Linux and in WSL, a session that the Dispatcher or the Agents page started now [ends with everything it started](dispatcher/sessions.md).
+Recent versions of Cursor CLI left sandbox processes behind, which added up until a restart.
+Those left by earlier sessions go when you restart the device.
+
 ### A mistyped workspace command changes nothing
 
 `istaryo workspace <name>` switches only to a [workspace that exists](workspaces.md#workspaces).
