@@ -65,7 +65,11 @@ def _write_locked(conn: sqlite3.Connection):
     """Hold the database's write lock from a check of the schema to the change
     it decides, so two first connections (the Dispatcher's thread and the
     project setup thread, say) never both migrate: the second waits, then sees
-    the change made."""
+    the change made. Inside a transaction that holds it already, that one's
+    commit covers the change."""
+    if conn.in_transaction:
+        yield
+        return
     conn.execute('BEGIN IMMEDIATE')
     try:
         yield
@@ -132,8 +136,21 @@ def _open(path: Path) -> page_reading.Connection:
 
 
 def _prepare(conn: sqlite3.Connection) -> None:
-    """Put the store in WAL mode and bring its tables up to this release."""
+    """Put the store in WAL mode and bring its tables up to this release.
+
+    A new store is made in one commit. Each commit waits for the disk, and
+    with one for every table a busy disk kept the write lock from a second
+    first connection for longer than its timeout: "database is locked".
+    """
     enable_wal(conn, _TIMEOUT)  # a first connection may find another creating the file
+    if conn.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone():
+        _bring_up_to_date(conn)
+    else:
+        with _write_locked(conn):
+            _bring_up_to_date(conn)
+
+
+def _bring_up_to_date(conn: sqlite3.Connection) -> None:
     conn.execute(
         'CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, workspace TEXT, task TEXT, title TEXT, project TEXT,'
         ' client TEXT, role TEXT, session TEXT, conversation TEXT, claim TEXT, pid INTEGER, worktree TEXT,'

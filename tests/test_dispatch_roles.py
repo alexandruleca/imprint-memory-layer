@@ -141,6 +141,21 @@ class StoreTests(LoopCase):
                 self.assertEqual(errors, [], f'round {attempt}')
                 self.assertEqual(store.roles('default'), set())
 
+    def test_a_new_store_is_made_in_one_commit(self):
+        """Every commit waits for the disk. With one for each table, a busy
+        disk kept the write lock from another first connection until it gave
+        up with "database is locked"."""
+        path = config.get_data_dir() / 'made-once.sqlite3'
+        statements = []
+        with closing(sqlite3.connect(str(path))) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.set_trace_callback(lambda sql: statements.append((sql.split()[0].upper(), conn.in_transaction)))
+            store._prepare(conn)
+        made = [inside for verb, inside in statements if verb in ('CREATE', 'ALTER', 'INSERT')]
+        self.assertGreater(len(made), 20)
+        self.assertTrue(all(made), 'a table was made in a commit of its own')
+        self.assertEqual([verb for verb, _ in statements].count('COMMIT'), 1)
+
     def test_a_store_this_process_prepared_is_opened_without_checking_it_again(self):
         store._connect().close()
         with patch.object(store, '_prepare') as prepared:
