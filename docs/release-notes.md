@@ -35,3 +35,8 @@ The Dispatcher can now try [Grok and OpenCode inside Seatbelt](dispatcher/client
 If the sandbox or client cannot start, the client list explains why.
 Its sandbox is tested on a Mac, but full sessions of the two clients there are not yet.
 Hosted sessions are unchanged.
+
+### Land reads CI with older GitHub CLIs
+
+With the GitHub CLI that Ubuntu 24.04 ships, Istaryo could not read the CI of a branch, so Land waited and then went ahead without it.
+It now reads CI with any version.
