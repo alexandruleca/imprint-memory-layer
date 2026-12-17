@@ -99,11 +99,9 @@ def _call_summarizer_llm(full_input: str) -> str:
             raise RuntimeError(problem)
         found = connections.chosen("recaps")
         stand_in = config_schema.resolve("summarizer.fallback")[0] and _local_ready()
-        client = connections.client(found)
-        if stand_in:
-            # Long enough for a server that must load its model first, and not twice.
-            client = client.with_options(timeout=connections.patience(connections.WAKE_TIMEOUT), max_retries=0)
         try:
+            # Long enough for a server that must load its model first.
+            client = connections.client(found).with_options(timeout=connections.patience(connections.WAKE_TIMEOUT))
             # Streamed, so that the limit is on silence and not on a slow server's whole recap. A thinking
             # model spends part of its reply on reasoning, so it gets the connection's own allowance.
             with connections.complete(client, model=found.model, max_tokens=max(1500, found.max_tokens), stream=True,

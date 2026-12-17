@@ -189,27 +189,35 @@ def _keychain():
         return None
 
 
-def _save_key(id: str, key: str, was_in: str) -> str:
+def _key_name(found: Connection) -> str:
+    """What a key is kept under: its connection and the server it was entered
+    for. Whoever still holds the connection as it was before its address and
+    key changed then finds no key, rather than the new server's."""
+    scheme, host, port = origin(found.url)
+    return f"{found.id} {scheme}://{host}:{port}"
+
+
+def _save_key(found: Connection, key: str) -> str:
     """Store the key and say where it went. A key that was in the keychain
     is only ever replaced there, so that none is left behind in it."""
-    chain = _keychain()
+    chain, name = _keychain(), _key_name(found)
     if chain is not None:
         try:
-            chain.set_password(SERVICE, id, key)
-            _drop_from_file(id)
+            chain.set_password(SERVICE, name, key)
+            _drop_from_file(name)
             return "keychain"
         except Exception as error:  # noqa: BLE001 — said in the log and in the dashboard, which shows where a key is
-            if was_in == "keychain":
+            if found.key_in == "keychain":
                 raise ValueError("The system keychain did not take the new key. Unlock it and try again") from error
             log.warning("the system keychain did not take a connection's key (%s); it goes in %s",
                         type(error).__name__, _keys_path())
-    _write(_keys_path(), {**_read(_keys_path()), id: key})
+    _write(_keys_path(), {**_read(_keys_path()), name: key})
     return "file"
 
 
-def _drop_from_file(id: str) -> None:
+def _drop_from_file(name: str) -> None:
     keys = _read(_keys_path())
-    if keys.pop(id, None) is not None:
+    if keys.pop(name, None) is not None:
         _write(_keys_path(), keys)
 
 
@@ -219,11 +227,11 @@ def _delete_key(found: Connection) -> None:
     never had, which is as good as deleted."""
     if found.key_in == "keychain" and (chain := _keychain()) is not None:
         try:
-            if chain.get_password(SERVICE, found.id) is not None:
-                chain.delete_password(SERVICE, found.id)
+            if chain.get_password(SERVICE, _key_name(found)) is not None:
+                chain.delete_password(SERVICE, _key_name(found))
         except Exception as error:  # noqa: BLE001 — locked, or refused
             raise ValueError("The system keychain did not let the key be deleted. Unlock it and try again") from error
-    _drop_from_file(found.id)
+    _drop_from_file(_key_name(found))
 
 
 class KeyUnavailable(ValueError):
@@ -232,22 +240,25 @@ class KeyUnavailable(ValueError):
 
 def key_of(found: Connection) -> str:
     """The connection's key: its own, else its company's environment
-    variable, else "". For a request to that connection only."""
+    variable, else "". For a request to that connection only, and never a key
+    entered for another server since ``found`` was read."""
+    gone = (f"The key of {found.name} for {found.host} is not there. If you just changed the connection, ask again. "
+            "Otherwise enter it again in Settings, under Model connections")
     if found.key_in == "keychain":
         chain = _keychain()
         try:
-            key = chain.get_password(SERVICE, found.id) if chain is not None else None
+            key = chain.get_password(SERVICE, _key_name(found)) if chain is not None else None
         except Exception as error:  # noqa: BLE001
             log.warning("the system keychain did not give a connection's key (%s)", type(error).__name__)
-            key = None
+            raise KeyUnavailable(f"The key of {found.name} could not be read from the system keychain. Unlock it and ask again, "
+                                 "or enter it again in Settings, under Model connections") from error
         if not key:
-            raise KeyUnavailable(f"The key of {found.name} could not be read from the system keychain. "
-                                 "Enter it again in Settings, under Model connections")
+            raise KeyUnavailable(gone)
         return key
     if found.key_in == "file":
-        key = _read(_keys_path()).get(found.id)
+        key = _read(_keys_path()).get(_key_name(found))
         if not key:
-            raise KeyUnavailable(f"The key of {found.name} is missing. Enter it again in Settings, under Model connections")
+            raise KeyUnavailable(gone)
         return str(key)
     return os.environ.get(KINDS[found.kind].key_env, "") if KINDS[found.kind].key_env else ""
 
@@ -344,7 +355,13 @@ def save(fields: dict, id: str | None = None) -> Connection:
         if key is not None:
             key = _clean_key(key)
             if key:
-                found = replace(found, key_in=_save_key(found.id, key, found.key_in))
+                found = replace(found, key_in=_save_key(found, key))
+                if before is not None and before.key_in and _key_name(before) != _key_name(found):
+                    try:
+                        _delete_key(before)
+                    except ValueError:
+                        _delete_key(found)
+                        raise
             elif before is not None:
                 _delete_key(before)
                 found = replace(found, key_in="")
@@ -515,7 +532,8 @@ def client(found: Connection):
     not a reason to send the conversation to another server."""
     import openai
     timeout = patience(600)
-    return openai.OpenAI(api_key=key_of(found) or "no-key-needed", base_url=found.url, max_retries=1, timeout=timeout,
+    # Never retried unseen: the SDK would wait out a "limit reached" answer, which looks like a silent server.
+    return openai.OpenAI(api_key=key_of(found) or "no-key-needed", base_url=found.url, max_retries=0, timeout=timeout,
                          http_client=openai.DefaultHttpxClient(follow_redirects=False, timeout=timeout))
 
 
@@ -556,6 +574,14 @@ def complete(api, **request):
 
 class Silent(TimeoutError):
     """A server took a question and sent nothing back in the time it had."""
+
+
+def failed(error: BaseException) -> bool:
+    """Whether the connection itself refused or was lost, as opposed to a
+    limit of this computer's, such as the time an answer may take."""
+    import httpx
+    import openai
+    return isinstance(error, (openai.OpenAIError, httpx.TransportError, Silent, KeyUnavailable))
 
 
 def unavailable(error: BaseException) -> bool:
@@ -601,7 +627,7 @@ class Waking:
 
     def _run(self, found: Connection) -> None:
         try:
-            complete(client(found).with_options(timeout=patience(WAKE_TIMEOUT), max_retries=0), model=found.model, max_tokens=1,
+            complete(client(found).with_options(timeout=patience(WAKE_TIMEOUT)), model=found.model, max_tokens=1,
                      messages=[{"role": "user", "content": "Hello"}])
         except Exception as error:  # noqa: BLE001 — the next question says what is wrong
             log.warning("%s was asked to load its model: %s", found.name, explain(found, error))
@@ -609,15 +635,16 @@ class Waking:
             self.done.set()
 
 
-_waking: dict[str, Waking] = {}
+_waking: dict[tuple[str, str, str], Waking] = {}
 
 
 def wake(found: Connection) -> Waking:
     """Have a sleeping server load its model; joins a request already doing so."""
+    wanted = found.id, found.url, found.model
     with _lock:
-        job = _waking.get(found.url)
+        job = _waking.get(wanted)
         if job is None or job.done.is_set():
-            job = _waking[found.url] = Waking(found)
+            job = _waking[wanted] = Waking(found)
         return job
 
 

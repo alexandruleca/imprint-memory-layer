@@ -22,7 +22,7 @@ def closed_port():
 
 class FallbackCase(ConnectionCase):
     """A connection, and a downloaded local model that says "From here."."""
-    local_ready = True
+    local_ready = loadable = True
 
     def setUp(self):
         super().setUp()
@@ -30,9 +30,10 @@ class FallbackCase(ConnectionCase):
         self.local = LocalModel(*[['From here.']] * 5)
         self.loads = []
 
-        def load():
+        def load(download=True):
+            self.assertFalse(download and chat._is_remote_provider(), 'standing in never downloads')
             self.loads.append(1)
-            return self.local, None
+            return (self.local, None) if self.loadable else (None, 'damaged file')
         for patcher in (patch.object(chat, '_local_ready', lambda: self.local_ready), patch.object(chat, 'load_model', load),
                         patch.object(chat, '_local_format', lambda llm: (None, None)), patch.object(chat, '_llm', None),
                         patch.object(chat, '_model_missing', lambda: False),
@@ -156,11 +157,21 @@ class ChatFallbackTests(FallbackCase):
         with patch.object(chat, '_cfg', self.config({'chat.fallback_after_sec': 1})), patch.object(chat, '_prompt_tokens', lambda *_: 100):
             self.assert_local(self.finish(['Too late.'], delay=2.5, trouble_from=1), 'did not answer in time')
 
+    def test_a_server_that_refuses_the_final_answer_is_named_beside_what_was_found(self):
+        for status, why in ((401, 'refused the key'), (404, 'no model named'), (429, 'limit is reached'), (500, 'error 500')):
+            with self.subTest(status):
+                events = self.finish([status])
+                self.assertEqual((self.loads, events[-2]['type']), ([], 'error'))
+                self.assertIn(why, events[-2]['error'])
+                self.assertIn('We chose SQLite.', ''.join(event['text'] for event in events if event['type'] == 'token'))
+
     def test_a_final_answer_that_breaks_off_keeps_its_text(self):
         events = self.finish(['SQLite it was'], cut_after=2, trouble_from=1)
+        said = ''.join(event['text'] for event in events if event['type'] == 'token')
         self.assertEqual(self.loads, [])
-        self.assertTrue(events[-2]['text'].startswith('SQLite '))
-        self.assertIn('cut short', events[-2]['text'])
+        self.assertTrue(said.startswith('SQLite '))
+        self.assertIn('cut short', said)
+        self.assertIn('was lost before the answer was finished', events[-2]['error'])
 
     def test_an_address_where_nothing_answers_is_given_up_on_soon(self):
         limits = []
@@ -170,6 +181,56 @@ class ChatFallbackTests(FallbackCase):
                 self.ask()
         self.assertEqual(limits[0].connect, connections.CONNECT_TIMEOUT)
         self.assertGreater(limits[0].read, connections.CONNECT_TIMEOUT)
+
+    def quick(self, seconds):
+        return (patch.object(chat, '_cfg', self.config({'chat.fallback_after_sec': seconds})), patch.object(chat, '_prompt_tokens', lambda *_: 100))
+
+    def test_a_limit_the_server_asks_to_wait_out_is_an_error_at_once(self):
+        with ModelServer(replies=[429], retry_after=50) as server:
+            self.add(server.url, use=['chat'])
+            started = time.monotonic()
+            self.assert_refused(self.ask(), 'limit is reached')
+            self.assertLess(time.monotonic() - started, 10)
+            self.assertEqual(len(server.chats), 1)
+
+    def test_silence_after_the_first_thought_counts_too(self):
+        config, tokens = self.quick(1)
+        with ModelServer(replies=['Never said.'], stall_after=1) as server, config, tokens:
+            self.add(server.url, use=['chat'])
+            self.assert_local(self.ask(), 'did not answer in time')
+
+    def test_a_server_that_thinks_for_long_is_waited_for(self):
+        config, tokens = self.quick(1)
+        with ModelServer(replies=['Done thinking.'], thoughts=8, pause=.2) as server, config, tokens, patch.object(chat, '_STILL_WAITING', .3):
+            self.add(server.url, use=['chat'])
+            events = self.ask()
+        self.assertEqual((events[-2]['text'], self.loads), ('Done thinking.', []))
+        self.assertTrue(any('Waiting for Home server' in event['text'] for event in events if event['type'] == 'analysis'))
+
+    def test_a_silent_wait_says_so_before_this_computer_answers(self):
+        config, tokens = self.quick(1)
+        with ModelServer(replies=['Too late.'], delay=2) as server, config, tokens, patch.object(chat, '_STILL_WAITING', .3):
+            self.add(server.url, use=['chat'])
+            kinds = [event['type'] for event in self.ask()]
+        self.assertLess(kinds.index('analysis'), kinds.index('fallback'))
+
+    def test_a_local_model_that_does_not_load_is_never_said_to_have_answered(self):
+        self.loadable = False
+        self.add(closed_port(), use=['chat'])
+        events = self.ask()
+        self.assertNotIn('fallback', [event['type'] for event in events])
+        self.assertIn('cannot be reached', events[-2]['error'])
+        with ModelServer(models=ASLEEP, replies=['Hi', 'Awake now.']) as server:
+            self.add(server.url, name='Sleeper', use=['chat'])
+            self.assertEqual(self.ask()[-2]['text'], 'Awake now.')
+
+    def test_a_local_model_that_fails_says_why_it_was_asked(self):
+        self.add(closed_port(), use=['chat'])
+        with patch.object(self.local, 'generate', side_effect=RuntimeError('out of memory')):
+            events = self.ask()
+        self.assertNotIn('fallback', [event['type'] for event in events])
+        self.assertIn('could not be reached', events[-2]['error'])
+        self.assertIn('out of memory', events[-2]['error'])
 
     def test_off_or_without_a_downloaded_model_it_is_an_error(self):
         self.add(closed_port(), use=['chat'])
@@ -245,6 +306,12 @@ class SleepTests(FallbackCase):
                 self.wait_for(lambda: not any(thread.name in ('warm-model', 'wake-model') for thread in threading.enumerate()))
                 self.assertEqual(len(server.chats), asked)
 
+    def test_each_sleeping_model_of_one_server_is_woken(self):
+        with ModelServer(models=[{'id': name, 'asleep': True} for name in ('big', 'small')], delay=.3) as server:
+            jobs = [connections.wake(self.add(server.url, name=name, model=name)) for name in ('big', 'small')]
+            self.assertTrue(all(job.done.wait(10) for job in jobs))
+            self.assertEqual(sorted(chat['model'] for chat in server.chats), ['big', 'small'])
+
     def test_a_public_server_is_not_looked_at_before_each_question(self):
         found = connections.Connection('a', 'x', 'server', 'https://models.example.com/v1', 'm')
         with patch.object(connections, 'models', side_effect=AssertionError('looked')):
@@ -253,6 +320,20 @@ class SleepTests(FallbackCase):
             connections._sleepers.add(found.url)
             with self.assertRaises(AssertionError):
                 connections.reach(found)
+
+
+class ReadyTests(unittest.TestCase):
+    """What counts as a model this computer can answer with."""
+    def test_only_a_model_that_is_there_counts_and_standing_in_never_downloads_one(self):
+        from pathlib import Path
+        for there in (True, False):
+            path = Path(__file__ if there else 'nowhere.gguf')
+            with self.subTest(there), patch.object(chat, '_resolve_local_model_path', lambda: (path, None)), \
+                 patch.object(chat, '_model_source', lambda: {'path': str(path)}):
+                self.assertEqual(chat._local_ready(), there)
+        with patch.object(chat, '_resolve_local_model_path', lambda: (Path('nowhere.gguf'), None)), patch.object(chat, '_llm', None), \
+             patch.object(chat, '_llama', lambda: object()), patch.object(chat, 'download_model', side_effect=AssertionError('downloaded')):
+            self.assertEqual(chat.load_model(download=False), (None, 'the local model is not downloaded'))
 
 
 class RecordTests(FallbackCase):
@@ -300,6 +381,13 @@ class RecapFallbackTests(FallbackCase):
         with ModelServer(replies=['{"summary": "from there"}'], pause=.2) as server, patch.object(connections, 'WAKE_TIMEOUT', .5):
             self.add(server.url, use=['recaps'])
             self.assertEqual(self.recap().strip(), '{"summary": "from there"}')
+
+    def test_a_silent_server_holds_no_recap_for_longer_when_nothing_stands_in(self):
+        with ModelServer(replies=['late'], delay=1) as server, patch.object(connections, 'WAKE_TIMEOUT', .3):
+            self.add(server.url, use=['recaps'])
+            with self.assertRaisesRegex(RuntimeError, 'did not answer in time'):
+                self.recap(ready=False)
+            self.assertEqual(len(server.chats), 1)
 
     def test_a_recap_that_breaks_off_is_written_here_from_the_start(self):
         with ModelServer(replies=['{"summary": "half of it"}'], cut_after=3) as server:
