@@ -1717,6 +1717,7 @@ func TestShareWorkerKeepsTheArtifactPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	origin = bytes.ReplaceAll(origin, []byte("\r\n"), []byte("\n")) // a Windows checkout's line ends
 	worker := string(shareServiceWorker)
 	cdnBlock := regexp.MustCompile(`(?s)CDNS = \((.*?)\)`).FindSubmatch(files)
 	if cdnBlock == nil {

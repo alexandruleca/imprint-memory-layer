@@ -92,7 +92,7 @@ class DeviceSwitch(BoardCase):
         self.assertFalse(tasks_api.inbox()['comments'])
         forge = next(group for group in config_simple.catalog() if group['id'] == 'agents')
         self.assertEqual([row['id'] for row in forge['items']], ['board-work'])
-        with patch.object(needs_you, '_workspace_requests', return_value=[{'id': 'approve', 'kind': 'workspace', 'since': 1}]):
+        with patch.object(needs_you, '_workspace_requests', return_value=[needs_you._row('workspace', 'approve', None, 'Work', 'Approve it.', 1, 'default')]):
             self.assertEqual([row['id'] for row in needs_you.rows()['rows']], ['approve'])
         config_simple.apply('board-work', on=True)
         self.assertTrue(tasks_api.inbox()['comments'])
