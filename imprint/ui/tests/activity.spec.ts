@@ -74,7 +74,9 @@ test('while the service is down the desktop app says which job holds it', async 
   });
   await page.route('**/api/**', route => route.fulfill({ status: 503, json: {} }));
   await page.clock.install();
+  const first = page.waitForResponse('**/api/ping');
   await page.goto('/search/');
+  await first;
   await missChecks(page, 3);
   await expect(page.getByRole('status').filter({ hasText: 'Istaryo is busy: setup · installing llama.cpp · 1/3 steps · 33%.' })).toBeVisible();
   await expect(page.getByText('Local service is unavailable.')).toHaveCount(0);
