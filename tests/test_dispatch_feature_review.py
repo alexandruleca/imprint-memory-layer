@@ -127,6 +127,30 @@ class CombinedReviewTests(CombinedCase):
             with self.assertRaises(ValueError):
                 feature_review._findings(json.dumps(verdict), head)
 
+    def test_a_verdict_is_read_with_its_reasons_around_it(self):
+        """OpenCode fenced its verdict and explained it below (T-xm481's trial)."""
+        bare = json.dumps({'head': 'abc', 'findings': []})
+        finding = {'file': 'shop.py', 'reason': 'The total ignores {"tip": 10}'}
+        found = json.dumps({'head': 'abc', 'findings': [finding]}, indent=2)
+        for text in (bare, f'```json\n{bare}\n```\n\nAll 40 tests pass.', f'All 40 tests pass.\n\n{bare}',
+                     f'```\n{bare}\n```', f'```json\n{bare}', f'{bare}\n\nThe same again:\n\n{bare}'):
+            with self.subTest(text=text):
+                self.assertEqual(feature_review._findings(text, 'abc'), [])
+        for text in (found, f'Found one.\n```json\n{found}\n```\nThe rest is fine.'):
+            with self.subTest(text=text):
+                self.assertEqual(feature_review._findings(text, 'abc'), [(finding['file'], finding['reason'])])
+
+    def test_only_one_clear_verdict_counts(self):
+        bare = json.dumps({'head': 'abc', 'findings': []})
+        found = json.dumps({'head': 'abc', 'findings': [{'file': 'shop.py', 'reason': 'Wrong total'}]})
+        for text in ('', 'The tests did not start, so there is no verdict.',
+                     f'I cannot return {bare} because the tests did not start.',  # quoted, not given
+                     f'I cannot return\n{bare} because the tests did not start.',
+                     f'{bare}\n\n{found}',  # contradicts itself
+                     '{"findings": []}', bare.replace('abc', 'old'), '[' + bare + ']'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                feature_review._findings(text, 'abc')
+
     def test_a_review_overtaken_by_the_base_is_stopped_and_counts_as_no_failure(self):
         """Another Feature landing meanwhile is normal, and says nothing about this client or Task."""
         self.merged()

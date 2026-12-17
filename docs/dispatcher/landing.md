@@ -72,6 +72,8 @@ If there are no workflows, the Feature says no CI ran and the review decides.
 Once the repository's Tasks are Done or Cancelled and their changes have landed on the shared branch, Land brings the project base into that branch.
 With branch reviews enabled, one Review session checks the combined change against the Feature description in a detached checkout.
 It uses another client than the one that worked the most Tasks when available.
+The session ends with one verdict for that commit, which may come with its reasons around it.
+Without a clear verdict the review counts as failed and runs again.
 The completed Task used for the claim stays Done.
 When the base or the Feature changes during the review, such as when another Feature lands, the run ends as stopped without counting as a failure, and the new commit gets its own review.
 Each finding becomes a Ready Task in the Feature, with its file and reason.
