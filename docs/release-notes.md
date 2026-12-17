@@ -3,7 +3,17 @@ title: Release notes
 description: Changes to expect when upgrading Istaryo.
 ---
 
-## Next release
+## v0.79.0
+
+### Grok and OpenCode
+
+Grok CLI is a new client, and OpenCode is now [a full one](integrations.md): both use the shared memory, their conversations are learned when a turn ends, and their sessions show on **Live** and in **History**.
+Connect them with `istaryo enable grok` and `istaryo enable opencode`, in the Windows installer, or for WSL with `istaryo wsl setup --distribution Ubuntu --target grok` (or `opencode`).
+
+- **From the dashboard:** **New session** on Live and **Work on this** on a Task start [a hosted session](agents/hosted-cursor.md) in Cursor, Grok or OpenCode, on Linux and in WSL.
+  A Grok or OpenCode session runs inside Istaryo's own sandbox.
+- **From the Dispatcher:** once connected, both [take Tasks in turn](dispatcher/clients.md) with your other clients, on Linux and in WSL.
+  Untick them in the Board's Dispatcher strip if they should not.
 
 ### Needs you says why, and Mend can settle the rest
 
@@ -18,6 +28,15 @@ This is off until you switch it on: tick **Decides for you** under **Mend** in t
 
 Agents can publish a [deck](artifacts.md#decks), shown one slide at a time with your private notes, and a [canvas](artifacts.md#canvases), a board of live screens you can pan, zoom and open at real size.
 Both can be shared with a Public link and presented to people who follow along.
+
+An older relay shows a canvas as a simpler list of its screens, so update a relay you host yourself.
+
+### Dictation
+
+A round microphone under a Note and beside the Chat box [writes what you say at the cursor](notes.md#dictating), in Romanian or English.
+Recognition runs on your device, and in Chat nothing is sent until you press **Send**.
+It uses Eek Whisper Turbo, which needs access on Hugging Face, a read token and a download of about 787 MiB.
+Echo can [use the same model for your questions](live-voice.md#try-romanian-and-english-speech-recognition); that is a trial, with no promise about accuracy yet.
 
 ### New Features land together
 
@@ -60,3 +79,16 @@ Those left by earlier sessions go when you restart the device.
 `istaryo workspace <name>` switches only to a [workspace that exists](workspaces.md#workspaces).
 It used to create one from any word and switch to it.
 To create a workspace, use `istaryo workspace switch <name>`.
+
+### Board work can be off on one device
+
+**Settings → Forge → Board work on this device** [switches the Board and the Dispatcher off](tasks.md#board-work-on-this-device) on one device.
+Its Tasks keep syncing, and your other devices keep working on them.
+
+### Before you upgrade
+
+- Istaryo now needs Claude Code 2.0.56 or newer: an older one would ignore its whole settings file over a hook it does not know.
+- Istaryo no longer loads [code from the folder it starts in](adr/0450-istaryos-python-loads-no-code-from-the-folder-it-starts-in.md).
+  A project could otherwise have run its own code as Istaryo, so upgrade if you open projects you did not write.
+- A process frees the embedding model after two minutes without use, so the first search after a pause takes one to three seconds longer.
+  `istaryo config set model.idle_seconds 0` keeps it loaded.
