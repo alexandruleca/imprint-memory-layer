@@ -72,6 +72,10 @@ GROUPS: tuple[Group, ...] = (
                  Option("Google Gemini", "Needs a Google API key on this computer.", {"chat.provider": "gemini"},
                         needs_env=_KEY_ENV["gemini"]),
              )),
+        Item("assistant-fallback", "Answer here when the connection is away",
+             "When the connection cannot be reached or is asleep, this computer's own model answers, if it is downloaded, "
+             "and the reply says so. Nothing is sent to another service.", key="chat.fallback",
+             when=(("chat.provider", "connection"),)),
         Item("assistant-connections", "Model connections",
              "Servers and companies whose models you can use: your own server, OpenRouter, Anthropic, OpenAI, Google and others. "
              "A key is saved on this computer and is never shown again.", kind="connections"),

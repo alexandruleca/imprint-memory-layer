@@ -312,6 +312,9 @@ async def create_session(request: Request):
         # A company named by chat.provider, or a connection: whatever answers in Chat answers here.
         if chat_model._is_remote_provider() and (problem := chat_model._remote_problem()):
             raise HTTPException(409, f"{problem}, or use the small voice model")
+        # A question is likely soon, and a sleeping server takes minutes to load its model.
+        if (found := connections.chosen("chat")) is not None:
+            connections.warm(found)
     if voice_setup.setup.snapshot()["busy"]:
         raise HTTPException(409, "Echo setup is still running")
     if not status()["installed"] or not status()["supported"]:
@@ -632,15 +635,22 @@ class Turn:
         self.answer = ""
         self.detail = ""
         self.error = ""
+        self.note = ""  # which model stood in for the chosen one, and why
         self.away = False  # finished with no window attached
         self.loaded = False  # an exchange of the chat this conversation carries on (ADR 0146)
         self.kept = False  # its exchange is in the history
         # The question its reply asked the user, with the answer once given (ADR 0159).
         self.asking: dict | None = None
 
+    def reply(self, answer: str) -> dict:
+        """The answer as the history keeps it, with which model stood in, if one did."""
+        return {"role": "assistant", "content": answer[:3000], **({"note": self.note} if self.note else {})}
+
     def snapshot(self) -> dict:
         snapshot = {"id": self.id, "user": self.question, "answer": self.answer, "state": self.state,
                     "detail": self.detail, "error": self.error, "away": self.away}
+        if self.note:
+            snapshot["note"] = self.note
         if self.asking is not None:
             snapshot["question"] = self.asking  # with its answer once given (ADR 0159)
         return snapshot
@@ -775,7 +785,7 @@ class Conversation:
                 self.chat = chat_store.create_session(self.workspace, kind="voice")
             for entry in entries:
                 chat_store.append_message(self.chat, role=entry["role"], content=entry["content"],
-                                          tool_name=entry.get("tool_name"), tool_args=entry.get("tool_args"),
+                                          tool_name=entry.get("tool_name"), tool_args=entry.get("tool_args"), note=entry.get("note"),
                                           workspace=self.workspace)
             if chat_store.last_seq(self.chat, self.workspace) != self.history[-1]["seq"]:
                 # Chat added to this chat meanwhile: carry on from what it holds.
@@ -800,7 +810,7 @@ class Conversation:
         if turn.kept or turn.replay is not None or not turn.question.strip() or not turn.answer.strip():
             return
         turn.kept = True
-        self.remember([{"role": "user", "content": turn.question}, {"role": "assistant", "content": turn.answer.strip()[:3000]}])
+        self.remember([{"role": "user", "content": turn.question}, turn.reply(turn.answer.strip())])
 
     def attach(self, send) -> None:
         self.socket = send
@@ -1184,6 +1194,9 @@ class Conversation:
                             self.summary = {key: event.get(key) for key in ("text", "covers", "retry_after")}
                             await asyncio.to_thread(self.remember_summary)
                             await emit({"type": "state", "state": "thinking"})
+                        elif kind == "fallback":
+                            turn.note = event["text"]
+                            await emit({"type": "note", "text": turn.note})
                         elif kind == "analysis":
                             await emit({"type": "state", "state": "analyzing", "text": event["text"]})
                         elif kind in {"download_start", "download_progress", "download_complete", "load_start"}:
@@ -1210,7 +1223,7 @@ class Conversation:
                              for call in calls if "result" in call]
                     turn.kept = True
                     await asyncio.to_thread(self.remember, [{"role": "user", "content": question}, *tools,
-                                                            {"role": "assistant", "content": answer[:3000]}])
+                                                            turn.reply(answer)])
                 turn.state = "done"
                 await emit({"type": "done"})
         except asyncio.CancelledError:

@@ -12,6 +12,8 @@ export type VoiceTurn = {
   id: number; user: string; answer: string; state: VoiceTurnState;
   /** What Echo is doing for it, e.g. "Checking memory · search". */
   detail: string; error: string;
+  /** Which model stood in for the chosen one, and why (ADR 0503). */
+  note?: string;
   /** It finished while no window was attached. */
   away: boolean;
   /** Asked by voice; its words appear once Echo has heard them. */
@@ -207,7 +209,7 @@ const KEPT_TURNS = 8;
 
 type ServerQuestion = { id: string; question: string; options?: string[]; allow_other?: boolean; answer?: string | null };
 type ServerTurn = { id: number; user?: string; answer?: string; state?: string; detail?: string; error?: string; away?: boolean;
-  question?: ServerQuestion };
+  note?: string; question?: ServerQuestion };
 const fromServerQuestion = (question: ServerQuestion, answer?: string | null): VoiceQuestion => ({
   id: question.id, text: question.question, options: Array.isArray(question.options) ? question.options : [],
   allowOther: question.allow_other !== false, ...answer !== undefined ? { answer } : {} });
@@ -452,7 +454,7 @@ export class VoiceClient {
   private engaged() { return this.snapshot.connected || this.snapshot.phase === "connecting"; }
   private fromServer(turn: ServerTurn): VoiceTurn {
     return { id: turn.id, user: turn.user || "", answer: turn.answer || "", state: turnState(turn.state), detail: turn.detail || "",
-      error: turn.error || "", away: !!turn.away, spoken: false,
+      error: turn.error || "", away: !!turn.away, spoken: false, ...turn.note ? { note: turn.note } : {},
       ...turn.question ? { question: fromServerQuestion(turn.question, turn.question.answer) } : {} };
   }
 
@@ -713,6 +715,9 @@ export class VoiceClient {
         if (this.stale(id)) return;
         this.refresh({ turns: this.patchTurn(id, { detail: event.state === "transcribing" ? "Hearing your question…"
           : event.state === "analyzing" ? event.text || "Reading sections…" : "Thinking…" }) });
+        return;
+      case "note":
+        this.refresh({ turns: this.patchTurn(id, { note: event.text || "" }) });
         return;
       // The server words the step, e.g. "Searching earlier in this conversation for …" (ADR 0141).
       case "tool":

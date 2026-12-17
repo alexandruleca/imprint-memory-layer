@@ -10,10 +10,11 @@ class ModelServer:
     ``requests`` holds (path, key, body) of every request. ``replies`` are the
     texts it streams, the last one again once they ran out; a dict is a tool
     call ``{"name", "args"}`` and an int an error status. ``delay`` holds a
-    reply's first byte back."""
+    reply's first byte back, and ``cut_after`` drops the connection after that
+    many chunks."""
 
-    def __init__(self, key='', replies=('Hello.',), models=None, delay=0.0, refuse=None):
-        self.key, self.replies, self.delay, self.refuse = key, list(replies), delay, refuse
+    def __init__(self, key='', replies=('Hello.',), models=None, delay=0.0, refuse=None, cut_after=None):
+        self.key, self.replies, self.delay, self.refuse, self.cut_after = key, list(replies), delay, refuse, cut_after
         self.models = models if models is not None else [{'id': 'big', 'max_model_len': 65536}]
         self.requests, self.headers, self.asked = [], [], 0
         self.redirect = ''  # where every request is sent on to
@@ -72,18 +73,21 @@ class ModelServer:
                                             'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': answer}}]})
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
+                if outer.cut_after is not None:
+                    self.send_header('Content-Length', '1000000')  # promised, never sent
                 self.end_headers()
                 if isinstance(answer, dict):
                     deltas = [{'tool_calls': [{'index': 0, 'id': 'call-1', 'type': 'function', 'function': {
                         'name': answer['name'], 'arguments': json.dumps(answer['args'])}}]}]
                 else:
                     deltas = [{'reasoning_content': 'Let me think.'}, *({'content': word} for word in answer.split(' ') for word in (word + ' ',))]
-                for delta in deltas:
+                for delta in deltas[:outer.cut_after]:
                     chunk = {'id': 'a', 'object': 'chat.completion.chunk', 'created': 0, 'model': body['model'],
                              'choices': [{'index': 0, 'delta': delta, 'finish_reason': None}]}
                     self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
                     self.wfile.flush()
-                self.wfile.write(b'data: [DONE]\n\n')
+                if outer.cut_after is None:
+                    self.wfile.write(b'data: [DONE]\n\n')
 
         self.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.http.daemon_threads = True

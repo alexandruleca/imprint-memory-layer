@@ -192,6 +192,7 @@ Your own notes: [Notes](notes.md) says what they are, who can read them and how 
   A conversation with Echo is a chat too, marked with a sound-wave icon ([ADR 0146](adr/0146-echo-saves-its-conversations-in-chat-history-and-carries-chats-on.md)).
 - **Continue with Echo**, above the open chat, opens Voice ready to carry that chat on by voice; what is said there is added to it.
 - Replies come from the configured chat model: this computer's, a [model connection](configuration.md#model-connections) or a company's.
+  When a connection is away, this computer's model answers and a line under the reply says so ([rules](configuration.md#when-a-connection-is-away)).
   Memory searches and reads it makes show as rows that expand to their results.
   The first message to a local model sets it up and shows the download and load progress.
 - A notice says when the model chats without tools, with a link to the chat settings.

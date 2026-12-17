@@ -92,6 +92,7 @@ function Turns({ voice, actions, variant = "full" }: { voice: VoiceSnapshot; act
         {turn.answer && <p className="voice-answer">{turn.answer}</p>}
         {turn.question && <EchoQuestion turn={turn} voice={voice} actions={actions}/>}
         {!turn.answer && turn.state === "done" && <p className="voice-answer">…</p>}
+        {turn.note && <p className="voice-turn-status" role="note">{turn.note}</p>}
         <TurnStatus turn={turn} voice={voice} last={turn.id === lastDone} actions={actions}/>
       </li>)}
   </ol></>;

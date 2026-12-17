@@ -193,6 +193,31 @@ test('without chats the page is a new chat whose first message sets up local cha
   await expect(page.getByRole('button', { name: 'Copy reply' })).toBeVisible();
 });
 
+test('a reply says which model stood in for the chosen one, now and from history', async ({ page }) => {
+  const note = 'Home server could not be reached at 10.0.0.5, so the model on this computer answered.';
+  await mockChat(page, {
+    sessions: [{ id: 'chat1', title: 'Away', created_at: now, updated_at: now }],
+    messages: { chat1: [{ role: 'user', content: 'Earlier?' }, { role: 'assistant', content: 'Earlier answer.', note },
+      { role: 'user', content: 'And then?' }, { role: 'assistant', content: 'From the server.', note: null }] },
+    replies: [sse(
+      { type: 'fallback', text: note },
+      { type: 'load_start' },
+      { type: 'token', text: 'From here.' },
+      { type: 'assistant_message', text: 'From here.' },
+      { type: 'done' },
+    )],
+  });
+  await page.goto('/chat/');
+  const replies = page.getByRole('article', { name: "Istaryo's reply" });
+  await expect(replies).toHaveCount(2);
+  await expect(replies.nth(0).getByRole('note')).toHaveText(note);
+  await expect(replies.nth(1).getByRole('note')).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Message' }).fill('hi');
+  await page.getByRole('textbox', { name: 'Message' }).press('Enter');
+  await expect(replies.nth(2)).toContainText('From here.');
+  await expect(replies.nth(2).getByRole('note')).toHaveText(note);
+});
+
 test('a local model without a tool-call format says the chat runs without tools', async ({ page }) => {
   const notice = "This model's chat template writes tool calls in no format Imprint recognizes, so this chat runs "
     + 'without memory tools. If the model can call tools, choose its format in Settings, Chat, Tool-call format (chat.tool_format).';

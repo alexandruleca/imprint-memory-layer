@@ -3,11 +3,12 @@ title: ADR 0502 — The person adds model connections with their own address and
 description: Chat, Echo and session recaps can use named connections to any OpenAI-style server or to Anthropic, OpenAI and Gemini; keys live in the system keychain or an owner-only file and are never shown.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-17
 - Amends:
   - [ADR 0033](0033-stored-secret-settings.md) — model API keys can be stored too, outside `config.json`, and are no longer read only from the environment
   - [ADR 0043](0043-live-voice-and-echo-companion.md) — Echo's same-chat route uses whatever answers in Chat, a remote model included
+- Amended by: [ADR 0503](0503-the-model-on-this-computer-stands-in-for-a-connection-that-is-away.md) — the local model stands in for a connection that is away
 - Related: [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md) (recall stays on this computer), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md) (redaction), [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) (person-acting routes), [configuration](../configuration.md#model-connections)
 
 ## Context

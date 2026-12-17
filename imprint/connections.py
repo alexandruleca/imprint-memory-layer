@@ -43,6 +43,8 @@ NAME_CHARS = 60
 KEY_CHARS = 1000  # Windows keeps at most 2,560 bytes, as UTF-16
 CHECK_TIMEOUT = 10
 CONNECT_TIMEOUT = 5
+PROBE_TIMEOUT = 3
+WAKE_TIMEOUT = 300  # a large model on a busy disk takes minutes to load
 
 
 @dataclass(frozen=True)
@@ -441,6 +443,8 @@ def models(kind: str, url: str, key: str, timeout: float) -> list[dict]:
     rows = rows.get("data") if isinstance(rows, dict) else None
     if not isinstance(rows, list):
         raise ValueError("no list of models")
+    if any(isinstance(row, dict) and "asleep" in row for row in rows):
+        _sleepers.add(url)
     return [{"id": row["id"].removeprefix("models/") if kind == "gemini" else row["id"],
              "context": _context_of(row), "asleep": row.get("asleep") is True}
             for row in rows[:2000] if isinstance(row, dict) and isinstance(row.get("id"), str)]
@@ -542,8 +546,88 @@ def complete(api, **request):
                 raise
 
 
-def explain(found: Connection, error: Exception) -> str:
-    """Why a connection did not answer, for the person."""
+# ── When a server is away ────────────────────────────────────
+
+class Silent(TimeoutError):
+    """A server took a question and sent nothing back in the time it had."""
+
+
+def unavailable(error: BaseException) -> bool:
+    """Whether the server is away, overloaded or silent, so that the model on
+    this computer may answer instead. A server that refuses what it was asked
+    (a wrong key, an unknown model) is not away: the person must hear of it."""
+    import httpx
+    import openai
+    if isinstance(error, openai.APIStatusError):
+        return error.status_code in (502, 503, 504)
+    return isinstance(error, (openai.APIConnectionError, httpx.TransportError, Silent))
+
+
+# Addresses whose servers say whether their model is asleep.
+_sleepers: set[str] = set()
+
+
+def reach(found: Connection, every_server: bool = False) -> str:
+    """``ready``, ``asleep`` (the server must load its model first) or
+    ``unreachable``, as far as a quick look tells. Only servers on the
+    person's own networks, and those known to sleep, are looked at before a
+    question; any other counts as ready, and the question itself finds out."""
+    import httpx
+    if found.kind != "server" or not (every_server or private_address(found.host) or found.url in _sleepers):
+        return "ready"
+    try:
+        rows = models(found.kind, found.url, key_of(found), PROBE_TIMEOUT)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return "unreachable"
+    except httpx.HTTPStatusError as error:
+        return "unreachable" if error.response.status_code in (502, 503, 504) else "ready"
+    except (httpx.HTTPError, ValueError):
+        return "ready"  # it is there; the question says what is wrong
+    return "asleep" if any(row["asleep"] for row in rows if row["id"] == found.model) else "ready"
+
+
+class Waking:
+    """One request that makes a sleeping server load its model."""
+
+    def __init__(self, found: Connection):
+        self.done = threading.Event()
+        threading.Thread(target=self._run, args=(found,), daemon=True, name="wake-model").start()
+
+    def _run(self, found: Connection) -> None:
+        try:
+            complete(client(found).with_options(timeout=WAKE_TIMEOUT, max_retries=0), model=found.model, max_tokens=1,
+                     messages=[{"role": "user", "content": "Hello"}])
+        except Exception as error:  # noqa: BLE001 — the next question says what is wrong
+            log.warning("%s was asked to load its model: %s", found.name, explain(found, error))
+        finally:
+            self.done.set()
+
+
+_waking: dict[str, Waking] = {}
+
+
+def wake(found: Connection) -> Waking:
+    """Have a sleeping server load its model; joins a request already doing so."""
+    with _lock:
+        job = _waking.get(found.url)
+        if job is None or job.done.is_set():
+            job = _waking[found.url] = Waking(found)
+        return job
+
+
+def warm(found: Connection) -> None:
+    """Wake the server if it says it is asleep, without waiting. For when a
+    question is likely soon; a server that says nothing of sleep is only
+    asked for its models, which costs nothing."""
+    def look() -> None:
+        if reach(found, every_server=True) == "asleep":
+            wake(found)
+    threading.Thread(target=look, daemon=True, name="warm-model").start()
+
+
+def explain(found: Connection, error: Exception, partway: bool = False) -> str:
+    """Why a connection did not answer, or stopped ``partway``, for the person."""
+    import httpx
     import openai
     if isinstance(error, KeyUnavailable):
         return str(error)
@@ -553,9 +637,11 @@ def explain(found: Connection, error: Exception) -> str:
         return f"{found.name} has no model named {found.model}, or its address is wrong. Check both in Settings, under Model connections"
     if isinstance(error, openai.RateLimitError):
         return f"{found.name} says its limit is reached. Try again later, or check your plan there"
-    if isinstance(error, openai.APITimeoutError):
+    if partway and isinstance(error, (openai.APIConnectionError, httpx.TransportError, TimeoutError)):
+        return f"The connection to {found.name} was lost before the answer was finished"
+    if isinstance(error, (openai.APITimeoutError, TimeoutError)):
         return f"{found.name} did not answer in time"
-    if isinstance(error, openai.APIConnectionError):
+    if isinstance(error, (openai.APIConnectionError, httpx.TransportError)):
         return f"{found.name} cannot be reached at {found.host}"
     if isinstance(error, openai.APIStatusError):
         return f"{found.name} answered with error {error.status_code}"

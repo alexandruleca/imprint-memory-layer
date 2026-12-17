@@ -159,7 +159,32 @@ def llama_binding():
     module = types.ModuleType('llama_cpp')
     module.llama_vocab_is_eog = lambda vocab, token: token == EOG
     module.LlamaGrammar = types.SimpleNamespace(from_json_schema=lambda schema, verbose: ('grammar', json.loads(schema)))
-    return patch.dict(sys.modules, {'llama_cpp': module})
+    return _Module('llama_cpp', module)
+
+
+class _Module:
+    """``sys.modules`` with one module replaced. ``patch.dict`` would also drop
+    every module first imported meanwhile, and leave two copies of ``httpcore``,
+    whose errors then no longer match the ones httpx looks for."""
+    def __init__(self, name, module):
+        self.name, self.module = name, module
+
+    def start(self):
+        self.before = sys.modules.get(self.name)
+        sys.modules[self.name] = self.module
+        return self
+
+    def stop(self):
+        if self.before is None:
+            sys.modules.pop(self.name, None)
+        else:
+            sys.modules[self.name] = self.before
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *_):
+        self.stop()
 
 
 class LocalModel:
