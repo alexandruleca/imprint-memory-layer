@@ -1128,15 +1128,16 @@ def _remote_turn(messages: list[dict], tools: list[dict] | None, max_tokens: int
     def request():
         client, model = ((connections.client(connection), connection.model) if connection is not None
                          else (_get_openai_client(), _get_chat_model()))
+        limit = connections.patience(timeout) if connection is not None and timeout is not None else timeout
         return connections.complete(
             client,
             model=model,
             messages=[_wire_message(m) for m in messages],
-            tools=tools,
             stream=True,
             max_tokens=max_tokens,
             temperature=temperature,
-            **({"timeout": timeout} if timeout is not None else {}),
+            **({"tools": tools} if tools else {}),
+            **({"timeout": limit} if limit is not None else {}),
         )
 
     parts: dict[int, dict] = {}
@@ -1446,7 +1447,7 @@ def stream_reply(
     def use_local(error):
         """Carry this reply on with the model on this computer, keeping what
         its tools already found and did. False when that model does not load."""
-        nonlocal remote, llm, fmt, tools, max_tokens
+        nonlocal remote, llm, fmt, tools, max_tokens, finish_reason
         if _llm is None:
             yield {"type": "load_start"}
         loaded, problem = load_model()
@@ -1456,6 +1457,9 @@ def stream_reply(
         fmt, _ = _local_format(llm)
         if not fmt:
             tools = None
+            if completed_rounds:
+                # Its template may know no tool messages: it answers from notes of what they found.
+                finish_reason = finish_reason or 'away'
         max_tokens = int(_cfg("chat.max_tokens"))
         analysis.context, analysis.max_tokens = llm.n_ctx(), max_tokens
         previous.clear()
@@ -1657,6 +1661,7 @@ def stream_reply(
     ran: dict[str, int] = {}  # Read and ``once`` calls this reply already ran, by name and arguments.
     worked: set[str] = set()  # The writes that worked in this reply, by name.
     failures: set[str] = set()  # What its failed writes were told.
+    finalizing = False  # Research is over, and the answer is being written from its notes.
 
     # Tool rounds and answer generation have separate budgets. In particular,
     # the last batch of results must reach an answer turn (ADRs 0101, 0102).
@@ -1664,13 +1669,14 @@ def stream_reply(
         if cancelled():
             return
         finish_reason = finish_reason or budget.reason()
-        finalizing = finish_reason is not None
-        if finalizing:
+        if finish_reason is not None and not finalizing:
+            finalizing = True
             explanation = {
                 'no_progress': 'Recent lookups are no longer adding new evidence.',
                 'context': 'The research context is full.',
                 'time': 'The research time budget is complete.',
                 'tokens': 'The research token budget is complete.',
+                'away': 'The model on this computer cannot look up more.',
             }[finish_reason]
             yield {'type': 'notice', 'code': 'research_complete', 'title': 'Finishing the answer',
                    'text': explanation + ' Answering with the information gathered so far.'}
@@ -1690,6 +1696,9 @@ def stream_reply(
             final_assistant_chunks.append(fallback)
             break
         except Exception as e:
+            if ((finalizing or budget.remaining()) and remote and stand_in and connections.unavailable(e)
+                    and (yield from use_local(e))):
+                continue
             if finalizing:
                 fallback = _research_fallback(found, spoken=spoken)
                 yield {'type': 'token', 'text': fallback}
@@ -1697,8 +1706,6 @@ def stream_reply(
                 break
             if not budget.remaining():
                 finish_reason = 'time'
-                continue
-            if remote and stand_in and connections.unavailable(e) and (yield from use_local(e)):
                 continue
             if completed_rounds:
                 # A source/section limit reached during research should still
@@ -1723,7 +1730,7 @@ def stream_reply(
             turn = _remote_turn(messages, active_tools, max_tokens, temperature,
                                 timeout=WORKER_TIMEOUT if finalizing else budget.remaining(),
                                 deadline=deadline, cancelled=cancelled, connection=connection,
-                                first=None if finalizing else first_wait(messages, active_tools))
+                                first=first_wait(messages, active_tools))
         else:
             turn = _local_turn(llm, messages, active_tools, fmt, max_tokens, temperature,
                                deadline=deadline, cancelled=cancelled, stable=instructions)
@@ -1748,6 +1755,12 @@ def stream_reply(
                     messages.append({'role': 'assistant', 'content': text})
                 finish_reason = 'time'
                 continue
+            # Only before this turn has said anything: a reply is never restarted by another model.
+            if remote and stand_in and not text and connections.unavailable(e):
+                if not finalizing:
+                    budget.settle(max_tokens, 0)
+                if (yield from use_local(e)):
+                    continue
             if finalizing:
                 # Preserve any streamed answer and end it with what research
                 # found. A bounded research stop is never a failed reply.
@@ -1755,11 +1768,6 @@ def stream_reply(
                 yield {'type': 'token', 'text': ending}
                 final_assistant_chunks.append(text + ending)
                 break
-            # Only before this turn has said anything: a reply is never restarted by another model.
-            if remote and stand_in and not text and connections.unavailable(e):
-                budget.settle(max_tokens, 0)
-                if (yield from use_local(e)):
-                    continue
             yield {"type": "error", "error": connections.explain(connection, e, partway=bool(text)) if remote and connection is not None
                    else f"generation failed: {e}"}
             yield {"type": "done"}

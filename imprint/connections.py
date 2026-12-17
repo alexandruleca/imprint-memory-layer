@@ -504,11 +504,17 @@ def check(fields: dict, id: str | None = None) -> dict:
 
 # ── Requests ─────────────────────────────────────────────────
 
+def patience(seconds: float):
+    """How long a request may be silent. An address where nothing answers is given up on sooner."""
+    import openai
+    return openai.Timeout(seconds, connect=min(seconds, CONNECT_TIMEOUT))
+
+
 def client(found: Connection):
     """A client for this connection's address alone: a redirect is an error,
     not a reason to send the conversation to another server."""
     import openai
-    timeout = openai.Timeout(600, connect=CONNECT_TIMEOUT)
+    timeout = patience(600)
     return openai.OpenAI(api_key=key_of(found) or "no-key-needed", base_url=found.url, max_retries=1, timeout=timeout,
                          http_client=openai.DefaultHttpxClient(follow_redirects=False, timeout=timeout))
 
@@ -595,7 +601,7 @@ class Waking:
 
     def _run(self, found: Connection) -> None:
         try:
-            complete(client(found).with_options(timeout=WAKE_TIMEOUT, max_retries=0), model=found.model, max_tokens=1,
+            complete(client(found).with_options(timeout=patience(WAKE_TIMEOUT), max_retries=0), model=found.model, max_tokens=1,
                      messages=[{"role": "user", "content": "Hello"}])
         except Exception as error:  # noqa: BLE001 — the next question says what is wrong
             log.warning("%s was asked to load its model: %s", found.name, explain(found, error))

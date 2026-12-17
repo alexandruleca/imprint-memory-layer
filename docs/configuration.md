@@ -116,7 +116,7 @@ The reply says so underneath.
 - It never goes to another service, and never from this computer to a connection.
 - A wrong key, an unknown model or a reached limit is shown as an error, so you can fix it.
 - A server that says it is asleep starts loading at once, also when you open Echo, and answers a later question.
-- Session recaps wait for a sleeping server and fall back only when it cannot be reached.
+- Session recaps wait up to five minutes for a sleeping server, then fall back.
 
 To turn it off, use **Answer here when the connection is away** in the simple Settings, or `chat.fallback` and `summarizer.fallback`.
 If your server loads its model on demand and needs longer than 30 seconds, raise `chat.fallback_after_sec`.

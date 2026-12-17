@@ -242,7 +242,7 @@ class AnalysisChatIntegrationTests(unittest.TestCase):
 
         def response(**kwargs):
             requests.append(kwargs)
-            if kwargs["tools"] is None:
+            if kwargs.get("tools") is None:
                 content = json.loads(kwargs["messages"][-1]["content"])
                 notes = content["previous_notes"] + (" TAIL FACT" if "TAIL FACT" in content["section"] else " evidence")
                 return ProviderStream([text_chunk(notes)])
@@ -262,7 +262,7 @@ class AnalysisChatIntegrationTests(unittest.TestCase):
             events = list(chat.stream_reply([], "Find the tail fact", workspace="alpha"))
         self.assertFalse([event for event in events if event["type"] == "error"], events)
         self.assertEqual(next(event["result"] for event in events if event["type"] == "tool_result"), run())
-        workers = [request for request in requests if request["tools"] is None]
+        workers = [request for request in requests if request.get('tools') is None]
         self.assertGreater(len(workers), 1)
         self.assertTrue(all(request["timeout"] == 120 for request in workers))
         # Every model request, including section workers, reserves its new
@@ -314,7 +314,7 @@ class AnalysisChatIntegrationTests(unittest.TestCase):
         self.assertIn("TAIL FACT", result["result"])
         workers = [request for request in model.requests if request["messages"][0]["content"] == WORKER_SYSTEM]
         self.assertGreater(len(workers), 1)
-        self.assertTrue(all(request["tools"] is None for request in workers))
+        self.assertTrue(all(request.get("tools") is None for request in workers))
         self.assertNotIn("read_chat_section", chat.TOOLS)
 
 

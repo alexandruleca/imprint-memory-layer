@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from imprint import chat, chat_store, cli_summarize, config_schema, connections
+from imprint import chat, chat_store, cli_summarize, config_schema, connections, tool_formats
 from model_server import ModelServer
 from test_chat_stream import LocalModel, llama_binding
 from test_connections import KEY, ConnectionCase
@@ -113,7 +113,8 @@ class ChatFallbackTests(FallbackCase):
         def run(name, args, *_):
             ran.append(name)
             return 'We chose SQLite.'
-        with ModelServer(replies=[{'name': 'search', 'args': {'query': 'database'}}, 503]) as server, patch.object(chat, '_run_tool', run):
+        with ModelServer(replies=[{'name': 'search', 'args': {'query': 'database'}}, 503]) as server, patch.object(chat, '_run_tool', run), \
+             patch.object(chat, '_local_format', lambda llm: (tool_formats.FORMATS['qwen-xml'], None)):
             self.add(server.url, use=['chat'])
             events = self.ask()
             self.assert_local(events, 'error 503')
@@ -123,6 +124,52 @@ class ChatFallbackTests(FallbackCase):
             self.assertIn('We chose SQLite.', asked)
             self.assertIn('past00000', asked)
             self.assertNotIn('call-1', asked)
+
+    def test_a_local_model_without_tool_calls_answers_from_what_was_found(self):
+        with ModelServer(replies=[{'name': 'search', 'args': {'query': 'database'}}, 503]) as server, \
+             patch.object(chat, '_run_tool', lambda *_: 'We chose SQLite.'):
+            self.add(server.url, use=['chat'])
+            events = self.ask()
+            self.assert_local(events, 'error 503')
+            asked = self.local.requests[-1]
+            self.assertIn('We chose SQLite.', asked['messages'][-1]['content'])
+            self.assertEqual({message['role'] for message in asked['messages']}, {'system', 'user'})
+
+    def finish(self, replies, **server):
+        """A reply whose research ends after one lookup; the next request is for its final answer."""
+        with ModelServer(replies=[{'name': 'search', 'args': {'query': 'database'}}, *replies], **server) as server, \
+             patch.object(chat, '_run_tool', lambda *_: 'We chose SQLite.'), \
+             patch('imprint.chat_research.ResearchBudget.reason', lambda budget: 'tokens' if len(server.chats) else None):
+            found = self.add(server.url, use=['chat'])
+            events = self.ask()
+            connections.remove(found.id)
+            self.assertNotIn('tools', server.chats[-1])
+            return events
+
+    def test_a_server_that_goes_away_before_the_final_answer_is_stood_in_for(self):
+        events = self.finish([503])
+        self.assert_local(events, 'error 503')
+        self.assertEqual(len([event for event in events if event.get('code') == 'research_complete']), 1)
+        self.assertIn('We chose SQLite.', self.local.requests[-1]['messages'][-1]['content'])
+
+    def test_a_server_silent_before_the_final_answer_is_stood_in_for(self):
+        with patch.object(chat, '_cfg', self.config({'chat.fallback_after_sec': 1})), patch.object(chat, '_prompt_tokens', lambda *_: 100):
+            self.assert_local(self.finish(['Too late.'], delay=2.5, trouble_from=1), 'did not answer in time')
+
+    def test_a_final_answer_that_breaks_off_keeps_its_text(self):
+        events = self.finish(['SQLite it was'], cut_after=2, trouble_from=1)
+        self.assertEqual(self.loads, [])
+        self.assertTrue(events[-2]['text'].startswith('SQLite '))
+        self.assertIn('cut short', events[-2]['text'])
+
+    def test_an_address_where_nothing_answers_is_given_up_on_soon(self):
+        limits = []
+        with patch.object(connections, 'complete', side_effect=lambda api, **request: limits.append(request['timeout']) or 1 / 0):
+            self.add('http://127.0.0.1:9/v1', use=['chat'])
+            with patch.object(connections, 'reach', lambda *_: 'ready'):
+                self.ask()
+        self.assertEqual(limits[0].connect, connections.CONNECT_TIMEOUT)
+        self.assertGreater(limits[0].read, connections.CONNECT_TIMEOUT)
 
     def test_off_or_without_a_downloaded_model_it_is_an_error(self):
         self.add(closed_port(), use=['chat'])
@@ -243,6 +290,21 @@ class RecapFallbackTests(FallbackCase):
         config_schema.set_value('summarizer.fallback', 'false')
         with self.assertRaisesRegex(RuntimeError, 'cannot be reached'):
             self.recap()
+
+    def test_a_silent_server_is_asked_once_and_a_slow_one_is_heard_out(self):
+        with ModelServer(replies=['{"summary": "there"}'], delay=1) as server, patch.object(connections, 'WAKE_TIMEOUT', .3):
+            found = self.add(server.url, use=['recaps'])
+            self.assertEqual(self.recap(), '{"summary": "here"}')
+            self.assertEqual(len(server.chats), 1)
+            connections.remove(found.id)
+        with ModelServer(replies=['{"summary": "from there"}'], pause=.2) as server, patch.object(connections, 'WAKE_TIMEOUT', .5):
+            self.add(server.url, use=['recaps'])
+            self.assertEqual(self.recap().strip(), '{"summary": "from there"}')
+
+    def test_a_recap_that_breaks_off_is_written_here_from_the_start(self):
+        with ModelServer(replies=['{"summary": "half of it"}'], cut_after=3) as server:
+            self.add(server.url, use=['recaps'])
+            self.assertEqual(self.recap(), '{"summary": "here"}')
 
     def test_a_refused_key_does_not(self):
         with ModelServer(key=KEY) as server:

@@ -28,7 +28,8 @@ Three rules bound it:
 - **Only for being away.** A wrong key, an unknown model, a reached limit or any other refusal is an error, because the person has to act on it.
 - **Only before the turn has said anything.** Once text shows, a lost connection is reported and no other model starts over.
 
-A reply can switch between lookups. It keeps what its tools found and did, so nothing is searched or written twice.
+A reply can switch between lookups and before its final answer. It keeps what its tools found and did, so nothing is searched or written twice.
+A local model without a tool-call format gets the findings as notes and answers from them.
 
 Before a question, Istaryo asks a server on the person's own networks for its list of models, which takes milliseconds there.
 One that reports itself asleep gets a one-token request in the background, so it loads while this computer answers.
@@ -40,6 +41,8 @@ This applies to servers, not to companies, whose models may think for longer wit
 
 `chat.fallback` and `summarizer.fallback` turn it off.
 Recaps follow the same rules, except that they wait for a sleeping server, since nobody is watching.
+For them, silence counts as away after 300 s.
+A recap that broke off is written again from the start, because nobody has read it yet.
 
 ## Rejected alternatives
 
@@ -52,7 +55,7 @@ Recaps follow the same rules, except that they wait for a sleeping server, since
 ## Consequences
 
 - The first answers after a break come from the smaller model, and say so.
-- A question waits up to 5 s on an address that does not respond before this computer takes over, and up to 30 s on one that accepts it and says nothing.
+- On an address that does not respond, a question waits about 3 s on the person's own networks and about 10 s elsewhere before this computer takes over. On a server that accepts it and says nothing, it waits up to the limit above.
 - A server that loads its model on demand without reporting it, and needs longer than the limit, is stood in for on the first question and has loaded by a later one. Raising the limit waits for it instead.
 - The local model loads into memory when it stands in, as it does when it is the chosen one.
 

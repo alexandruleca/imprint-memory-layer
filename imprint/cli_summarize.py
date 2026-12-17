@@ -98,14 +98,19 @@ def _call_summarizer_llm(full_input: str) -> str:
         if problem := connections.missing("recaps"):
             raise RuntimeError(problem)
         found = connections.chosen("recaps")
+        stand_in = config_schema.resolve("summarizer.fallback")[0] and _local_ready()
+        client = connections.client(found)
+        if stand_in:
+            # Long enough for a server that must load its model first, and not twice.
+            client = client.with_options(timeout=connections.patience(connections.WAKE_TIMEOUT), max_retries=0)
         try:
-            # A thinking model spends part of its reply on reasoning, so it gets the connection's own allowance.
-            resp = connections.complete(connections.client(found), model=found.model,
-                                        max_tokens=max(1500, found.max_tokens),
-                                        messages=[{"role": "user", "content": full_input}])
-            return (resp.choices[0].message.content or "") if resp.choices else ""
+            # Streamed, so that the limit is on silence and not on a slow server's whole recap. A thinking
+            # model spends part of its reply on reasoning, so it gets the connection's own allowance.
+            with connections.complete(client, model=found.model, max_tokens=max(1500, found.max_tokens), stream=True,
+                                      messages=[{"role": "user", "content": full_input}]) as stream:
+                return "".join(chunk.choices[0].delta.content or "" for chunk in stream if chunk.choices)
         except Exception as error:
-            if not (connections.unavailable(error) and config_schema.resolve("summarizer.fallback")[0] and _local_ready()):
+            if not (stand_in and connections.unavailable(error)):
                 raise RuntimeError(connections.explain(found, error)) from error
             print(f"istaryo summarizer: {connections.explain(found, error)}, so the model on this computer writes this recap.",
                   file=sys.stderr)

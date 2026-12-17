@@ -1,5 +1,6 @@
 """A small OpenAI-style model server for tests: what it was asked, and what it answers."""
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,10 +11,13 @@ class ModelServer:
     ``requests`` holds (path, key, body) of every request. ``replies`` are the
     texts it streams, the last one again once they ran out; a dict is a tool
     call ``{"name", "args"}`` and an int an error status. ``delay`` holds a
-    reply's first byte back, and ``cut_after`` drops the connection after that
-    many chunks."""
+    reply's first byte back, ``pause`` each later chunk, and ``cut_after`` drops
+    the connection after that many chunks; ``trouble_from`` spares the replies
+    before that one."""
 
-    def __init__(self, key='', replies=('Hello.',), models=None, delay=0.0, refuse=None, cut_after=None):
+    def __init__(self, key='', replies=('Hello.',), models=None, delay=0.0, refuse=None, cut_after=None,
+                 pause=0.0, trouble_from=0):
+        self.pause, self.trouble_from = pause, trouble_from
         self.key, self.replies, self.delay, self.refuse, self.cut_after = key, list(replies), delay, refuse, cut_after
         self.models = models if models is not None else [{'id': 'big', 'max_model_len': 65536}]
         self.requests, self.headers, self.asked = [], [], 0
@@ -57,6 +61,12 @@ class ModelServer:
                 if self.allowed(None):
                     self.reply(200, {'data': outer.models}) if self.path == '/v1/models' else self.reply(404, {})
 
+            def handle_one_request(self):
+                try:
+                    super().handle_one_request()
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True  # whoever asked has left
+
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 if not self.allowed(body):
@@ -64,8 +74,10 @@ class ModelServer:
                 if outer.refuse and (said := outer.refuse(body)):
                     return self.reply(400, {'error': {'message': said}})
                 answer = outer.replies[min(outer.asked, len(outer.replies) - 1)]
+                trouble = outer.asked >= outer.trouble_from
+                cut_after = outer.cut_after if trouble else None
                 outer.asked += 1
-                time.sleep(outer.delay)
+                time.sleep(outer.delay if trouble else 0)
                 if isinstance(answer, int):
                     return self.reply(answer, {'error': {'message': 'no'}})
                 if not body.get('stream'):
@@ -73,20 +85,21 @@ class ModelServer:
                                             'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': answer}}]})
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
-                if outer.cut_after is not None:
+                if cut_after is not None:
                     self.send_header('Content-Length', '1000000')  # promised, never sent
                 self.end_headers()
                 if isinstance(answer, dict):
                     deltas = [{'tool_calls': [{'index': 0, 'id': 'call-1', 'type': 'function', 'function': {
                         'name': answer['name'], 'arguments': json.dumps(answer['args'])}}]}]
                 else:
-                    deltas = [{'reasoning_content': 'Let me think.'}, *({'content': word} for word in answer.split(' ') for word in (word + ' ',))]
-                for delta in deltas[:outer.cut_after]:
+                    deltas = [{'reasoning_content': 'Let me think.'}, *({'content': word} for word in re.findall(r'\S+\s*', answer))]
+                for delta in deltas[:cut_after]:
                     chunk = {'id': 'a', 'object': 'chat.completion.chunk', 'created': 0, 'model': body['model'],
                              'choices': [{'index': 0, 'delta': delta, 'finish_reason': None}]}
                     self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode())
                     self.wfile.flush()
-                if outer.cut_after is None:
+                    time.sleep(outer.pause)
+                if cut_after is None:
                     self.wfile.write(b'data: [DONE]\n\n')
 
         self.http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
