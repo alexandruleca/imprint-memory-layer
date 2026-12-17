@@ -79,7 +79,7 @@ func collectionName(workspace string) string {
 //	imprint workspace              — list
 //	imprint workspace list         — list
 //	imprint workspace switch <n>   — switch (create if new)
-//	imprint workspace <n>          — shortcut for switch
+//	imprint workspace <n>          — switch to a workspace that exists
 //	imprint workspace delete <n>   — delete workspace data
 //	imprint workspace use [<n>]    — this folder's workspace (ADR 0072)
 func Workspace(args []string) {
@@ -105,20 +105,40 @@ func Workspace(args []string) {
 		workspaceList(dataDir)
 	case "use":
 		workspaceUse(projectDir, dataDir, args[1:])
-	case "switch":
-		if len(args) < 2 {
-			output.Fail("usage: istaryo workspace switch <name>")
-		}
-		workspaceSwitch(dataDir, args[1])
 	case "delete":
-		if len(args) < 2 {
+		if len(args) != 2 {
 			output.Fail("usage: istaryo workspace delete <name>")
 		}
 		workspaceDelete(projectDir, dataDir, args[1])
 	default:
-		// Bare argument = shortcut for switch
-		workspaceSwitch(dataDir, args[0])
+		name, err := switchTarget(args, readWorkspaceConfig(dataDir).Known)
+		if err != nil {
+			output.Fail(err.Error())
+		}
+		workspaceSwitch(dataDir, name)
 	}
+}
+
+// switchTarget is the workspace `workspace switch <name>` or the short
+// `workspace <name>` asks for. Only the long form may name a new one: a
+// mistyped command would otherwise create a workspace of that name and make
+// it the active one.
+func switchTarget(args, known []string) (string, error) {
+	if args[0] == "switch" {
+		if len(args) != 2 {
+			return "", errors.New("usage: istaryo workspace switch <name>")
+		}
+		return args[1], nil
+	}
+	if !slices.Contains(known, args[0]) {
+		return "", fmt.Errorf("%q is neither a workspace on this device nor a command, so nothing changed.\n"+
+			"  Commands: list, use, switch, delete, map, roots, exclusions\n"+
+			"  To create a workspace: istaryo workspace switch <name>", args[0])
+	}
+	if len(args) != 1 {
+		return "", fmt.Errorf("unexpected %q after the workspace's name; usage: istaryo workspace switch <name>", args[1])
+	}
+	return args[0], nil
 }
 
 func workspaceList(dataDir string) {
