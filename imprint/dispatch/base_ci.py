@@ -7,6 +7,7 @@ import json
 import sys
 import threading
 import time
+from urllib.parse import urlencode
 
 from ..config_schema import resolve
 from . import folders, git, github, prs, store
@@ -30,24 +31,26 @@ def _unsupported(path: str, head: str) -> str:
 
 
 def _verdict(repo: str, base: str, head: str, *, event: str = 'push', workflow: str = 'ci.yml') -> tuple[str, str]:
-    raw = prs._gh('run', 'list', '--repo', repo, '--workflow', workflow, '--all',
-                  '--branch', base, '--event', event, '--commit', head, '--limit', '1',
-                  '--json', 'headSha,headBranch,event,status,conclusion,url',
+    # GitHub's API, since `gh run list` finds a disabled workflow's runs only with
+    # --all, which the gh of Ubuntu 24.04 (2.45) does not know.
+    query = urlencode({'branch': base, 'event': event, 'head_sha': head, 'per_page': 1})
+    raw = prs._gh('api', f'repos/{repo}/actions/workflows/{workflow}/runs?{query}',
                   optional=False)  # it gates Land's merges: the floor never holds it (ADR 0326)
-    runs = json.loads(raw)
+    answer = json.loads(raw)
+    runs = answer.get('workflow_runs') if isinstance(answer, dict) else None
     if not isinstance(runs, list) or (runs and not isinstance(runs[0], dict)):
         raise ValueError('unexpected GitHub CI response')
     if not runs:
         return 'pending', ''
     run = runs[0]
-    if (run.get('headSha'), run.get('headBranch'), run.get('event'), run.get('status')) != (
+    if (run.get('head_sha'), run.get('head_branch'), run.get('event'), run.get('status')) != (
             head, base, event, 'completed'):
         return 'pending', ''
     conclusion = run.get('conclusion')
     if conclusion == 'success':
         return 'green', ''
     if isinstance(conclusion, str) and conclusion in _FAILURES:
-        return 'red', str(run.get('url') or '')
+        return 'red', str(run.get('html_url') or '')
     return 'pending', ''
 
 

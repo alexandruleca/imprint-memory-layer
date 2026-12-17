@@ -4,6 +4,7 @@ import json
 import threading
 import time
 from unittest.mock import patch
+from urllib.parse import parse_qsl, urlsplit
 
 from imprint import needs_you, tasks
 from imprint.dispatch import base_ci, deploy, dispatched, guards, loop, prs, status, store
@@ -16,6 +17,15 @@ from test_dispatch_shepherd import PR
 REPO = 'example/shop'
 URL = f'https://github.com/{REPO}.git'
 RUN = f'https://github.com/{REPO}/actions/runs/12'
+NO_RUNS = json.dumps({'total_count': 0, 'workflow_runs': []})
+
+
+def ci_question(args) -> dict | None:
+    """What a ``gh`` call asks about a workflow's runs, or None for another call."""
+    url = urlsplit(args[1]) if args[:1] == ('api',) else None
+    if url is None or '/actions/workflows/' not in url.path or not url.path.endswith('/runs'):
+        return None
+    return {'workflow': url.path.split('/')[-2], **dict(parse_qsl(url.query))}
 
 
 class BaseCITests(DeployCase):
@@ -43,23 +53,22 @@ class BaseCITests(DeployCase):
         return patcher.start()
 
     def answer(self, *args, optional=True):
-        if args[:2] != ('run', 'list') or '--workflow' not in args:
+        asked = ci_question(args)
+        if asked is None:
             return '[]'  # unrelated PR lookup or generic Mend symptom
-        self.assertEqual(args[args.index('--workflow') + 1], 'ci.yml')
-        self.assertEqual(args[args.index('--event') + 1], 'push')
-        head = args[args.index('--commit') + 1]
-        branch = args[args.index('--branch') + 1]
+        self.assertEqual((asked['workflow'], asked['event']), ('ci.yml', 'push'))
+        head, branch = asked['head_sha'], asked['branch']
         answer = self.answers.get((branch, head), self.answers.get(head))
         if isinstance(answer, Exception):
             raise answer
         if not answer:
-            return '[]'
-        run = dict(headSha=head, headBranch=branch, event='push', status='completed',
-                   conclusion='success', url=RUN)
-        return json.dumps([{**run, **answer}])
+            return NO_RUNS
+        run = dict(head_sha=head, head_branch=branch, event='push', status='completed',
+                   conclusion='success', html_url=RUN)
+        return json.dumps({'total_count': 1, 'workflow_runs': [{**run, **answer}]})
 
     def ci_calls(self):
-        return [call for call in self.gh.call_args_list if '--workflow' in call.args]
+        return [call for call in self.gh.call_args_list if ci_question(call.args)]
 
     def tick(self):
         result = self.dispatcher.land()
@@ -91,6 +100,15 @@ class BaseCITests(DeployCase):
         _git(self.other, 'checkout', '-q', 'dev')
         return task
 
+    def test_the_question_uses_no_option_an_older_gh_refuses(self):
+        # Ubuntu 24.04's gh (2.45) has no `run list --all`: Land waited there for a verdict it could never read.
+        branch, head = 'feature/aqym8-trial', 'a' * 40
+        self.answers[branch, head] = {'conclusion': 'success'}
+        self.assertEqual(base_ci._verdict(REPO, branch, head), ('green', ''))
+        [call] = self.ci_calls()
+        self.assertEqual(call.args, ('api', f'repos/{REPO}/actions/workflows/ci.yml/runs?'
+                                            f'branch=feature%2Faqym8-trial&event=push&head_sha={head}&per_page=1'))
+
     def test_exact_merge_head_blocks_the_second_task_and_reports_red(self):
         first = self.person_done()
         second = self.another_task()
@@ -103,7 +121,7 @@ class BaseCITests(DeployCase):
         self.assertNotEqual(pushed, first['commit'])
         self.assertTrue(self.in_remote_dev(first['commit']))
 
-        for answer in ({'headSha': first['commit']}, {'event': 'pull_request'},
+        for answer in ({'head_sha': first['commit']}, {'event': 'pull_request'},
                        {'conclusion': 'cancelled'}, {'status': 'in_progress'}):
             self.answers[pushed] = answer
             self.advance()
@@ -231,7 +249,7 @@ class BaseCITests(DeployCase):
         landing_thread = threading.current_thread()
 
         def answer(*args, optional=True):
-            if '--workflow' in args and args[args.index('--branch') + 1] == 'dev':
+            if (ci_question(args) or {}).get('branch') == 'dev':
                 self.assertIsNot(threading.current_thread(), landing_thread,
                                  'Land ran the CI probe inline')
                 entered.set()
@@ -239,7 +257,7 @@ class BaseCITests(DeployCase):
                 # This deadline is only a watchdog for a stuck landing pass.
                 if not release.wait(60):
                     probe_expired.set()
-                return '[]'
+                return NO_RUNS
             return self.answer(*args)
 
         self.gh.side_effect = answer
@@ -263,7 +281,7 @@ class BaseCITests(DeployCase):
         entered, release = threading.Event(), threading.Event()
 
         def answer(*args, optional=True):
-            if '--workflow' in args and args[args.index('--commit') + 1] == self.initial:
+            if (ci_question(args) or {}).get('head_sha') == self.initial:
                 entered.set()
                 if not release.wait(10):
                     raise AssertionError('Dispatcher waited for the CI probe')

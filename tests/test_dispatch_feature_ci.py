@@ -26,18 +26,18 @@ class FeatureCITests(unittest.TestCase):
     def test_draft_opens_early_only_the_exact_success_counts_and_ready_waits_for_review(self):
         pr = dict(headRefOid=self.sha, headRefName=self.branch, baseRefName='dev', state='OPEN',
                   number=42, isDraft=True, url='https://github.com/example/shop/pull/42')
-        run = dict(headSha='b' * 40, headBranch=self.branch, event='pull_request', status='completed',
+        run = dict(head_sha='b' * 40, head_branch=self.branch, event='pull_request', status='completed',
                    conclusion='success')
         self.enterContext(patch.object(git, 'run', side_effect=lambda _, cmd, *args: {
             'ls-tree': '.github/workflows/ci.yml', 'show': 'on: pull_request', 'remote': self.url}[cmd]))
         self.enterContext(patch.object(prs, 'available', return_value=True))
         self.enterContext(patch.object(prs, 'find', side_effect=[None, pr, pr, pr]))
         create = self.enterContext(patch.object(prs, 'create', return_value=pr))
-        gh = self.enterContext(patch.object(prs, '_gh', side_effect=lambda *a, **k: json.dumps([run])))
+        gh = self.enterContext(patch.object(prs, '_gh', side_effect=lambda *a, **k: json.dumps({'workflow_runs': [run]})))
         self.assertEqual(self.check()['ci'], 'pending')
         self.assertTrue(create.call_args.kwargs['draft'])
         self.assertEqual(create.call_args.kwargs['head'], self.branch)
-        run.update(headSha=self.sha)
+        run.update(head_sha=self.sha)
         self.assertEqual(self.check()['ci'], 'green')
         self.assertFalse(any(call.args[:2] == ('pr', 'ready') for call in gh.call_args_list))
         run.update(conclusion='failure')
