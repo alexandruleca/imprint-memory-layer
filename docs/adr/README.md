@@ -25,7 +25,8 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0294](0294-ci-on-dev-and-main-runs-to-completion.md) **CI on dev and main runs to completion.** A push to `dev` or `main` no longer cancels the CI run in progress; GitHub's one-pending rule keeps the queue at one. A pull request's newer push still cancels its older run.
 - [ADR 0323](0323-branch-tests-yield-to-ci-on-dev-and-main-and-skip-landed-tips.md) **Branch tests yield to CI on `dev` and `main` and skip tips already there.** Branch tests skip when the tip is on `origin/dev` or `origin/main`, or when a CI run for those branches is queued; a hosted canceler on each push to `dev` or `main` cancels every active Branch tests run so CI can take a trusted runner within minutes.
 - [ADR 0333](0333-the-python-suite-runs-in-parallel-workers-in-ci.md) **The Python suite runs in parallel workers in CI.** `scripts/run-tests.py` gives whole modules to up to eight worker processes, packed by `scripts/test-durations.json`; a worker's output prints when it ends, a hung one dumps its stacks after 45 minutes, and any failing worker fails the run.
-- [ADR 0334](0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md) **Linux arm64 is tested and attached to each release nightly.** CI and the release build skip Linux arm64; each night the newest stable release and prerelease without `imprint-linux-arm64.tar.gz` get it tested, built, smoked under qemu and attached with its `SHA256SUMS` line.
+- [ADR 0334](0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md) **Linux arm64 nightly archives** for the newest stable release and prerelease are attached with checksums after testing, as amended by [ADR 0505](0505-linux-arm64-nightlies-run-the-full-python-suite-on-native-linux.md).
+- [ADR 0505](0505-linux-arm64-nightlies-run-the-full-python-suite-on-native-linux.md) **Linux arm64 nightlies run the full Python suite on native Linux** and require Go checks, Python runtime and packaging tests and the archive smoke under arm64 emulation.
 - [ADR 0341](0341-bedrock-runs-one-ci-runner-per-lane.md) **Bedrock runs one CI runner per lane.** One trusted Swarm replica, one pull-request slot, one arm64 slot and one Windows VM, after about twenty runners without CPU limits overloaded the host; adding one back is the owner's decision.
 - [ADR 0115](0115-apple-silicon-jobs-run-in-disposable-tart-vms.md) **Apple silicon jobs run in disposable Tart VMs.** A laptop supervisor clones a golden macOS VM per queued job with a single-use JIT runner and deletes it afterwards; the macOS package job installs and smokes the package.
 - [ADR 0119](0119-throwaway-runners-carry-cis-dependencies.md) **Throwaway runners carry CI's dependencies, and the dashboard is built once.** The throwaway Linux runners start from an image with the locked Python dependencies and Go installed; CI builds the dashboard export in one job for every platform.
@@ -912,7 +913,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0331](0331-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md) | 2026-12-02 | Accepted | Stopgap settings carry a restore condition, and Mend asks the person |
 | [0332](0332-mend-offers-the-person-a-prerelease-when-landed-work-waits-for-a-release.md) | 2026-12-02 | Accepted | Mend offers the person a prerelease when landed work waits for a release |
 | [0333](0333-the-python-suite-runs-in-parallel-workers-in-ci.md) | 2026-12-02 | Accepted | The Python suite runs in parallel workers in CI |
-| [0334](0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md) | 2026-12-02 | Accepted | Linux arm64 is tested and attached to each release nightly |
+| [0334](0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md) | 2026-12-02 | Amended by [ADR 0505](0505-linux-arm64-nightlies-run-the-full-python-suite-on-native-linux.md) | Linux arm64 is tested and attached to each release nightly |
 | [0335](0335-releases-start-only-by-hand.md) | 2026-12-02 | Accepted | Releases start only by hand |
 | [0336](0336-the-desktop-app-takes-over-a-dashboard-server-it-did-not-start.md) | 2026-12-02 | Accepted | The desktop app takes over a dashboard server it did not start |
 | [0337](0337-a-dispatcher-switch-answers-with-the-switch-alone-off-the-event-loop.md) | 2026-12-03 | Accepted | A Dispatcher switch answers with the switch alone, off the event loop |
@@ -1083,6 +1084,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0502](0502-the-person-adds-model-connections-with-their-own-address-and-key.md) | 2026-12-17 | Amended by [ADR 0503](0503-the-model-on-this-computer-stands-in-for-a-connection-that-is-away.md) | The person adds model connections with their own address and key |
 | [0503](0503-the-model-on-this-computer-stands-in-for-a-connection-that-is-away.md) | 2026-12-17 | Accepted | The model on this computer stands in for a connection that is away |
 | [0504](0504-atlas-and-iris-share-a-graph-design-setting.md) | 2026-12-17 | Accepted | Atlas and Iris share a graph design setting |
+| [0505](0505-linux-arm64-nightlies-run-the-full-python-suite-on-native-linux.md) | 2026-12-18 | Accepted | Linux arm64 nightlies run the full Python suite on native Linux |
 
 ## How to write and maintain ADRs
 
