@@ -26,6 +26,15 @@ Dictation in Notes and Chat was refused in the desktop app, with a message that 
 It now [opens the microphone](notes.md#dictating) there.
 When the system does refuse it, **Open microphone settings** beside the message takes you to the right page, in Notes, Chat and Recordings as in Echo.
 
+### Two designs for the Graph
+
+**Graph settings → Design** offers [Atlas and Iris](dashboard.md#graph) in both Graph view and Star view, and this browser remembers which one you chose.
+
+- **Atlas**, the default, groups the overview around up to seven projects that cover the most topics. **Groups** shows one of them on its own.
+- **Iris** centres the graph on the item you opened, or on a well-connected node in the overview. An eye marks it, and in Star view Echo's iris follows the pointer.
+
+**Pause motion** stops Star view's animation until you resume it or leave the page.
+
 ## v0.79.0
 
 ### Grok and OpenCode
