@@ -1,6 +1,8 @@
 'use strict';
-// Pages that may use the microphone: Echo's, and meeting recordings (ADR 0131).
+// Echo's pages and meeting recordings (ADR 0131): the microphone and Echo's controls.
 const AUDIO_PAGES = ['/voice', '/companion', '/recordings'];
+// Pages with a dictation button (ADR 0462): the microphone, none of Echo's controls.
+const DICTATION_PAGES = ['/notes', '/chat'];
 function onPage(value, origin, pages) {
   try {
     const url = new URL(value);
@@ -10,6 +12,9 @@ function onPage(value, origin, pages) {
 function voicePage(value, origin) {
   return onPage(value, origin, AUDIO_PAGES);
 }
+function microphonePage(value, origin) {
+  return voicePage(value, origin) || onPage(value, origin, DICTATION_PAGES);
+}
 // The hidden "Hey Echo" listener (ADR 0137) is the one window whose page is
 // /wake; that page gets the microphone only in that window.
 function listenerPage(value, origin) {
@@ -17,7 +22,7 @@ function listenerPage(value, origin) {
 }
 function audioPermission(contents, permission, details, origin, windows, listener = null) {
   const listening = !!contents && !!listener && listener.webContents === contents;
-  const page = listening ? listenerPage : voicePage;
+  const page = listening ? listenerPage : microphonePage;
   if (!contents || permission !== 'media' || (!listening && !windows.some(window => window?.webContents === contents))
       || !page(contents.getURL(), origin) || details?.isMainFrame === false) return false;
   if (details?.requestingUrl && !page(details.requestingUrl, origin)) return false;
@@ -85,5 +90,5 @@ function microphoneSettingsURL(platform) {
   return platform === 'darwin' ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
     : platform === 'win32' ? 'ms-settings:privacy-microphone' : null;
 }
-module.exports = { voicePage, listenerPage, audioPermission, displayCapturePermission, systemAudioCapture, systemAudioStreams,
+module.exports = { voicePage, microphonePage, listenerPage, audioPermission, displayCapturePermission, systemAudioCapture, systemAudioStreams,
   clipboardWritePermission, fullscreenPermission, macMicrophoneConsent, requestMicrophoneAccess, microphoneSettingsURL };

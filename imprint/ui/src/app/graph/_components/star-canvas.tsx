@@ -3,7 +3,8 @@
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { GraphNodeKind } from "@/lib/types";
 import { EDGE_KINDS, nodeColor, shortLabel } from "./graph-style";
-import { ForceModel, prefersReducedMotion, type GraphDebug, type GraphViewProps, type SimNode } from "./graph-model";
+import { ForceModel, type GraphDebug, type GraphViewProps, type SimNode } from "./graph-model";
+import { drawEye, drawIslands, eyeFrame, prominent } from "./graph-art";
 import { GraphTooltip, type TooltipHandle } from "./graph-tooltip";
 
 type Three = typeof import("three");
@@ -16,12 +17,10 @@ const DEPTH: Record<GraphNodeKind, number> = { project: 60, topic: 170, source: 
 /** Sprite size over the node's diameter: the rest is glow. */
 const GLOW: Record<GraphNodeKind, number> = { project: 4.2, topic: 2.8, source: 3, chunk: 3.4 };
 /** A topic map's hubs are suns: a project's glow, in their group's colour. */
-const glowOf = (s: SimNode) => (s.node.hub ? GLOW.project : GLOW[s.node.kind]);
-/** Suns (the scope's focus, a topic map's hubs) sit on the middle plane. */
-const isSun = (s: SimNode) => !!s.node.focus || !!s.node.hub;
+const glowOf = (s: SimNode) => (prominent(s) ? 5.8 : GLOW[s.node.kind]);
 const IMPULSES = 160;
 const TRAIL = 8;
-const DUST = 1400;
+const DUST = 2600;
 const FOV = 45;
 const VIEW_MS = 600;
 
@@ -60,6 +59,14 @@ void main() {
   float corona = exp(-d * d / (vCore * vCore) * 0.9) * 0.55 + exp(-d * d * 5.0) * 0.18;
   vec3 color = mix(vColor, vec3(1.0), hot * 0.75 + core * 0.15);
   float alpha = max(core, corona);
+  if (vCore < 0.19) {
+    // Hub orbits and a lens flare in the same point sprite as the sun.
+    float ring = 1.0 - smoothstep(0.0, 0.021, abs(d - 0.34));
+    float arc = (1.0 - smoothstep(0.0, 0.014, abs(d - 0.44))) * step(0.0, sin(3.0 * atan(p.y, p.x)));
+    float ray = exp(-abs(p.y) * 92.0) * (1.0 - d);
+    alpha = max(alpha, max(0.48 * ring + 0.38 * arc, ray));
+    color = mix(color, vec3(1.0), ray * 0.55);
+  }
   if (vMark > 0.5) {
     // A ring: amber for a find match, white when selected, own colour on hover.
     float ring = smoothstep(0.06, 0.0, abs(d - min(0.92, vCore * 1.55)));
@@ -167,7 +174,13 @@ class StarView {
   private revealAt = 0;
   private pendingFrame: false | "instant" | "animate" = false;
   private impulseClock = 0;
-  readonly reduced = prefersReducedMotion();
+  private focusLinks: number[] = [];
+  private labelOrder: SimNode[] = [];
+  reduced = false;
+  private eye: HTMLImageElement | null = null;
+  private rings: HTMLCanvasElement | null = null;
+  gazeX = 0;
+  gazeY = 0;
   private w = 0;
   private h = 0;
   private dpr = 1;
@@ -228,7 +241,7 @@ class StarView {
       const s = Math.sqrt(1 - u * u);
       pos.set([r * s * Math.cos(a), r * u, r * s * Math.sin(a)], i * 3);
       phase[i] = hash01(`d${i}`, 4);
-      size[i] = 0.8 + hash01(`d${i}`, 5) ** 3 * 2.4;
+      size[i] = 1.4 + hash01(`d${i}`, 5) ** 3 * 3.2;
     }
     dust.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     dust.setAttribute("aPhase", new THREE.BufferAttribute(phase, 1));
@@ -272,6 +285,7 @@ class StarView {
 
   destroy() {
     cancelAnimationFrame(this.raf);
+    if (this.eye) this.eye.onload = null;
     this.model.stop();
     for (const object of [this.dust, this.originStar, this.stars, this.lines, this.impulses]) {
       if (!object) continue;
@@ -287,7 +301,7 @@ class StarView {
     const { clientWidth: w, clientHeight: h } = this.container;
     if (!w || !h) return;
     this.w = w; this.h = h;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.renderer2 === "webgl-software" ? 1 : 2);
     this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(w, h, false);
     this.labels.width = Math.round(w * this.dpr);
@@ -302,10 +316,16 @@ class StarView {
 
   // ── Data ───────────────────────────────────────────────────────────
 
-  setData(nodes: GraphViewProps["nodes"], edges: GraphViewProps["edges"]) {
+  setData(nodes: GraphViewProps["nodes"], edges: GraphViewProps["edges"], layout: GraphViewProps["layout"]) {
     const { THREE } = this;
     const first = !this.model.nodes.length;
-    this.model.setData(nodes, edges);
+    this.model.setData(nodes, edges, layout);
+    if (this.model.iris && !this.eye) {
+      this.rings = eyeFrame();
+      this.eye = new Image();
+      this.eye.onload = () => this.invalidate();
+      this.eye.src = "/models/echo-eye.png";
+    }
     this.hover = null;
     for (const object of [this.stars, this.lines, this.impulses]) {
       if (!object) continue;
@@ -323,10 +343,11 @@ class StarView {
       c.set(kind === "project" || s.node.hub ? nodeColor(s.node) : STAR[kind]);
       if (kind === "project" || s.node.hub) c.offsetHSL(0, 0.05, 0.08);
       else if (kind === "topic" && s.node.group) c.lerp(tint.set(s.node.color), 0.5);
+      if (s.island) c.lerp(tint.set(s.island.hub.node.color), 0.6);
       color.set([c.r, c.g, c.b], i * 3);
       // The scope's own node is the system's sun; on the topic map each
       // group's hub is the sun of its members.
-      size[i] = s.r * 2 * glowOf(s) * (s.node.focus ? 1.9 : s.node.hub ? 1.4 : 1);
+      size[i] = s.r * 2 * glowOf(s) * (prominent(s) ? 1.4 : 1);
       phase[i] = hash01(s.id, 7);
     });
     starGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
@@ -348,7 +369,7 @@ class StarView {
         // Related topics: in their group's colour within a group, violet
         // outside the topic map.
         const related = grouped && (!a || !b ? grouped : a === b ? end.node.color : null);
-        c.set(kindColor ?? related ?? (end.node.kind === "project" ? nodeColor(end.node) : "#7cc8ff"));
+        c.set(kindColor ?? related ?? end.island?.hub.node.color ?? (end.node.kind === "project" ? nodeColor(end.node) : "#7cc8ff"));
         lineColor.set([c.r, c.g, c.b], i * 6 + j * 3);
       }
     });
@@ -370,6 +391,7 @@ class StarView {
     this.impulses.frustumCulled = false;
     this.impulseLinks = new Int32Array(pool);
     this.impulseForward = new Uint8Array(pool);
+    this.focusLinks.length = 0;
     for (let i = 0; i < pool; i++) this.aimImpulse(i, true);
 
     this.system.add(this.lines, this.impulses, this.stars);
@@ -420,9 +442,8 @@ class StarView {
       if (touches || Math.random() < 0.35 + link.strength * 0.65) break;
       pick = Math.floor(Math.random() * links.length);
     }
-    if (focus && Math.random() < 0.5) {
-      const own = links.filter((link) => link.source.id === focus || link.target.id === focus);
-      if (own.length) pick = links.indexOf(own[Math.floor(Math.random() * own.length)]);
+    if (this.focusLinks.length && Math.random() < 0.5) {
+      pick = this.focusLinks[Math.floor(Math.random() * this.focusLinks.length)];
     }
     this.impulseLinks[slot] = pick;
     this.impulseForward[slot] = Math.random() < 0.7 ? 1 : 0;
@@ -466,7 +487,7 @@ class StarView {
   /** Depth: suns on the middle plane, the rest spread by kind around it
    * (a topic map's members about their hub, which sits at 0). */
   private zOf(s: SimNode): number {
-    return isSun(s) ? 0 : (hash01(s.id, 3) - 0.5) * DEPTH[s.node.kind];
+    return prominent(s) ? 0 : (hash01(s.id, 3) - 0.5) * DEPTH[s.node.kind];
   }
 
   private syncPositions() {
@@ -491,12 +512,23 @@ class StarView {
     for (let i = 0; i < this.impulseLinks.length; i++) this.placeImpulse(i);
   }
 
+  private forcedLabel(s: SimNode) {
+    return s.id === this.hover?.id || s.id === this.selectedId || prominent(s) || !!this.matches?.has(s.id);
+  }
+
   /** Hover, selection and find as per-star brightness and rings. */
   syncStates() {
     if (!this.stars || !this.lines) return;
+    this.uniforms.uTwinkle.value = this.reduced ? 0 : 1;
     const { matches, selectedId } = this;
     const hoverId = this.hover?.id;
     const near = hoverId ? this.model.adjacency.get(hoverId) : null;
+    // Positions change each frame, but label priority and the links to
+    // favour for impulses only change with the data or user interaction.
+    this.labelOrder = this.showLabels ? [...this.model.nodes].sort((a, b) =>
+      Number(this.forcedLabel(b)) - Number(this.forcedLabel(a)) || b.priority - a.priority) : [];
+    const focus = hoverId ?? selectedId;
+    this.focusLinks.length = 0;
     const alpha = this.stars.geometry.getAttribute("aAlpha") as import("three").BufferAttribute;
     const mark = this.stars.geometry.getAttribute("aMark") as import("three").BufferAttribute;
     this.model.nodes.forEach((s, i) => {
@@ -510,7 +542,8 @@ class StarView {
     const lineAlpha = this.lines.geometry.getAttribute("aAlpha") as import("three").BufferAttribute;
     this.model.links.forEach((link, i) => {
       const s = link.source.id, t = link.target.id;
-      let a = 0.13 + link.strength * 0.2;
+      if (s === focus || t === focus) this.focusLinks.push(i);
+      let a = link.source.island === link.target.island ? 0.22 + link.strength * 0.25 : 0.13;
       if (matches && !(matches.has(s) && matches.has(t))) a = 0.025;
       else if (this.emphasis && !this.emphasis.has(s) && !this.emphasis.has(t)) a *= 0.45;
       else if (hoverId) a = s === hoverId || t === hoverId ? 0.65 : 0.04;
@@ -544,7 +577,8 @@ class StarView {
     for (const s of this.model.nodes) radius = Math.max(radius, Math.hypot(s.x - cx, s.y - cy, this.zOf(s)) + s.r);
     const free = Math.max(1, this.w - Math.min(this.insetLeft, this.w * 0.6)) / Math.max(1, this.h);
     const vertical = (FOV * Math.PI) / 360, horizontal = Math.atan(Math.tan(vertical) * free);
-    return { target: [cx, -cy, 0], distance: (radius / Math.sin(Math.min(vertical, horizontal))) * 0.92 };
+    const padding = this.w < 640 ? 1.13 : 1;
+    return { target: [cx, -cy, 0], distance: (radius / Math.sin(Math.min(vertical, horizontal))) * padding };
   }
 
   frame(animate: boolean) { this.moveTo({ ...this.framing(), yaw: 0, pitch: -0.32 }, animate); }
@@ -664,7 +698,7 @@ class StarView {
     }
     this.renderer.render(this.scene, this.camera);
     this.project();
-    this.labelsDrawn = this.showLabels ? this.drawLabels() : this.clearLabels();
+    this.labelsDrawn = this.drawOverlay();
     this.onFrame();
   }
 
@@ -680,7 +714,8 @@ class StarView {
       const behind = v.z > 1;
       this.screen[i * 3] = behind ? -1e5 : (v.x * 0.5 + 0.5) * this.w;
       this.screen[i * 3 + 1] = behind ? -1e5 : (-v.y * 0.5 + 0.5) * this.h;
-      this.screen[i * 3 + 2] = Math.max(6, (s.r * scale) / Math.max(depth, 1));
+      const radius = (s.r * scale) / Math.max(depth, 1);
+      this.screen[i * 3 + 2] = s.iris ? Math.max(16, Math.min(45, radius * 1.78)) : Math.max(6, radius);
     });
   }
 
@@ -701,42 +736,67 @@ class StarView {
     return best;
   }
 
-  private clearLabels() {
-    this.labelCtx.setTransform(1, 0, 0, 1, 0, 0);
-    this.labelCtx.clearRect(0, 0, this.labels.width, this.labels.height);
-    return 0;
-  }
-
-  private drawLabels(): number {
+  private drawOverlay(): number {
     const ctx = this.labelCtx;
-    this.clearLabels();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    const forced = (s: SimNode) => s.id === this.hover?.id || s.id === this.selectedId || isSun(s) || !!this.matches?.has(s.id);
-    const order = this.model.nodes.map((s, i) => [s, i] as const)
-      .filter(([s, i]) => forced(s) || s.node.kind === "project" || this.screen[i * 3 + 2] > 9)
-      .sort((a, b) => Number(forced(b[0])) - Number(forced(a[0])) || b[0].priority - a[0].priority);
+    ctx.clearRect(0, 0, this.w, this.h);
+    const fade = this.uniforms.uFade.value;
+    if (this.model.nodes.length <= 800) drawIslands(ctx, this.model.islands, fade, this.screen);
+    const iris = this.model.iris;
+    if (iris && this.eye?.naturalWidth && this.rings) {
+      const i = iris.index! * 3;
+      const r = this.screen[i + 2];
+      ctx.save();
+      ctx.translate(this.screen[i], this.screen[i + 1]);
+      ctx.scale(r, r);
+      const dim = this.matches ? !this.matches.has(iris.id) : this.hover && this.hover !== iris && !this.model.adjacency.get(iris.id)?.has(this.hover.id);
+      ctx.globalAlpha = fade * (dim ? 0.35 : 1);
+      drawEye(ctx, this.rings, this.eye, this.uniforms.uTime.value, this.reduced ? 0 : this.gazeX, this.reduced ? 0 : this.gazeY);
+      ctx.restore();
+    }
+    if (!this.showLabels) return 0;
+    const near = this.hover && this.model.adjacency.get(this.hover.id);
     const placed: Array<[number, number, number, number]> = [];
+    if (iris) {
+      const i = iris.index! * 3;
+      const x = this.screen[i], y = this.screen[i + 1], r = this.screen[i + 2] * 1.92;
+      placed.push([x - r, y - r, x + r, y + r]);
+    }
+    const budget = Math.min(80, Math.max(6, Math.floor(this.w * this.h / 40000)));
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.lineJoin = "round";
     ctx.lineWidth = 3;
     ctx.strokeStyle = "rgba(3, 6, 16, 0.85)";
     let count = 0;
-    for (const [s, i] of order) {
+    for (const s of this.labelOrder) {
       if (count >= 80) break;
-      const x = this.screen[i * 3], y = this.screen[i * 3 + 1] + this.screen[i * 3 + 2] * 0.9 + 2;
-      if (x < -100 || x > this.w + 100 || y < -20 || y > this.h + 20) continue;
-      const strong = s.node.kind === "project" || isSun(s);
-      ctx.font = `${strong || s.id === this.selectedId ? 600 : 400} ${strong ? 12 : 10.5}px ${this.font}`;
-      const text = shortLabel(s.node.label);
+      const i = s.index!;
+      const forced = this.forcedLabel(s);
+      if (!forced && this.screen[i * 3 + 2] <= 9 && (s.node.kind !== "project" || (count >= budget && !near?.has(s.id)))) continue;
+      const sx = this.screen[i * 3];
+      const offset = s.iris ? 2.05 : prominent(s) ? 2.35 : 1.05;
+      const y = this.screen[i * 3 + 1] + this.screen[i * 3 + 2] * offset + 4;
+      if (sx < 0 || sx > this.w || y < -20 || y > this.h) continue;
+      const strong = s.node.kind === "project" || prominent(s);
+      ctx.font = `${strong || s.id === this.selectedId ? 600 : 400} ${prominent(s) ? 13 : strong ? 12 : 11}px ${this.font}`;
+      const text = shortLabel(s.node.label, this.w < 640 ? 15 : 28);
       const tw = ctx.measureText(text).width;
-      const rect: [number, number, number, number] = [x - tw / 2 - 3, y, x + tw / 2 + 3, y + 15];
-      if (!forced(s) && placed.some((r) => r[0] < rect[2] && r[2] > rect[0] && r[1] < rect[3] && r[3] > rect[1])) continue;
+      const x = Math.max(tw / 2 + 8, Math.min(this.w - tw / 2 - 8, sx));
+      const rect: [number, number, number, number] = [x - tw / 2 - 7, y - 5, x + tw / 2 + 7, y + 18];
+      if (!s.iris && placed.some((r) => r[0] < rect[2] && r[2] > rect[0] && r[1] < rect[3] && r[3] > rect[1])
+        && !s.node.hub && s !== this.hover && s.id !== this.selectedId) continue;
       placed.push(rect);
-      const dim = this.matches ? (this.matches.has(s.id) ? 1 : 0.3) : this.hover && !forced(s) && !this.model.adjacency.get(this.hover.id)?.has(s.id) ? 0.35 : 1;
+      const dim = this.matches ? (this.matches.has(s.id) ? 1 : 0.3) : this.hover && !forced && !near?.has(s.id) ? 0.35 : 1;
       ctx.globalAlpha = dim * (this.uniforms.uFade.value);
       ctx.fillStyle = s.id === this.selectedId ? "#ffffff" : strong ? "rgba(236, 246, 255, 0.95)" : "rgba(200, 225, 250, 0.82)";
-      ctx.strokeText(text, x, y);
+      if (prominent(s)) {
+        ctx.fillStyle = "rgba(4, 12, 27, 0.82)";
+        ctx.beginPath();
+        ctx.roundRect(x - tw / 2 - 6, y - 4, tw + 12, 21, 6);
+        ctx.fill();
+        ctx.fillStyle = "#f4f9ff";
+      } else ctx.strokeText(text, x, y);
       ctx.fillText(text, x, y);
       count += 1;
     }
@@ -746,8 +806,8 @@ class StarView {
 }
 
 export function StarCanvas({
-  nodes, edges, showLabels, showEdges, forces, selectedId, matches, emphasis, insetBottom, insetLeft, onSelect, onOpen, onUnavailable, ref,
-}: GraphViewProps & { onUnavailable: (reason: string) => void }) {
+  nodes, edges, layout, reduced, showLabels, showEdges, forces, selectedId, matches, emphasis, insetBottom, insetLeft, onSelect, onOpen, onUnavailable, ref,
+}: GraphViewProps & { reduced: boolean; onUnavailable: (reason: string) => void }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<StarView | null>(null);
   const tooltip = useRef<TooltipHandle>(null);
@@ -783,8 +843,6 @@ export function StarCanvas({
       (container as HTMLElement & { graphDebug?: GraphDebug }).graphDebug = debug;
       container.dataset.renderer = view.renderer2;
       container.dataset.frameRateLimit = String(view.frameRate);
-      // Reduced motion: a still star field, drawn only when something changes.
-      container.dataset.motion = view.reduced ? "reduced" : "full";
       view.onFrame = () => {
         debug.labels = view.labelsDrawn;
         container.dataset.ready = view.settled ? "true" : "settling";
@@ -840,7 +898,11 @@ export function StarCanvas({
           if (press.moved) { view.rotateBy(p.x - prev.x, p.y - prev.y); view.touch(); }
           return;
         }
-        if (e.pointerType === "mouse" || e.pointerType === "pen") setHover(view.nodeAt(p.x, p.y), p.x, p.y);
+        if (e.pointerType === "mouse" || e.pointerType === "pen") {
+          view.gazeX = p.x / container.clientWidth * 2 - 1;
+          view.gazeY = p.y / container.clientHeight * 2 - 1;
+          setHover(view.nodeAt(p.x, p.y), p.x, p.y);
+        }
       };
       const onUp = (e: PointerEvent) => {
         pointers.delete(e.pointerId);
@@ -885,19 +947,22 @@ export function StarCanvas({
     return () => { cancelled = true; release?.(); };
   }, []);
 
-  useEffect(() => { if (ready) viewRef.current?.setData(nodes, edges); }, [ready, nodes, edges]);
+  useEffect(() => { if (ready) viewRef.current?.setData(nodes, edges, layout); }, [layout, ready, nodes, edges]);
   useEffect(() => { if (ready) viewRef.current?.setForces(forces); }, [ready, forces]);
   useEffect(() => {
     const view = viewRef.current;
     if (!ready || !view) return;
-    Object.assign(view, { showLabels, showEdges, selectedId, matches, insetBottom, insetLeft });
+    const reframe = view.insetLeft !== insetLeft && view.settled;
+    Object.assign(view, { reduced, showLabels, showEdges, selectedId, matches, insetBottom, insetLeft });
+    if (reframe) view.frame(true);
     view.syncStates();
-  }, [ready, showLabels, showEdges, selectedId, matches, insetBottom, insetLeft]);
+  }, [ready, reduced, showLabels, showEdges, selectedId, matches, insetBottom, insetLeft]);
   useEffect(() => { if (ready) viewRef.current?.setEmphasis(emphasis); }, [ready, emphasis, nodes]);
 
   return (
-    <div className="absolute inset-0 overflow-hidden bg-[radial-gradient(ellipse_at_50%_42%,#10213f_0%,#081022_45%,#03060f_100%)]">
-      <div ref={containerRef} className="absolute inset-0" data-graph-view="stars" />
+    <div className="absolute inset-0 overflow-hidden bg-[#030815]"
+      style={{ backgroundImage: "radial-gradient(ellipse at 68% 43%, #46359955, transparent 37%), radial-gradient(ellipse at 32% 51%, #12487077, transparent 42%), radial-gradient(ellipse at center, #0d1a35, transparent 72%)" }}>
+      <div ref={containerRef} className="absolute inset-0" data-motion={reduced ? "reduced" : "full"} data-design={layout.design} data-graph-view="stars" />
       {!ready && <span className="sr-only" role="status">Loading the star view…</span>}
       <GraphTooltip ref={tooltip} />
     </div>

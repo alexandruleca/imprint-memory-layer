@@ -3,7 +3,7 @@ test.use({ launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake
 
 async function prepare(page: Page, options: { conversation?: object | null; ready?: object } = {}) {
   const controls: { type?: string; id?: number; text?: string; audio?: string; samples?: number; of?: number; overlap?: boolean }[] = [];
-  const state = { sockets: 0, closed: 0, sessions: 0, conversation: options.conversation ?? null };
+  const state = { sockets: 0, closed: 0, sessions: 0, warmed: 0, conversation: options.conversation ?? null };
   let socket: WebSocketRoute;
   // Headless Chromium's fake-device enumeration can stall other requests under
   // parallel load; tests that care about devices list their own (audioDevices).
@@ -12,6 +12,7 @@ async function prepare(page: Page, options: { conversation?: object | null; read
     const url = route.request().url();
     if (url.endsWith('/voice/status')) return route.fulfill({ json: { installed: true, configured: true, supported: true, chat_provider: 'local', workspace: 'default' } });
     if (url.endsWith('/voice/sessions')) { state.sessions++; return route.fulfill({ json: { token: 'fixture-capability', workspace: 'default' } }); }
+    if (url.endsWith('/voice/warm')) { state.warmed++; return route.fulfill({ json: { ok: true } }); }
     if (url.endsWith('/voice/conversation')) return route.fulfill({ json: { conversation: state.conversation } });
     if (url.endsWith('/workspaces')) return route.fulfill({ json: { active: 'default', known: ['default'] } });
     return route.fulfill({ json: { ok: true, version: 'test', jobs: [], requests: [] } });
@@ -354,6 +355,43 @@ test('Voice says plainly when it summarizes and when it looks back in the conver
   await expect(page.getByText('Searching earlier in this conversation for “billing port”')).toBeVisible();
   server.send({ type: 'tool', id: 1, name: 'search' });
   await expect(page.getByText('Checking memory · search')).toBeVisible();
+});
+
+for (const path of ['/voice/', '/companion/']) {
+  test(`opening ${path} wakes the chat model before any conversation starts`, async ({ page }) => {
+    const server = await prepare(page);
+    await page.goto(path);
+    await expect.poll(() => server.state.warmed).toBe(1);
+    expect(server.state.sessions).toBe(0);
+  });
+}
+
+test('a stopped reply is never said to have been answered by another model', async ({ page }) => {
+  const server = await prepare(page);
+  await page.goto('/voice/');
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await page.getByRole('textbox', { name: 'Type a question' }).fill('Hello');
+  await page.getByRole('button', { name: 'Send question' }).click();
+  await expect.poll(() => server.controls.some(c => c.type === 'turn')).toBe(true);
+  await page.getByRole('button', { name: 'Stop reply' }).click();
+  await expect(page.locator('.voice-turn')).toContainText('Stopped');
+  server.send({ type: 'note', id: 1, text: 'Home server was asleep, so the model on this computer answered.' });
+  server.send({ type: 'state', id: 1, state: 'thinking' });
+  await expect(page.getByText('the model on this computer answered')).toHaveCount(0);
+});
+
+test('Voice says which model stood in for the chosen one', async ({ page }) => {
+  const server = await prepare(page);
+  await page.goto('/voice/');
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await page.getByRole('textbox', { name: 'Type a question' }).fill('Hello');
+  await page.getByRole('button', { name: 'Send question' }).click();
+  await expect.poll(() => server.controls.some(c => c.type === 'turn')).toBe(true);
+  server.send({ type: 'note', id: 1, text: 'Home server was asleep and is waking up, so the model on this computer answered.' });
+  server.send({ type: 'text', id: 1, text: 'Hello there.' });
+  server.send({ type: 'done', id: 1 });
+  await expect(page.getByText('Hello there.')).toBeVisible();
+  await expect(page.getByRole('note').filter({ hasText: 'Home server was asleep and is waking up, so the model on this computer answered.' })).toBeVisible();
 });
 
 test('first-time chat setup shows real download progress in Voice and ignores late progress after Stop reply', async ({ page }) => {

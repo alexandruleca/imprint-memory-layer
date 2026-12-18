@@ -7,7 +7,7 @@ const http = require('node:http');
 const { execFile } = require('node:child_process');
 const { dashboardURL, withDashboardSecret, hasDashboardSecret, sameOrigin, externalURL } = require('./navigation');
 const { DesktopService } = require('./service');
-const { voicePage, listenerPage, audioPermission, displayCapturePermission, clipboardWritePermission, fullscreenPermission,
+const { voicePage, microphonePage, listenerPage, audioPermission, displayCapturePermission, clipboardWritePermission, fullscreenPermission,
   macMicrophoneConsent, requestMicrophoneAccess, microphoneSettingsURL, systemAudioStreams } = require('./voice-permissions');
 const { SHORTCUT, fitBounds, fitLauncher, point, dragBounds, clientPoint, trayImage, dockCompanion, orbSide, haloLayout } = require('./companion');
 const { desktopRuntime } = require('./runtime');
@@ -1217,10 +1217,10 @@ ipcMain.on('win-close', event => {
   if (appWindow(event)) closeWindow(BrowserWindow.fromWebContents(event.sender));
 });
 
-function trustedVoiceSender(event) {
+function trustedVoiceSender(event, page = voicePage) {
   return [win, companionWin].some(window => window?.webContents === event.sender)
     && (!event.senderFrame || event.senderFrame === event.sender.mainFrame)
-    && voicePage(event.sender.getURL(), UI_ORIGIN);
+    && page(event.sender.getURL(), UI_ORIGIN);
 }
 function trustedDashboardSender(event) {
   return win?.webContents === event.sender
@@ -1266,16 +1266,17 @@ ipcMain.on('reminder-notify', (event, value) => {
   note.show();
 });
 // Enable microphone asks the OS first (ADR 0069). Consent can take as long as the
-// user leaves the dialog open, so the sender is checked again afterwards.
+// user leaves the dialog open, so the sender is checked again afterwards. "page"
+// is this app's own refusal, which no OS setting lifts.
 ipcMain.handle('voice-microphone-access', async event => {
-  const trusted = () => trustedVoiceSender(event) || trustedWakeListener(event);
-  if (!trusted()) return { status: 'denied' };
+  const trusted = () => trustedVoiceSender(event, microphonePage) || trustedWakeListener(event);
+  if (!trusted()) return { status: 'page' };
   const result = await requestMicrophoneAccess(process.platform, systemPreferences);
-  return trusted() ? result : { status: 'denied' };
+  return trusted() ? result : { status: 'page' };
 });
 ipcMain.handle('voice-microphone-settings', async event => {
   const url = microphoneSettingsURL(process.platform);
-  if (!trustedVoiceSender(event) || !url) return false;
+  if (!trustedVoiceSender(event, microphonePage) || !url) return false;
   try { await shell.openExternal(url); return true; } catch { return false; }
 });
 function companionState() {

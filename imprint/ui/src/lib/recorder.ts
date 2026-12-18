@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { sendRecordingAudio, startRecording, stopRecording, type Recording } from "./api";
+import { microphoneSettingsHelp } from "./voice-client";
 
 /** Records a meeting (ADR 0131): this computer's microphone on the left
  * channel and, when asked, its audio output on the right, as Opus in WebM.
@@ -18,12 +19,14 @@ export type RecorderState = {
   /** The computer's audio is in the recording. */
   others: boolean;
   error: string;
+  /** The system refused the microphone, and its settings can allow it. */
+  settings: boolean;
   /** Bumped when a recording stops, so lists refetch. */
   stopped: number;
 };
 
 const PIECE_MS = 5000;
-let state: RecorderState = { phase: "idle", recording: null, startedAt: 0, others: false, error: "", stopped: 0 };
+let state: RecorderState = { phase: "idle", recording: null, startedAt: 0, others: false, error: "", settings: false, stopped: 0 };
 const listeners = new Set<() => void>();
 let live: {
   streams: MediaStream[]; context: AudioContext; recorder: MediaRecorder; analysers: AnalyserNode[];
@@ -90,8 +93,9 @@ function release() {
 
 export async function startMeeting(options: { title: string; project: string; workspace?: string; others: boolean; inputDevice: string }) {
   if (state.phase !== "idle") return;
-  set({ phase: "starting", error: "" });
+  set({ phase: "starting", error: "", settings: false });
   const streams: MediaStream[] = [];
+  let opening = false;
   try {
     // In Chrome, open the share picker while Start still has user activation.
     let computer: MediaStream | null = null;
@@ -100,9 +104,11 @@ export async function startMeeting(options: { title: string; project: string; wo
       if (computer) streams.push(computer);
     }
     const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    opening = true;
     const microphone = await navigator.mediaDevices.getUserMedia({
       audio: options.inputDevice ? { ...audio, deviceId: { ideal: options.inputDevice } } : audio, video: false,
     });
+    opening = false;
     streams.push(microphone);
     if (options.others && window.electronAPI) {
       computer = await computerAudio();
@@ -148,7 +154,7 @@ export async function startMeeting(options: { title: string; project: string; wo
     const message = e instanceof Error ? e.message : String(e);
     set({ phase: "idle", recording: null, error: e instanceof DOMException && e.name === "NotAllowedError"
       ? "The microphone or the computer's audio was not allowed. Allow it, or record without the computer's audio."
-      : message });
+      : message, settings: opening && microphoneSettingsHelp("device", e, window.electronAPI?.platform) });
   }
 }
 

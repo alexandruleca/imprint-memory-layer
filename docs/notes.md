@@ -47,6 +47,7 @@ Use the desktop app or open the dashboard with `istaryo ui open`.
    The dashboard reports progress from the bytes received.
    Once it says the model is ready, start dictation again.
 2. Allow microphone access when asked.
+   If the system refuses it, choose **Open microphone settings**, [allow it there](live-voice.md#microphone-permissions-and-recovery) and start again.
    Dictation uses the input chosen in Voice settings.
    Stop an active recording or Echo conversation first.
 3. Speak in Romanian or English.

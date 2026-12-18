@@ -75,6 +75,13 @@ def _extract_transcript_text(path: Path, max_tokens: int) -> str:
     return "\n\n".join(kept)
 
 
+def _local_ready() -> bool:
+    """Whether the model on this computer can write a recap without a download."""
+    from .tagger import _resolve_tagger_model_path
+    path, error = _resolve_tagger_model_path()
+    return not error and path is not None and path.exists()
+
+
 def _call_summarizer_llm(full_input: str) -> str:
     """Call the configured summarizer provider. Returns raw text (expected JSON).
 
@@ -85,6 +92,27 @@ def _call_summarizer_llm(full_input: str) -> str:
     provider = config_schema.resolve("summarizer.provider")[0] or "local"
     model = config_schema.resolve("summarizer.model")[0] or "qwen3.5:4b"
     base_url = config_schema.resolve("summarizer.base_url")[0]
+
+    if provider == "connection":
+        from . import connections
+        if problem := connections.missing("recaps"):
+            raise RuntimeError(problem)
+        found = connections.chosen("recaps")
+        stand_in = config_schema.resolve("summarizer.fallback")[0] and _local_ready()
+        try:
+            # Long enough for a server that must load its model first.
+            client = connections.client(found).with_options(timeout=connections.patience(connections.WAKE_TIMEOUT))
+            # Streamed, so that the limit is on silence and not on a slow server's whole recap. A thinking
+            # model spends part of its reply on reasoning, so it gets the connection's own allowance.
+            with connections.complete(client, model=found.model, max_tokens=max(1500, found.max_tokens), stream=True,
+                                      messages=[{"role": "user", "content": full_input}]) as stream:
+                return "".join(chunk.choices[0].delta.content or "" for chunk in stream if chunk.choices)
+        except Exception as error:
+            if not (stand_in and connections.unavailable(error)):
+                raise RuntimeError(connections.explain(found, error)) from error
+            print(f"istaryo summarizer: {connections.explain(found, error)}, so the model on this computer writes this recap.",
+                  file=sys.stderr)
+            provider = "local"
 
     if provider == "local":
         from .tagger import _load_tagger_model

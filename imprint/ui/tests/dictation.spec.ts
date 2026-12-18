@@ -119,6 +119,47 @@ test('a missing model asks before downloading, then reports actual progress', as
   expect(state.actions).toEqual(['start', 'install']);
 });
 
+// The desktop app's OS consent check (ADR 0069) and its way out, as in Echo.
+for (const platform of ['darwin', 'win32', 'linux']) {
+  test(`${platform}: a refused microphone offers the system's settings, and a retry listens`, async ({ page }) => {
+    await prepare(page, []);
+    await page.addInitScript(platform => {
+      let attempts = 0;
+      Object.assign(window, { settingsOpened: 0 });
+      window.electronAPI = { isElectron: true, platform, close() {}, quit() {}, minimize() {}, maximize() {},
+        openCompanion() {}, closeCompanion() {}, pinCompanion() {},
+        requestMicrophoneAccess: async () => ({ status: ++attempts === 1 ? 'denied' : platform === 'linux' ? 'unmanaged' : 'granted' }),
+        openMicrophoneSettings: async () => { (window as unknown as { settingsOpened: number }).settingsOpened++; return true; } };
+    }, platform);
+    await openNotes(page, new NotesApi());
+    const settings = page.getByRole('button', { name: 'Open microphone settings' });
+    await expect(settings).toHaveCount(0);
+    await start(page).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Microphone permission denied' })).toBeVisible();
+    if (platform === 'linux') await expect(settings).toHaveCount(0);
+    else {
+      await settings.click();
+      expect(await page.evaluate(() => (window as unknown as { settingsOpened: number }).settingsOpened)).toBe(1);
+    }
+    await start(page).click();
+    await expect(stop(page)).toBeVisible();
+    await expect(settings).toHaveCount(0);
+  });
+}
+
+test('a page the desktop app itself refuses does not blame the system', async ({ page }) => {
+  await prepare(page, []);
+  await page.addInitScript(() => {
+    window.electronAPI = { isElectron: true, platform: 'win32', close() {}, quit() {}, minimize() {}, maximize() {},
+      openCompanion() {}, closeCompanion() {}, pinCompanion() {}, requestMicrophoneAccess: async () => ({ status: 'page' }) };
+  });
+  await openNotes(page, new NotesApi());
+  await start(page).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Istaryo itself blocked the microphone on this page' })).toBeVisible();
+  await expect(page.getByText('Windows Settings')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open microphone settings' })).toHaveCount(0);
+});
+
 test('the Notes microphone fits between the tools on a phone and closes when the editor leaves', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await prepare(page, []);

@@ -14,9 +14,12 @@ The dashboard's **Voice** page supplies a real modeled 3D anime head, streamed l
 audio, typed or microphone questions, transient transcripts and two reasoning
 routes:
 
-- **Same local model as Chat** (default): LFM recognizes speech by default. Istaryo's
-  existing local chat model reasons using its existing read tools; the selected
-  speech backend synthesizes phrases as chat text arrives. Remote chat providers are rejected for this route.
+- **Same model as Chat** (default): LFM recognizes speech by default. The model
+  that answers in Chat reasons using its existing read tools; the selected
+  speech backend synthesizes phrases as chat text arrives.
+  That model is the local one unless you chose a [model connection](configuration.md#model-connections) or a company's model for Chat.
+  Your words then go there as text, with the parts of your memory used to answer; hearing and speech stay on this computer ([ADR 0502](adr/0502-the-person-adds-model-connections-with-their-own-address-and-key.md)).
+  Opening Echo wakes a server that sleeps when idle, and until it is ready the local model answers and says so ([when a connection is away](configuration.md#when-a-connection-is-away)).
 - **Small voice model · LFM 1.5B**: After speech recognition, Istaryo retrieves
   compact evidence using the actual MCP search implementation, and LFM generates
   interleaved text and audio. Retrieval is fixed by Istaryo; the audio model does
@@ -70,7 +73,7 @@ This can take a few minutes. A top-bar indicator links back to setup while you
 continue using other dashboard pages. Completion enables **Start conversation**;
 it never opens the microphone or starts a conversation automatically.
 
-The **Same local model as Chat** route may download the configured chat model
+With the local model, the **Same model as Chat** route may download the configured chat model
 on your first question. Voice shows its real download bytes and loading stages
 rather than a generic thinking state. This setup has a separate 30-minute
 budget; normal reply generation times out after two minutes without progress.
@@ -130,7 +133,7 @@ Echo's own `voice.stt_backend` setting and the wake listener stay unchanged.
 ## Use Supertonic 3 for speech output
 
 LFM is the default speech backend.
-Supertonic 3 is an opt-in CPU voice for **Same local model as Chat** and supports English and Romanian output.
+Supertonic 3 is an opt-in CPU voice for **Same model as Chat** and supports English and Romanian output.
 Echo still needs the normal LFM runtime for default microphone recognition and the **Small voice model** route.
 The Supertonic process receives only the phrase to speak, the look's preset voice and the language hint.
 Once installed, speech runs offline and uses Echo's existing playback, avatar effect and stop controls.
@@ -269,6 +272,10 @@ show generic names before then. Choosing the speaker needs Chromium's Web Audio
 output selection, which the desktop app has; a browser without it shows no
 Speaker list.
 
+[Dictation](notes.md#dictating) and [Recordings](audio-ingestion.md) ask for the
+microphone the same way. **Open microphone settings** appears beside the message
+wherever macOS or Windows refuses it.
+
 - **macOS:** the first microphone action should show the system prompt.
   Affected `.pkg` installations (including observed v0.25.0) instead crash before
   consent because the enclosing app lacks microphone purpose text. Reinstalling
@@ -291,7 +298,8 @@ Speaker list.
 
 A missing microphone, a device another app holds and audio processing that fails
 to load each get their own message, with the browser's error name, and only a
-refusal mentions permission. The message stays in Voice and the floating
+refusal mentions permission. A page the desktop app itself keeps from the
+microphone says so, and does not send you to the system settings. The message stays in Voice and the floating
 companion until the next attempt, and typing keeps working.
 [ADR 0069](adr/0069-echo-opens-the-microphone-only-on-the-users-intent.md)
 records these choices.
@@ -693,11 +701,11 @@ voice releases the worker; API shutdown also stops it. A private lifetime pipe
 also stops the worker on abrupt API death, including Windows termination where
 Python cleanup cannot run. Hidden Windows startup works with either Selector or
 Proactor event loops. Electron permissions allow
-only audio on the current owned Voice/companion main frame, denying camera and
+only audio on the main frame of the current owned Voice, companion, Recordings,
+Notes or Chat page (`ui-electron/voice-permissions.js`), denying camera and
 other permission requests except the dashboard's existing same-origin clipboard
 text writes; clipboard reads remain denied. **Enable microphone** asks the main
-process for OS consent first, over IPC that only those same Voice and companion
-main frames may use; the main process checks the sender again after the user
+process for OS consent first, over IPC that only those same main frames may use; the main process checks the sender again after the user
 answers. macOS asks only when consent is not determined and honors denied or
 restricted status; Windows reports its desktop privacy setting. The only other
 desktop IPC opens the fixed macOS or Windows microphone settings page. The app's

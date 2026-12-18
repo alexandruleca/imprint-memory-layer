@@ -159,7 +159,32 @@ def llama_binding():
     module = types.ModuleType('llama_cpp')
     module.llama_vocab_is_eog = lambda vocab, token: token == EOG
     module.LlamaGrammar = types.SimpleNamespace(from_json_schema=lambda schema, verbose: ('grammar', json.loads(schema)))
-    return patch.dict(sys.modules, {'llama_cpp': module})
+    return _Module('llama_cpp', module)
+
+
+class _Module:
+    """``sys.modules`` with one module replaced. ``patch.dict`` would also drop
+    every module first imported meanwhile, and leave two copies of ``httpcore``,
+    whose errors then no longer match the ones httpx looks for."""
+    def __init__(self, name, module):
+        self.name, self.module = name, module
+
+    def start(self):
+        self.before = sys.modules.get(self.name)
+        sys.modules[self.name] = self.module
+        return self
+
+    def stop(self):
+        if self.before is None:
+            sys.modules.pop(self.name, None)
+        else:
+            sys.modules[self.name] = self.before
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *_):
+        self.stop()
 
 
 class LocalModel:
@@ -421,7 +446,7 @@ class RemoteProtocolTests(ChatCase):
                 [text_chunk('The sources establish the project history.')], tools=tool('search', search))
         self.assertEqual(search.call_count, 2)
         self.assertEqual(len(requests), 3)
-        self.assertIsNone(requests[-1]['tools'])
+        self.assertIsNone(requests[-1].get('tools'))
         final = requests[-1]['messages']
         self.assertIn('# Write the answer', final[0]['content'])
         self.assertEqual(final[-1]['role'], 'user')
@@ -533,7 +558,7 @@ class RemoteProtocolTests(ChatCase):
             events, requests = self._reply([call_chunk(0, 'status', '{}', id='a')],
                 [text_chunk('The evidence supports this overview.')], tools=tool('status', Mock(return_value='source notes')))
         self.assertEqual(len(requests), 2)
-        self.assertIsNone(requests[-1]['tools'])
+        self.assertIsNone(requests[-1].get('tools'))
         self.assertNotIn('error', [event['type'] for event in events])
         self.assertTrue(any('context is full' in event.get('text', '') for event in events))
 
@@ -582,7 +607,7 @@ class RemoteProtocolTests(ChatCase):
                 tools={**tool('status', Mock(side_effect=slow_read)), **tool('store', write)})
         write.assert_not_called()
         self.assertEqual(len(requests), 2)
-        self.assertIsNone(requests[-1]['tools'])
+        self.assertIsNone(requests[-1].get('tools'))
         self.assertTrue(any('was not executed' in event.get('result', '') for event in events))
         self.assertIn('architecture.md', str(requests[-1]['messages']))
         self.assertTrue(any('time budget is complete' in event.get('text', '') for event in events))
@@ -595,7 +620,7 @@ class RemoteProtocolTests(ChatCase):
                 tools=tool('search', Mock(side_effect=['Evidence source alpha', 'Evidence source beta',
                                                        'Evidence source alpha', 'Evidence source beta', 'Evidence source alpha'])))
         self.assertEqual(len(requests), 6)
-        self.assertIsNone(requests[-1]['tools'])
+        self.assertIsNone(requests[-1].get('tools'))
         self.assertTrue(any('no longer adding new evidence' in event.get('text', '') for event in events))
 
     def test_different_tool_errors_do_not_keep_research_running(self):
@@ -605,7 +630,7 @@ class RemoteProtocolTests(ChatCase):
                 [call_chunk(0, 'file_chunks', '{}', id='b')],
                 [text_chunk('I could not retrieve enough evidence to answer.')])
         self.assertEqual(len(requests), 3)
-        self.assertIsNone(requests[-1]['tools'])
+        self.assertIsNone(requests[-1].get('tools'))
         self.assertNotIn('error', [event['type'] for event in events])
 
 

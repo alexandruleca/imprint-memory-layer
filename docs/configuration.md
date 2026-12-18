@@ -90,6 +90,44 @@ Every Istaryo process reads the token when it downloads, so a token saved in the
 `huggingface.token` is a **secret** setting. `istaryo config`, `istaryo config get`/`set`, `istaryo status` and `GET /api/config` show only `****` plus its last four characters, and only for tokens of 12 characters or more. The raw value is stored only in `data/config.json`. Istaryo writes that file through a temporary file created with owner-only permissions (`0600` on macOS/Linux). On Windows it inherits the per-user install directory's ACL. Uninstalling without keeping data deletes it. See [ADR 0033](adr/0033-stored-secret-settings.md).
 `share.token`, the share token a relay's operator gives you for [Public links](artifacts.md#public-links), is a secret setting in the same way.
 
+## Model connections
+
+Chat, Echo and session recaps can use a model that runs somewhere else: your own server, OpenRouter, Anthropic, OpenAI or Google Gemini.
+Add it in **Settings → Model connections**, in either dashboard.
+
+1. Choose where the model runs and give the connection a name.
+2. For a server, enter its address. It must speak the OpenAI-style API, as vLLM, Ollama, LM Studio, llama.cpp and most others do, and usually ends in `/v1`.
+3. Enter the key, if it asks for one.
+4. Press **Test**. It checks the address and key and lists the models to pick from.
+5. Press **Add connection**. Unless you untick it, Chat and Echo answer with it from then on.
+
+**Where the assistant runs** and **What writes the recaps** then offer it beside this computer.
+
+- **Context** is how much of a conversation fits. Test fills it in from the server when it says, up to 131,072 tokens; raise it if you like, at the cost of slower answers in long chats.
+- **Longest reply** counts the thinking of models that think first. If answers stop midway, raise it.
+- **Keys** are kept in Windows Credential Manager or the macOS Keychain, and on Linux in `connection-keys.json` in the data directory, which only your user can read. If the keychain refuses a new key, it goes in that file too, with the data directory's own permissions on Windows. They are never shown again. If you change the server's address, enter the key again.
+- **A company's connection without a key** uses `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GOOGLE_API_KEY` from the environment, when set.
+
+### When a connection is away
+
+If the connection cannot be reached, is asleep, is overloaded or stays silent, the model on this computer answers instead, as long as it is already downloaded.
+The reply says so underneath.
+
+- It never goes to another service, and never from this computer to a connection.
+- A wrong key, an unknown model or a reached limit is shown as an error, so you can fix it.
+- While a server is silent, the reply says how long it has waited.
+- A server that says it is asleep starts loading at once, also when you open Echo, and answers a later question.
+- Session recaps wait up to five minutes for a sleeping server, then fall back.
+
+To turn it off, use **Answer here when the connection is away** in the simple Settings, or `chat.fallback` and `summarizer.fallback`.
+If your server loads its model on demand and needs longer than 30 seconds, raise `chat.fallback_after_sec`.
+[ADR 0503](adr/0503-the-model-on-this-computer-stands-in-for-a-connection-that-is-away.md) records the rules.
+
+### Where connections are kept
+
+The connections themselves are in `connections.json` in the data directory, without their keys.
+[ADR 0502](adr/0502-the-person-adds-model-connections-with-their-own-address-and-key.md) records the reasons.
+
 ## All Settings
 
 | Key | Default | Description |
@@ -174,7 +212,10 @@ Every Istaryo process reads the token when it downloads, so a token saved in the
 | `voice.tts_language` | `auto` | Supertonic pronunciation hint. Use `en` for English, `ro` for Romanian, or `auto` for language-agnostic generation. |
 | `voice.wake.idle_seconds` | `15` | Seconds a conversation that "Hey Echo" started waits for you after Echo's reply before it ends and Echo goes back where it was (5–120). Turning "Hey Echo" on or off is a choice in Echo's settings in the desktop app, kept on that device, not a setting. See [Echo voice](live-voice.md#hey-echo). |
 | `voice.save_conversations` | `true` | Save Echo's conversations in Chat history, as text on this device: your questions as Echo heard them and its answers. Audio is never saved. Turning it off stops saving the conversation in progress at once; turning it on saves the next one. Also in Companion settings. See [Echo voice](live-voice.md#saved-conversations). |
-| `chat.provider` | `local` | Chat provider: local / vllm / openai / ollama / gemini / anthropic |
+| `chat.provider` | `local` | Chat provider: local / connection / vllm / openai / ollama / gemini / anthropic. Echo's **Same model as Chat** route follows it |
+| `chat.connection` | — | The [model connection](#model-connections) Chat and Echo use while `chat.provider` is `connection`. Its model, context and longest reply replace `chat.model`, `chat.base_url`, `chat.n_ctx` and `chat.max_tokens` |
+| `chat.fallback` | `true` | Answer with the model on this computer while that connection [is away](#when-a-connection-is-away) |
+| `chat.fallback_after_sec` | `30` | Seconds your own server may stay silent before this computer answers (5–600), plus one for every 1,000 tokens it must read first |
 | `chat.model` | — | Model name for remote providers (default per provider) |
 | `chat.base_url` | — | Base URL override for OpenAI-compat providers |
 | `chat.local_model` | `default` | Local chat model: `default` (Qwen3.5 4B through `chat.model_repo`/`chat.model_file`/`chat.model_path`), `qwen3.5-35b-a3b` (pinned 22 GB MoE, offered with 32 GB of memory), or a custom GGUF: a path, `<owner>/<repo>/<file>.gguf` or a Hugging Face file URL ([ADR 0153](adr/0153-chat-offers-a-larger-qwen-moe-and-custom-models.md)) |
@@ -192,7 +233,9 @@ Every Istaryo process reads the token when it downloads, so a token saved in the
 | `chat.tool_format` | `auto` | Tool-call format of the local model: `auto` (detected from the GGUF's chat template), `qwen-xml`, `hermes`, `llama3`, `mistral`, or `none` (chat without tools). Remote providers ignore it. See [local helper models](local-models.md). |
 | **Session summarizer (opt-in, Stop hook)** | | |
 | `summarizer.enabled` | `false` | Summarize session messages using the same transcript reader as learning. Codex replies come from message payloads, excluding duplicate events, reasoning and tool results. |
-| `summarizer.provider` | `local` | Provider: local / ollama / vllm / anthropic / openai / gemini |
+| `summarizer.provider` | `local` | Provider: local / connection / ollama / vllm / anthropic / openai / gemini |
+| `summarizer.fallback` | `true` | Write the recap on this computer when that connection [cannot be reached](#when-a-connection-is-away) |
+| `summarizer.connection` | — | The [model connection](#model-connections) recaps use while `summarizer.provider` is `connection` |
 | `summarizer.model` | `qwen3.5:4b` | Model name for the chosen provider |
 | `summarizer.base_url` | — | API base URL override |
 | `summarizer.min_messages` | `5` | Skip sessions with fewer messages |

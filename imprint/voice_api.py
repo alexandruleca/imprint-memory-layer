@@ -22,7 +22,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 import httpx
 
-from . import config, config_schema, dashboard_auth, dictation, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
+from . import config, config_schema, connections, dashboard_auth, dictation, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
 from .http_security import from_another_site, local_host, local_origin, loopback_address
 from .voice_memory import INSTRUCTIONS, VoiceMemoryError, _json
 
@@ -237,6 +237,7 @@ def status():
     return {"configured": root is not None, "installed": bool(root and voice_runtime.installed(root)),
             "supported": voice_runtime.supported(),
             "busy": sessions.active, "chat_provider": config_schema.resolve("chat.provider")[0],
+            "chat_connection": found.name if (found := connections.chosen("chat")) is not None else None,
             "workspace": config.get_active_workspace(), "model": "LFM2.5-Audio · 1.5B", "language": "en"}
 
 
@@ -306,8 +307,14 @@ async def create_session(request: Request):
             raise ValueError()
     except (ValueError, AttributeError):
         raise HTTPException(400, "Invalid workspace, voice engine or chat") from None
-    if engine == "chat" and config_schema.resolve("chat.provider")[0] != "local":
-        raise HTTPException(409, "Select a local chat provider or use the small voice model")
+    if engine == "chat":
+        from . import chat as chat_model
+        # A company named by chat.provider, or a connection: whatever answers in Chat answers here.
+        if chat_model._is_remote_provider() and (problem := chat_model._remote_problem()):
+            raise HTTPException(409, f"{problem}, or use the small voice model")
+        # A question is likely soon, and a sleeping server takes minutes to load its model.
+        if (found := connections.chosen("chat")) is not None:
+            connections.warm(found)
     if voice_setup.setup.snapshot()["busy"]:
         raise HTTPException(409, "Echo setup is still running")
     if not status()["installed"] or not status()["supported"]:
@@ -592,7 +599,7 @@ def stored_chat(chat: str, workspace: str) -> tuple[dict | None, list[dict], dic
     session = chat_store.get_session(chat, workspace)
     if session is None:
         return None, [], None
-    history = [{key: message[key] for key in ("role", "content", "tool_name", "tool_args", "seq")
+    history = [{key: message[key] for key in ("role", "content", "tool_name", "tool_args", "seq", "note")
                 if message.get(key) is not None}
                for message in chat_store.get_messages(chat, workspace)]
     summary = chat_store.get_summary(chat, workspace)
@@ -601,15 +608,17 @@ def stored_chat(chat: str, workspace: str) -> tuple[dict | None, list[dict], dic
     return session, history, summary
 
 
-def exchanges(history: list[dict]) -> list[tuple[str, str]]:
-    """Each question with the answer that followed it; tool results are left out."""
-    pairs: list[list[str]] = []
+def exchanges(history: list[dict]) -> list[tuple[str, str, str]]:
+    """Each question with the answer that followed it and which model stood in
+    for that, if one did; tool results are left out."""
+    found: list[list[str]] = []
     for message in history:
         if message["role"] == "user":
-            pairs.append([message["content"], ""])
-        elif message["role"] == "assistant" and pairs:
-            pairs[-1][1] = f"{pairs[-1][1]}\n\n{message['content']}".strip()
-    return [(question, answer) for question, answer in pairs]
+            found.append([message["content"], "", ""])
+        elif message["role"] == "assistant" and found:
+            found[-1][1] = f"{found[-1][1]}\n\n{message['content']}".strip()
+            found[-1][2] = message.get("note") or found[-1][2]
+    return [(question, answer, note) for question, answer, note in found]
 
 
 class Turn:
@@ -628,15 +637,22 @@ class Turn:
         self.answer = ""
         self.detail = ""
         self.error = ""
+        self.note = ""  # which model stood in for the chosen one, and why
         self.away = False  # finished with no window attached
         self.loaded = False  # an exchange of the chat this conversation carries on (ADR 0146)
         self.kept = False  # its exchange is in the history
         # The question its reply asked the user, with the answer once given (ADR 0159).
         self.asking: dict | None = None
 
+    def reply(self, answer: str) -> dict:
+        """The answer as the history keeps it, with which model stood in, if one did."""
+        return {"role": "assistant", "content": answer[:3000], **({"note": self.note} if self.note else {})}
+
     def snapshot(self) -> dict:
         snapshot = {"id": self.id, "user": self.question, "answer": self.answer, "state": self.state,
                     "detail": self.detail, "error": self.error, "away": self.away}
+        if self.note:
+            snapshot["note"] = self.note
         if self.asking is not None:
             snapshot["question"] = self.asking  # with its answer once given (ADR 0159)
         return snapshot
@@ -711,8 +727,9 @@ class Conversation:
         self.history, self.summary = history[-HISTORY_LIMIT:], summary
         # Below zero, so they never take an id the window numbers its questions with.
         shown = exchanges(history)[-KEPT_TURNS:]
-        for index, (question, answer) in enumerate(shown):
+        for index, (question, answer, note) in enumerate(shown):
             turn = Turn(index - len(shown), {"text": question})
+            turn.note = note
             turn.answer, turn.state, turn.loaded, turn.kept = answer, "done", True, True
             self.turns[turn.id] = turn
 
@@ -771,7 +788,7 @@ class Conversation:
                 self.chat = chat_store.create_session(self.workspace, kind="voice")
             for entry in entries:
                 chat_store.append_message(self.chat, role=entry["role"], content=entry["content"],
-                                          tool_name=entry.get("tool_name"), tool_args=entry.get("tool_args"),
+                                          tool_name=entry.get("tool_name"), tool_args=entry.get("tool_args"), note=entry.get("note"),
                                           workspace=self.workspace)
             if chat_store.last_seq(self.chat, self.workspace) != self.history[-1]["seq"]:
                 # Chat added to this chat meanwhile: carry on from what it holds.
@@ -796,7 +813,7 @@ class Conversation:
         if turn.kept or turn.replay is not None or not turn.question.strip() or not turn.answer.strip():
             return
         turn.kept = True
-        self.remember([{"role": "user", "content": turn.question}, {"role": "assistant", "content": turn.answer.strip()[:3000]}])
+        self.remember([{"role": "user", "content": turn.question}, turn.reply(turn.answer.strip())])
 
     def attach(self, send) -> None:
         self.socket = send
@@ -1134,7 +1151,9 @@ class Conversation:
                             budget.reschedule(asyncio.get_running_loop().time() + TURN_TIMEOUT)
                             provisioning = False
                         if kind == "error":
-                            raise VoiceMemoryError("The chat model could not reply. Open Chat to check its setup.")
+                            # What a connection said is worded for the person; a local failure is not.
+                            raise VoiceMemoryError(f"{event['error']}." if connections.chosen("chat") is not None and event.get("error")
+                                                   else "The chat model could not reply. Open Chat to check its setup.")
                         if kind == "token":
                             text = event["text"]
                             answer += text
@@ -1178,6 +1197,9 @@ class Conversation:
                             self.summary = {key: event.get(key) for key in ("text", "covers", "retry_after")}
                             await asyncio.to_thread(self.remember_summary)
                             await emit({"type": "state", "state": "thinking"})
+                        elif kind == "fallback":
+                            turn.note = event["text"]
+                            await emit({"type": "note", "text": turn.note})
                         elif kind == "analysis":
                             await emit({"type": "state", "state": "analyzing", "text": event["text"]})
                         elif kind in {"download_start", "download_progress", "download_complete", "load_start"}:
@@ -1204,7 +1226,7 @@ class Conversation:
                              for call in calls if "result" in call]
                     turn.kept = True
                     await asyncio.to_thread(self.remember, [{"role": "user", "content": question}, *tools,
-                                                            {"role": "assistant", "content": answer[:3000]}])
+                                                            turn.reply(answer)])
                 turn.state = "done"
                 await emit({"type": "done"})
         except asyncio.CancelledError:
@@ -1212,11 +1234,14 @@ class Conversation:
             raise
         except Exception as error:  # noqa: BLE001 — a failed reply says so and can be asked again
             budget = None
+            stopped = turn.state == "cancelled"
             self.keep_partial(turn)
             turn.state = "failed"
             turn.error = (str(error) if isinstance(error, VoiceMemoryError)
                           else "Echo couldn't finish this answer. Try again, or ask a shorter question.")
-            await emit({"type": "error", "error": turn.error})
+            # A reply that timed out has its flag set, which stops its model; the window must still hear of it.
+            if not stopped:
+                await self.emit(turn, {"type": "error", "error": turn.error})
             await sessions.stop_speech()
         finally:
             # A reply that ends while its question waits stops waiting with it (ADR 0159).
@@ -1230,6 +1255,17 @@ def conversation_status(request: Request):
     check_setup_origin(request)
     conversation = sessions.current()
     return {"conversation": conversation.snapshot() if conversation else None}
+
+
+@router.post("/warm")
+async def warm(request: Request):
+    """Echo was opened, so a question is likely soon: a connection that says
+    its model is asleep starts loading it (ADR 0503)."""
+    check_setup_origin(request, mutate=True)
+    await empty_setup_body(request)
+    if (found := connections.chosen("chat")) is not None:
+        connections.warm(found)
+    return {"ok": True}
 
 
 @router.post("/conversation/end")

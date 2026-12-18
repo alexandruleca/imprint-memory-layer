@@ -54,7 +54,7 @@ const titleFrom = (text: string) => text.trim().split("\n")[0].slice(0, 60);
 
 function modelLabel(status: ChatStatus | null): string {
   if (!status) return "";
-  if (status.provider !== "local") return `${status.provider} · ${status.model ?? ""}`;
+  if (status.provider !== "local") return `${status.connection ?? status.provider} · ${status.model ?? ""}`;
   const file = status.model_file || status.model_path.split(/[\\/]/).pop() || "";
   return `Local · ${file.replace(/\.gguf$/i, "")}`;
 }
@@ -74,9 +74,9 @@ function SetupNotice({ status }: { status: ChatStatus | null }) {
     return (
       <Alert variant="destructive">
         <CircleAlert />
-        <AlertTitle>Chat can&apos;t reach {status.provider}</AlertTitle>
+        <AlertTitle>Chat can&apos;t use {status.provider === "connection" ? "its model connection" : status.provider}</AlertTitle>
         <AlertDescription>
-          {status.error}. Set it in <Link href="/settings">Settings</Link>, or switch <code>chat.provider</code> to local.
+          {status.error}. Open <Link href="/settings">Settings</Link> to fix it, or have Chat use this computer&apos;s own model.
         </AlertDescription>
       </Alert>
     );

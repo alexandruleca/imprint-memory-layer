@@ -34,7 +34,7 @@ export function Dictate({ field, compact = false, onActive }: {
     onActive?.(false);
   }, [onActive]);
 
-  const { phase, detail, percent } = state;
+  const { phase, detail, percent, settings } = state;
   const active = phase === "listening" || phase === "finishing" || phase === "loading";
   const busy = active || phase === "installing";
   // The phone's Back button hides the editor without unmounting it. Never
@@ -83,6 +83,8 @@ export function Dictate({ field, compact = false, onActive }: {
         <>
           {phase === "listening" && <span role="status" className="sr-only">Listening for dictation</span>}
           {detail && <span role={phase === "error" ? "alert" : "status"} className="text-balance">{detail}</span>}
+          {settings && <Button type="button" size="sm" variant="outline"
+            onClick={() => void window.electronAPI?.openMicrophoneSettings?.()}>Open microphone settings</Button>}
           {percent !== undefined && <span role="status">Downloading · {percent}%</span>}
           <Button type="button" aria-label={label} title={label} disabled={phase === "finishing"}
             variant={phase === "listening" ? "destructive" : compact ? "ghost" : "default"}

@@ -5,7 +5,9 @@ description: Persist the Hugging Face token as a masked secret setting in config
 
 - Status: Amended
 - Date: 2026-10-24
-- Amended by: [ADR 0354](0354-the-legacy-chonkie-chunking-helpers-are-removed.md) — no Chonkie model2vec fallback downloads outside the stored token
+- Amended by:
+  - [ADR 0354](0354-the-legacy-chonkie-chunking-helpers-are-removed.md) — no Chonkie model2vec fallback downloads outside the stored token
+  - [ADR 0502](0502-the-person-adds-model-connections-with-their-own-address-and-key.md) — model API keys can be stored too, in the system keychain or an owner-only file instead of `config.json`
 - Related: [ADR 0004](0004-runtime-dependencies-and-local-boundaries.md) (model materialization), [ADR 0024](0024-enforce-local-service-boundaries.md) (local service boundaries)
 - Restructured: 2026-10-25
 

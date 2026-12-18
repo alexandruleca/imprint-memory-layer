@@ -1,7 +1,9 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { voicePage, listenerPage, audioPermission, displayCapturePermission, systemAudioCapture, systemAudioStreams,
+const fs = require('node:fs');
+const path = require('node:path');
+const { voicePage, microphonePage, listenerPage, audioPermission, displayCapturePermission, systemAudioCapture, systemAudioStreams,
   clipboardWritePermission, macMicrophoneConsent, requestMicrophoneAccess, microphoneSettingsURL } = require('./voice-permissions');
 test('microphone permission is audio-only, main-frame-only, current app voice surface only', () => {
   const origin = 'http://127.0.0.1:8420';
@@ -17,12 +19,45 @@ test('microphone permission is audio-only, main-frame-only, current app voice su
   assert.equal(check('media', { mediaType: 'audio' }, { getURL: contents.getURL }), false);
   assert.equal(check('geolocation', {}), false);
   assert.equal(check('media', {}), false);
-  contents.getURL = () => `${origin}/chat/`;
+  contents.getURL = () => `${origin}/board/`;
   assert.equal(check('media', { mediaType: 'audio' }), false);
   assert.equal(voicePage('http://127.0.0.1:7777/companion/', origin), false);
   // Meeting recordings use the microphone too (ADR 0131).
   contents.getURL = () => `${origin}/recordings/`;
   assert.ok(check('media', { mediaType: 'audio', requestingUrl: `${origin}/recordings/` }));
+});
+test('dictation gets the microphone in Notes and Chat, but not Echo\'s controls', () => {
+  const origin = 'http://127.0.0.1:8420';
+  for (const url of [`${origin}/notes/?note=tour`, `${origin}/chat/`]) {
+    const contents = { getURL: () => url };
+    const check = details => audioPermission(contents, 'media', { isMainFrame: true, requestingUrl: url, ...details }, origin, [{ webContents: contents }]);
+    assert.ok(check({ mediaTypes: ['audio'] }), url);
+    assert.equal(check({ mediaTypes: ['audio', 'video'] }), false);
+    assert.equal(check({ mediaTypes: ['audio'], isMainFrame: false }), false);
+    assert.equal(audioPermission(contents, 'media', { mediaTypes: ['audio'] }, origin, []), false);  // another window
+    assert.equal(microphonePage(url, origin), true);
+    assert.equal(voicePage(url, origin), false);
+  }
+  assert.equal(microphonePage('https://evil.example/notes/', origin), false);
+});
+// A page that dictates and is missing from the list is refused before the OS is asked (T-57wyt).
+test('every dashboard page with a dictation button may use the microphone', () => {
+  const source = path.join(__dirname, '..', 'imprint', 'ui', 'src');
+  const files = fs.readdirSync(source, { recursive: true }).filter(file => file.endsWith('.tsx'))
+    .map(file => ({ name: file.replaceAll('\\', '/').slice(0, -4), text: fs.readFileSync(path.join(source, file), 'utf8') }));
+  // Follow who imports a file that shows the button, up to the pages.
+  const reached = new Set(['components/dictate']), pages = new Set();
+  for (const name of reached) {
+    const page = /^app(.*)\/page$/.exec(name);
+    if (page) { pages.add(page[1]); continue; }
+    for (const file of files) {
+      const imports = [...file.text.matchAll(/from "([^"]+)"/g)].map(([, from]) => from.startsWith('@/') ? from.slice(2)
+        : path.posix.join(path.posix.dirname(file.name), from));
+      if (imports.includes(name)) reached.add(file.name);
+    }
+  }
+  assert.ok(pages.has('/notes') && pages.has('/chat'), [...pages].join());
+  for (const page of pages) assert.equal(microphonePage(`http://127.0.0.1:8420${page}/`, 'http://127.0.0.1:8420'), true, page);
 });
 test('only the dashboard window\'s Recordings page gets the system audio', () => {
   const origin = 'http://127.0.0.1:8420';

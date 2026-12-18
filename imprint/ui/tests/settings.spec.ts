@@ -351,6 +351,8 @@ test('desktop app chats and unassigned folders get a workspace picked from this 
 test('one section shows at a time; its link, a deep link and the filter reach the others', async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'default', workspaces: ['default'] } }));
+  // "model" also finds the Model connections section.
+  await page.route('**/api/connections', route => route.fulfill({ json: { connections: [], kinds: [], defaults: { context: 65536, max_tokens: 4096 } } }));
   await page.route('**/api/config', route => route.fulfill({ json: { settings: [
     { key: 'model.device', value: 'auto', source: 'default', default: 'auto', type: 'str', env: 'IMPRINT_DEVICE', desc: 'Compute device' },
     { key: 'chat.provider', value: 'local', source: 'config', default: 'local', type: 'str', env: 'IMPRINT_CHAT_PROVIDER', desc: 'Chat model provider' },
@@ -393,7 +395,7 @@ test('the GPU section gathers every GPU setting, the GPU device first, each unde
   ] } }));
   const sections = page.getByRole('navigation', { name: 'Settings sections' });
   await page.goto('/settings/#settings-gpu');
-  await expect(sections.getByRole('link')).toHaveText([/Embeddings/, /GPU/, /Tagging/, /Chat/, 'Workspaces']);
+  await expect(sections.getByRole('link')).toHaveText([/Embeddings/, /GPU/, /Tagging/, /Chat/, 'Workspaces', 'Model connections']);
   const card = page.locator('#settings-gpu');
   await expect(card.locator('p.font-mono')).toHaveText(['model.gpu_device', 'model.device', 'tagger.local.n_gpu_layers', 'chat.n_gpu_layers']);
   await expect(card).toContainText('Embeddings');

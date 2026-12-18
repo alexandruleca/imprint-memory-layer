@@ -1,5 +1,6 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
 import type { GraphEdge, GraphNode, GraphNodeKind } from "@/lib/types";
+import type { GraphLayout } from "./graph-design";
 import { groupSizes, nodeSize } from "./graph-style";
 
 export interface GraphForces {
@@ -20,6 +21,7 @@ export interface GraphCanvasHandle {
 
 /** What the page gives either view. */
 export interface GraphViewProps {
+  layout: GraphLayout;
   nodes: GraphNode[];
   edges: GraphEdge[];
   showLabels: boolean;
@@ -34,7 +36,7 @@ export interface GraphViewProps {
   /** Fraction of the canvas height covered from below (a bottom sheet);
    * focused nodes are centered in the part above it. */
   insetBottom: number;
-  /** Px covered from the left (the search results); the graph is framed
+  /** Px covered from the left by search results or groups. The graph is framed
    * and focused in the rest. */
   insetLeft: number;
   onSelect: (id: string | null) => void;
@@ -67,6 +69,15 @@ export interface SimNode extends SimulationNodeDatum {
   priority: number;
   /** On the topic map, a member's hub: the group pulls its members in. */
   hub: SimNode | null;
+  island: Island | null;
+  iris: boolean;
+  x: number;
+  y: number;
+}
+
+export interface Island {
+  hub: SimNode;
+  members: SimNode[];
   x: number;
   y: number;
 }
@@ -109,6 +120,8 @@ export class ForceModel {
   adjacency = new Map<string, Set<string>>();
   /** Topic-map groups: how many topics each hub's group has here. */
   groups = new Map<string, number>();
+  islands: Island[] = [];
+  iris: SimNode | null = null;
   /** Whether the nodes are a topic map's groups. */
   private grouped = false;
   private sim: Simulation<SimNode, SimLink>;
@@ -124,7 +137,7 @@ export class ForceModel {
     return this.sim.alpha() >= ALPHA_MIN || this.sim.alphaTarget() > 0;
   }
 
-  setData(nodes: GraphNode[], edges: GraphEdge[]): void {
+  setData(nodes: GraphNode[], edges: GraphEdge[], layout: GraphLayout): void {
     const maxCount = { project: 1, topic: 1, source: 1, chunk: 1 } as Record<GraphNodeKind, number>;
     for (const n of nodes) maxCount[n.kind] = Math.max(maxCount[n.kind], n.count);
     const previous = this.byId;
@@ -147,6 +160,8 @@ export class ForceModel {
         depth: KIND_DEPTH[n.kind] + (n.focus ? 10 : n.hub ? 0.5 : 0),
         priority: (n.focus ? 10 : n.hub ? 5 : 0) + KIND_DEPTH[n.kind] + size / 100,
         hub: null,
+        island: null,
+        iris: false,
         x: old?.x ?? radius * Math.cos(angle),
         y: old?.y ?? radius * Math.sin(angle),
       };
@@ -170,6 +185,8 @@ export class ForceModel {
       this.adjacency.get(source.id)!.add(target.id);
       this.adjacency.get(target.id)!.add(source.id);
     }
+    const hadIris = !!this.iris;
+    this.arrange(layout);
     // Draw order: small kinds underneath.
     this.nodes.sort((a, b) => a.depth - b.depth);
     this.sim.nodes(this.nodes);
@@ -177,9 +194,66 @@ export class ForceModel {
     this.sim.alphaDecay(this.nodes.length > 800 ? 0.05 : ALPHA_DECAY);
     this.applyForces();
     // A graph that mostly kept its nodes only needs to settle the new ones,
-    // unless it turned into or out of the topic map: the same topics, linked
-    // in another way.
-    this.sim.alpha(this.nodes.length && known / this.nodes.length > 0.8 && wasGrouped === this.grouped ? 0.3 : 1);
+    // unless the design or the topic map changed its layout.
+    const sameLayout = wasGrouped === this.grouped && hadIris === !!this.iris;
+    this.sim.alpha(this.nodes.length && known / this.nodes.length > 0.8 && sameLayout ? 0.3 : 1);
+  }
+
+  /** Keep the API nodes intact. Islands and the eye only affect layout and paint. */
+  private arrange(layout: GraphLayout) {
+    this.islands = [];
+    this.iris = null;
+    if (layout.design === "iris") {
+      // The scope wins. Otherwise anchor the largest well-connected node,
+      // never a ranked search hit (its rank needs to stay readable).
+      let best = -1;
+      for (const n of this.nodes) {
+        if (n.node.rank !== undefined) continue;
+        if (n.node.focus) { this.iris = n; break; }
+        const score = Math.log2(2 + n.node.count) * (1 + this.adjacency.get(n.id)!.size);
+        if (score > best) { best = score; this.iris = n; }
+      }
+      if (this.iris) {
+        this.iris.iris = true;
+        this.iris.r = 52;
+        this.iris.priority += 10;
+        this.iris.depth += 10;
+      }
+      return;
+    }
+    for (const group of layout.groups) {
+      const hub = this.byId.get(group.hub.id);
+      if (!hub) continue;
+      const island: Island = { hub, members: [], x: 0, y: 0 };
+      for (const id of group.members) {
+        const node = this.byId.get(id);
+        if (!node) continue;
+        node.island = island;
+        island.members.push(node);
+      }
+      hub.r = Math.max(32, hub.r);
+      hub.priority += 4;
+      this.islands.push(island);
+    }
+    // A project, topic or source opened on its own is one island.
+    if (!this.islands.length) {
+      const hub = this.nodes.find((n) => n.node.focus);
+      if (hub) this.islands.push({ hub, members: this.nodes, x: 0, y: 0 });
+    }
+    // Put the biggest island in the middle once there are enough to
+    // surround it. Larger maps get concentric rings of increasing capacity.
+    const middle = this.islands.length === 1 || this.islands.length >= 6 ? 1 : 0;
+    const spacing = 160 + 78 * Math.sqrt(this.islands[0]?.members.length ?? 0);
+    for (let start = middle, ring = 1; start < this.islands.length; ring++) {
+      const count = Math.min(6 * ring, this.islands.length - start);
+      for (let i = 0; i < count; i++) {
+        const a = i * 2 * Math.PI / count + (count > 2 ? Math.PI / 6 : 0);
+        const island = this.islands[start + i];
+        island.x = Math.cos(a) * spacing * ring * 1.48;
+        island.y = Math.sin(a) * spacing * ring;
+      }
+      start += count;
+    }
   }
 
   setForces(forces: GraphForces): void {
@@ -261,17 +335,23 @@ export class ForceModel {
 
   private applyForces(): void {
     const { repel, collide, centerStrength } = this.forces;
+    const strength = (n: SimNode) => {
+      if (n.iris) return 1;
+      if (!n.island || this.islands.length < 2) return centerStrength;
+      return centerStrength + (n.island.hub === n ? 0.75 : 0.2);
+    };
+    const wide = this.iris && this.nodes.length > 10;
     this.sim
       .force("link", forceLink<SimNode, SimLink>(this.links)
         .distance((l) => (LINK_DISTANCE[l.edge.kind] ?? 110) - (l.edge.kind === "related" ? RELATED_PULL * l.strength : 0))
-        .strength(0.45))
+        .strength((l) => l.source.island === l.target.island ? 0.45 : 0.025))
       .force("group", this.grouped ? this.pullGroups : null)
       // Larger nodes push harder, so hubs get room around them.
       .force("charge", forceManyBody<SimNode>().strength((n) => -repel * (0.35 + (n.r * 2) / 80)).theta(0.9))
       // Collision uses each node's drawn size plus the padding setting.
-      .force("collide", forceCollide<SimNode>((n) => n.r + collide).strength(0.9))
+      .force("collide", forceCollide<SimNode>((n) => (n.iris ? 120 : n.r) + collide).strength(0.9))
       // Gravity toward the middle keeps disconnected nodes from drifting off.
-      .force("x", forceX<SimNode>(0).strength(centerStrength))
-      .force("y", forceY<SimNode>(0).strength(centerStrength));
+      .force("x", forceX<SimNode>((n) => n.island?.x ?? 0).strength((n) => wide && !n.iris ? centerStrength * 0.4 : strength(n)))
+      .force("y", forceY<SimNode>((n) => n.island?.y ?? 0).strength((n) => wide && !n.iris ? centerStrength * 1.65 : strength(n)));
   }
 }

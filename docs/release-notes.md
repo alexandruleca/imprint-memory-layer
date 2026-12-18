@@ -3,6 +3,38 @@ title: Release notes
 description: Changes to expect when upgrading Istaryo.
 ---
 
+## v0.80.0
+
+### Use any model in Chat, Echo and recaps
+
+**Settings → Model connections** adds a model that runs somewhere else: your own server (vLLM, Ollama, LM Studio, llama.cpp), OpenRouter, Anthropic, OpenAI or Google Gemini.
+Enter its address and key, press **Test** and pick a model ([how](configuration.md#model-connections)).
+No environment variables are needed.
+
+- **Echo** can now use it too, through **Same model as Chat**. Hearing and speech stay on your computer.
+- **Session recaps** can use it, chosen separately.
+- **When it is away,** asleep or out of reach, the model already on your computer answers instead and the reply says so. It [never goes to another service](configuration.md#when-a-connection-is-away), and you can turn it off.
+- **A server that sleeps** when idle, and says so, starts loading its model when you open Echo or ask a question.
+- **Keys** are kept in your system's keychain on Windows and macOS, and in a file only you can read on Linux.
+
+If Chat already used a company's model, Echo's **Same model as Chat** now uses it as well, where it used to refuse to start.
+**What leaves this computer**, in the simple Settings under Privacy, says what goes where.
+
+### Dictation works in the desktop app
+
+Dictation in Notes and Chat was refused in the desktop app, with a message that blamed the Windows or macOS microphone settings even when they allowed it.
+It now [opens the microphone](notes.md#dictating) there.
+When the system does refuse it, **Open microphone settings** beside the message takes you to the right page, in Notes, Chat and Recordings as in Echo.
+
+### Two designs for the Graph
+
+**Graph settings → Design** offers [Atlas and Iris](dashboard.md#graph) in both Graph view and Star view, and this browser remembers which one you chose.
+
+- **Atlas**, the default, groups the overview around up to seven projects that cover the most topics. **Groups** shows one of them on its own.
+- **Iris** centres the graph on the item you opened, or on a well-connected node in the overview. An eye marks it, and in Star view Echo's iris follows the pointer.
+
+**Pause motion** stops Star view's animation until you resume it or leave the page.
+
 ## v0.79.0
 
 ### Grok and OpenCode

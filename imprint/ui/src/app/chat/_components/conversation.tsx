@@ -90,6 +90,7 @@ function Reply({ turn, last, onRetry, onAnswer }: { turn: AssistantTurn; last: b
       {turn.streaming && turn.analysis && <p role="status" className="text-xs text-muted-foreground">{turn.analysis}</p>}
       {thinking && !turn.analysis && <ThinkingIndicator />}
       {turn.stopped && <p className="text-xs text-muted-foreground">Stopped</p>}
+      {turn.note && <p role="note" className="flex items-start gap-1.5 text-xs text-muted-foreground"><Info className="mt-px size-3.5 shrink-0" aria-hidden />{turn.note}</p>}
       {turn.error && (
         <Alert variant="destructive">
           <CircleAlert />

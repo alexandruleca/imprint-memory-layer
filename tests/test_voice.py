@@ -65,12 +65,12 @@ class VoiceBoundaryTests(unittest.TestCase):
         registry.leases[token]["expires"] = 0
         self.assertIsNone(registry.consume(token, "http://localhost:8420"))
 
-    def test_session_boundary_rejects_remote_origins_unknown_workspaces_and_remote_chat(self):
+    def test_session_boundary_rejects_remote_origins_unknown_workspaces_and_a_chat_model_without_its_key(self):
         for headers in ({"Origin": "https://evil.test"}, {"Origin": "http://127.0.0.1:3100"}, {"Origin": "null"}):
             self.assertEqual(self.client.post("/api/voice/sessions", json={}, headers=headers).status_code, 403)
         for body in ({"workspace": "missing"}, {"engine": "remote"}, {"engine": []}, [], {"workspace": []}):
             self.assertEqual(self.client.post("/api/voice/sessions", json=body).status_code, 400)
-        with patch.dict(os.environ, {"IMPRINT_CHAT_PROVIDER": "openai"}):
+        with patch.dict(os.environ, {"IMPRINT_CHAT_PROVIDER": "openai", "OPENAI_API_KEY": ""}):
             self.assertEqual(self.client.post("/api/voice/sessions", json={"engine": "chat"}).status_code, 409)
             self.token(engine="lfm")
 
@@ -444,8 +444,8 @@ class VoiceRunsToCompletionTests(unittest.TestCase):
         self.addCleanup(self.client.__exit__, None, None, None)
     ORIGIN = {"Origin": "http://127.0.0.1:8420"}
 
-    def connect(self, engine="chat"):
-        token = self.token(engine=engine)
+    def connect(self, engine="chat", **options):
+        token = self.token(engine=engine, **options)
         ws = self.client.websocket_connect("ws://127.0.0.1:8420/api/voice/stream", headers=self.ORIGIN)
         return token, ws
 
@@ -793,6 +793,32 @@ class VoiceRunsToCompletionTests(unittest.TestCase):
         self.assertEqual(self.saved(), [("voice", [("user", "first"), ("assistant", "One."),
                                                    ("user", "second"), ("assistant", "Two.")])])
         self.assertEqual(chat_store.list_sessions()[0]["title"], "first")
+
+    def test_which_model_stood_in_is_shown_kept_for_the_next_window_and_saved(self):
+        note = "Home server could not be reached, so the model on this computer answered."
+        self.fixtures({"first": [{"type": "fallback", "text": note}, "One."], "second": ["Two."]})
+        token, socket = self.connect()
+        with socket as ws:
+            self.open(ws, token)
+            ws.send_json({"type": "turn", "id": 1, "text": "first"})
+            self.assertIn({"type": "note", "text": note, "id": 1}, self.until(ws, lambda event: event["type"] == "done"))
+            ws.send_json({"type": "turn", "id": 2, "text": "second"})
+            self.until(ws, lambda event: event["type"] == "done")
+        self.assertEqual([turn.get("note") for turn in self.snapshot()["turns"]], [note, None])
+        saved = chat_store.list_sessions()[0]["id"]
+        self.assertEqual([message["note"] for message in chat_store.get_messages(saved)], [None, note, None, None])
+        self.client.portal.call(voice.sessions.current().end)
+        token, socket = self.connect(chat=saved)
+        with socket as ws:
+            self.assertEqual([turn.get("note") for turn in self.open(ws, token)["turns"]], [note, None])
+
+    def test_a_reply_that_stalls_says_so_in_its_window(self):
+        self.fixtures({"first": [threading.Event()]})
+        token, socket = self.connect()
+        with socket as ws, patch.object(voice, "TURN_TIMEOUT", slack(.3)):
+            self.open(ws, token)
+            ws.send_json({"type": "turn", "id": 1, "text": "first"})
+            self.assertIn("couldn't finish", self.until(ws, lambda event: event["type"] == "error")[-1]["error"])
 
     def test_a_stopped_reply_is_saved_as_far_as_it_got_and_the_next_question_sees_it(self):
         _, histories = self.fixtures({"long": ["The first part.", threading.Event()], "next": ["Next."]})

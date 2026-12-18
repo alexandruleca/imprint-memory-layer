@@ -27,6 +27,8 @@ export type AssistantTurn = {
   /** Why this reply runs differently, e.g. a local model without tools. */
   notice?: string;
   noticeTitle?: string;
+  /** Which model stood in for the chosen one, and why (ADR 0503). */
+  note?: string;
   analysis?: string;
   error?: string;
   stopped?: boolean;
@@ -50,6 +52,7 @@ export function turnsFromHistory(messages: ChatMessage[]): Turn[] {
       reply = { role: "assistant", steps: [], streaming: false };
       turns.push(reply);
     }
+    if (message.note) reply.note = message.note;
     if (message.role === "tool" && message.tool_name === ASK_USER) {
       reply.steps.push(storedQuestion(message, reply.steps.length));
       continue;
@@ -107,6 +110,8 @@ export function applyEvent(turn: AssistantTurn, ev: ChatEvent): AssistantTurn {
       return { ...turn, setup: { ...setup, load: { done: false } } };
     case "notice":
       return { ...turn, notice: ev.text, noticeTitle: ev.title, setup: loaded(turn.setup) };
+    case "fallback":
+      return { ...turn, note: ev.text, analysis: undefined };
     case "analysis":
       return { ...turn, analysis: ev.text, setup: loaded(turn.setup) };
     case "summary":

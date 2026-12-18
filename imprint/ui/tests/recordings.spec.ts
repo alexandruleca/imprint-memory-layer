@@ -149,6 +149,33 @@ test('the desktop app on macOS says how to allow the computer\'s audio instead o
   expect(state.starts).toEqual([expect.objectContaining({ others: false })]);
 });
 
+test('a microphone Windows refuses offers its settings; a refused screen capture does not', async ({ page }) => {
+  await mockRecordings(page, { desktop: 'win32' });
+  await page.addInitScript(() => {
+    const devices = navigator.mediaDevices, capture = devices.getUserMedia.bind(devices);
+    const refuse = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); };
+    let attempts = 0;
+    devices.getUserMedia = constraints => ++attempts === 1 ? refuse() : capture(constraints);
+    devices.getDisplayMedia = refuse;
+    Object.assign(window, { settingsOpened: 0 });
+    Object.assign(window.electronAPI!, { openMicrophoneSettings: async () => { (window as unknown as { settingsOpened: number }).settingsOpened++; return true; } });
+  });
+  await page.goto('/recordings/');
+  await page.getByRole('checkbox', { name: /^Everyone on this call knows/ }).click();
+  const start = page.getByRole('button', { name: 'Start recording' });
+  const settings = page.getByRole('button', { name: 'Open microphone settings' });
+  const refused = page.getByRole('alert').filter({ hasText: 'was not allowed' });
+  await start.click();
+  await expect(refused).toBeVisible(media);
+  await settings.click();
+  expect(await page.evaluate(() => (window as unknown as { settingsOpened: number }).settingsOpened)).toBe(1);
+  // Now the microphone opens and the computer's audio is what is refused.
+  await start.click();
+  await expect(settings).toHaveCount(0, media);
+  await expect(refused).toBeVisible(media);
+  await expect(settings).toHaveCount(0);
+});
+
 test('recordings show their transcript, can be transcribed again, finished after an interruption and deleted', async ({ page }) => {
   const base = { project: 'meetings', others: true, started_at: 1_790_000_000, stopped_at: 1_790_000_600, duration: 600, error: '', transcribed_at: 1 };
   const state = await mockRecordings(page, { recordings: [

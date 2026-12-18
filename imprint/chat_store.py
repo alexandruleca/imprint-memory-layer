@@ -93,6 +93,8 @@ def _open(ws: str) -> sqlite3.Connection:
     )
     # Where a session started; older databases have only Chat sessions.
     add_column(conn, "chat_sessions", "kind", "TEXT NOT NULL DEFAULT 'chat'")
+    # What a reply says about how it was written, such as which model stood in for another.
+    add_column(conn, "chat_messages", "note", "TEXT")
     conn.commit()
     return conn
 
@@ -173,7 +175,7 @@ def get_messages(session_id: str, workspace: str | None = None) -> list[dict]:
     conn = _get_conn(workspace)
     rows = conn.execute(
         """
-        SELECT seq, role, content, tool_name, tool_args, created_at
+        SELECT seq, role, content, tool_name, tool_args, created_at, note
         FROM chat_messages
         WHERE session_id = ?
         ORDER BY seq ASC
@@ -244,6 +246,7 @@ def append_message(
     tool_name: str | None = None,
     tool_args: dict | None = None,
     workspace: str | None = None,
+    note: str | None = None,
 ) -> int:
     """Append a message. Auto-bumps seq, touches session updated_at,
     and sets the session title to the first user message if still default."""
@@ -258,8 +261,8 @@ def append_message(
     cur = conn.execute(
         """
         INSERT INTO chat_messages
-            (session_id, seq, role, content, tool_name, tool_args, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+            (session_id, seq, role, content, tool_name, tool_args, created_at, note)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             session_id,
@@ -269,6 +272,7 @@ def append_message(
             tool_name,
             json.dumps(tool_args) if tool_args is not None else None,
             now,
+            note,
         ),
     )
 

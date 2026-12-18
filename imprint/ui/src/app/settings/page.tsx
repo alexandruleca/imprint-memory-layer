@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import {
-  AppWindow, ArrowUpCircle, Bot, LayoutDashboard, Boxes, RefreshCw, Cpu, Database, FileInput, FolderTree, Gpu, KeyRound, Layers, MessageSquare, Mic, ScrollText, Search,
+  AppWindow, ArrowUpCircle, Bot, LayoutDashboard, Boxes, RefreshCw, Cpu, Database, FileInput, FolderTree, Gpu, KeyRound, Layers, MessageSquare, Mic, ScrollText, Search, Server,
   ClipboardList, MoonStar, Scissors, Shapes, ShieldCheck, SquareTerminal, Tags, WandSparkles, Workflow, type LucideIcon,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader, PaneHeading, PaneLink, SplitPage } from "@/components/split-page";
 import { WorkspaceManager } from "@/components/workspace-manager";
 import { WslProfiles } from "@/components/wsl-profiles";
+import { ModelConnections } from "@/components/model-connections";
 import { SettingRow, settingTitle } from "./_components/setting-row";
 import { useWhileWorking } from "./_components/use-while-working";
 import type { ConfigSetting } from "@/lib/types";
@@ -89,6 +90,7 @@ function useHash() {
 
 const DEVICE_SECTIONS = [
   { id: "workspaces", title: "Workspaces", desc: "Isolated memory stores, their roots and sources.", icon: Boxes, words: "workspaces roots sources" },
+  { id: "connections", title: "Model connections", desc: "Model servers and company APIs that Chat, Echo and session recaps can use, each with its own address, key and model. Keys stay on this computer.", icon: Server, words: "model connections servers providers api key token url address openai anthropic gemini openrouter vllm ollama" },
   { id: "wsl", title: "WSL profiles", desc: "AI clients inside WSL distributions that use this installation.", icon: SquareTerminal, words: "wsl linux distributions profiles enroll" },
 ];
 
@@ -275,7 +277,7 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
       {devices.map(({ id, title, desc, icon }) => (
         <Card key={id} id={id}>
           <SectionHeader icon={icon} title={title} desc={desc} />
-          <CardContent>{id === "workspaces" ? <WorkspaceManager /> : <WslProfiles />}</CardContent>
+          <CardContent>{id === "connections" ? <ModelConnections onChanged={() => void load()} /> : id === "workspaces" ? <WorkspaceManager /> : <WslProfiles />}</CardContent>
         </Card>
       ))}
 

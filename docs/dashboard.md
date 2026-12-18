@@ -107,8 +107,9 @@ Nothing is turned off in either, and every address works in both.
   Each is a switch or a choice among a few options and is saved as it is made.
   A choice writes settings the advanced page shows too: one of them under plainer names (transcription quality is `audio.model`), or several at once (how far the assistant looks before answering sets `chat.research_timeout_sec` and `chat.research_token_budget`).
   Values set in the advanced settings that match no option show as **Custom** and stay until an option is picked.
-  A provider whose API key this computer does not have cannot be chosen and says which variable is missing; a setting an environment variable holds is read-only and names it.
-  **What leaves this computer** says which of chat, labels and session recaps send text to a provider, from the settings as they are.
+  Your [model connections](configuration.md#model-connections) are options of **Where the assistant runs** and **What writes the recaps**, and **Model connections** adds, tests, edits and removes them.
+  A company whose API key this computer does not have cannot be chosen until you add it there or set the variable it names; a setting an environment variable holds is read-only and names it.
+  **What leaves this computer** says which of chat, labels and session recaps send text elsewhere and to whom, from the settings as they are.
   Each group links to its sections of the advanced settings, which open on the same page under a note with **Back to the short list**; **All settings (Advanced)** switches the dashboard.
   The list and its words are `imprint/config_simple.py`, served by `GET /api/settings/simple`.
 
@@ -190,7 +191,8 @@ Your own notes: [Notes](notes.md) says what they are, who can read them and how 
   The last open chat is reopened.
   A conversation with Echo is a chat too, marked with a sound-wave icon ([ADR 0146](adr/0146-echo-saves-its-conversations-in-chat-history-and-carries-chats-on.md)).
 - **Continue with Echo**, above the open chat, opens Voice ready to carry that chat on by voice; what is said there is added to it.
-- Replies come from the configured chat model, local or a provider.
+- Replies come from the configured chat model: this computer's, a [model connection](configuration.md#model-connections) or a company's.
+  When a connection is away, this computer's model answers and a line under the reply says so ([rules](configuration.md#when-a-connection-is-away)).
   Memory searches and reads it makes show as rows that expand to their results.
   The first message to a local model sets it up and shows the download and load progress.
 - A notice says when the model chats without tools, with a link to the chat settings.
@@ -322,7 +324,17 @@ Three tabs, linked as `/sources/#indexed`, `#excluded` and `#roots`; they act on
 - The details list a node's connections by kind, copy a source's path, read a source in full and can limit the graph to a node's connections.
   On phones they, and search results, are a bottom sheet.
 - The legend hides or shows each kind of node.
-  The toolbar switches between the **graph view** and the **star view**, zooms, fits, re-runs the layout and opens display and layout settings; this browser remembers them.
+  The toolbar switches between **Graph view** and **Star view** and opens **Graph settings**.
+  The controls at the bottom zoom, fit all nodes and re-run the layout.
+- In **Graph settings → Design**, choose **Atlas** (the default) or **Iris**.
+  This browser remembers one design for both views.
+  **Reset to defaults** restores Atlas and keeps your current view ([ADR 0504](adr/0504-atlas-and-iris-share-a-graph-design-setting.md)).
+  - **Atlas** groups the overview around up to seven projects with the widest topic coverage.
+    A shared topic follows its strongest link to one of these projects, with project size breaking ties.
+    Choose a group in **Groups** to isolate it, or **All groups** to see everything, including ungrouped nodes.
+    On the topic map the same control lists the existing topic groups.
+  - **Iris** centres the graph on the opened item or a well-connected, sizeable node in the overview.
+    An eye marks it in Graph view and Echo's iris follows the pointer in Star view.
 - **Topic map:** hiding projects in the overview makes topics the main nodes.
   The overview is then asked for again as the topic map (`GET /api/graph?scope=root&lens=topics`), marked by a **Topic map** chip beside the breadcrumbs: topics linked to the topics they share memories with ("Related topic"; heavier, more opaque and shorter the stronger the two go together) and gathered into groups.
   Each group has a main topic, its hub, drawn as a larger solid node whose label always shows, and its members share the hub's colour and are drawn towards it.
@@ -336,7 +348,9 @@ Three tabs, linked as `/sources/#indexed`, `#excluded` and `#roots`; they act on
   Dragging turns it, scrolling zooms, and hover, click, double-click and find work as in the graph.
   In a search, hits glow and the impulses run from the query to them.
   On the topic map each hub is a sun in its group's colour on the middle plane, with its members, tinted towards it, around it.
-  It loads only when chosen, pauses while the page is hidden, stands still with reduced motion, and without WebGL the page returns to the graph view.
+  **Pause motion** stops the ambient animation until you resume it or leave the page.
+  Star view loads only when chosen, pauses while the page is hidden and stands still with reduced motion.
+  Without WebGL the page returns to Graph view and keeps the design.
 
 ### Queue
 
@@ -401,6 +415,7 @@ Settings that currently have no effect say so.
   Reset (Remove, for a secret) deletes the `config.json` override.
   Running servers apply changes when they restart.
 - **This device:** **Workspaces** creates, switches, edits the roots of, wipes and deletes workspaces, and copies or moves memories between them; wiping and deleting are confirmed by typing, and the default and active workspaces cannot be deleted.
+  **Model connections** holds the servers and company APIs that Chat, Echo and session recaps can use ([how to add one](configuration.md#model-connections)).
   **WSL profiles** appears only on a Windows installation; macOS and Linux omit it from navigation and settings search and ignore its deep link.
   On Windows it checks each distribution's clients (checking starts stopped distributions) and enrolls or removes them through the queue.
 

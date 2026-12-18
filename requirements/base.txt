@@ -7,6 +7,7 @@ huggingface-hub>=0.30.0
 numpy>=2.0.0
 anthropic>=0.40.0
 openai>=1.50.0
+keyring>=25.0                 # model connections: keys in the Windows and macOS keychain
 
 # ── Document ingestion ────────────────────────────────────────
 # Each extractor self-detects its dep at call time; missing deps are

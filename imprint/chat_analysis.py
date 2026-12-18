@@ -155,7 +155,7 @@ class SectionAnalysis:
                 for number, piece in enumerate(generation):
                     self.check_cancelled()
                     output.append(piece)
-                    if number % 16 == 0:
+                    if not piece or number % 16 == 0:
                         yield {"type": "analysis", "text": label}
             finally:
                 generation.close()

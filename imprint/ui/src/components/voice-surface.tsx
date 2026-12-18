@@ -21,7 +21,7 @@ import type { ChatSession, ConfigChoice } from "@/lib/types";
 import "@/styles/voice.css";
 
 const EchoAvatar = dynamic(() => import("./echo-avatar"), { ssr: false });
-type RuntimeStatus = { configured: boolean; installed: boolean; supported: boolean; chat_provider: string; workspace: string };
+type RuntimeStatus = { configured: boolean; installed: boolean; supported: boolean; chat_provider: string; chat_connection?: string | null; workspace: string };
 type TurnActions = { retry: (id: number) => void; replay: (id: number) => void; withdraw: (id: number) => void;
   answer: (questionId: string, text: string) => void };
 
@@ -92,6 +92,7 @@ function Turns({ voice, actions, variant = "full" }: { voice: VoiceSnapshot; act
         {turn.answer && <p className="voice-answer">{turn.answer}</p>}
         {turn.question && <EchoQuestion turn={turn} voice={voice} actions={actions}/>}
         {!turn.answer && turn.state === "done" && <p className="voice-answer">…</p>}
+        {turn.note && <p className="voice-turn-status" role="note">{turn.note}</p>}
         <TurnStatus turn={turn} voice={voice} last={turn.id === lastDone} actions={actions}/>
       </li>)}
   </ol></>;
@@ -183,8 +184,13 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
       setInputDevice(preferences.inputDevice); setOutputDevice(preferences.outputDevice);
       // A reply that went on without this window is picked up, or shown if it finished (ADR 0145).
       engineRef.current = preferences.engine;
-      if (!document.hidden) void client.current?.restore(preferences.engine);
+      if (!document.hidden) opened();
     }, 0);
+    // A question is likely soon, and a server that sleeps when idle takes minutes to load its model (ADR 0503).
+    function opened() {
+      void client.current?.restore(engineRef.current);
+      if (engineRef.current === "chat") void fetch(`${API_BASE}/api/voice/warm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+    }
     // The main process owns the window, so pinning shows the state it reports.
     function companion(state: { pinned: boolean; docked?: boolean; shortcutAvailable?: boolean } | null) {
       if (state) { setPinned(state.pinned); setDocked(!!state.docked); setShortcutAvailable(state.shortcutAvailable !== false); }
@@ -230,7 +236,7 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
     }
     // Hidden, the page lets go of the microphone and the conversation; a reply
     // in progress goes on in the API, and showing the page picks it up (ADR 0145).
-    function hidden() { if (document.hidden) client.current?.detach(); else void client.current?.restore(engineRef.current); }
+    function hidden() { if (document.hidden) client.current?.detach(); else opened(); }
     function blur() { client.current?.release(false); }
     function transfer() { if (!compact) client.current?.detach(); }
     document.addEventListener("visibilitychange", hidden);
@@ -410,7 +416,7 @@ export function VoiceSurface({ compact = false }: { compact?: boolean }) {
             {compact && picker && <div className="voice-look"><span>Echo&apos;s look and voice</span>{picker(true)}</div>}
             <div className="voice-settings">
               <label>Voice reasoning <select aria-label="Voice reasoning model" value={engine} onChange={event => chooseEngine(event.target.value as "chat" | "lfm")}>
-                <option value="chat" disabled={runtime?.chat_provider !== "local"}>Same local model as Chat</option><option value="lfm">Small voice model · LFM 1.5B</option>
+                <option value="chat">Same model as Chat{runtime && runtime.chat_provider !== "local" ? ` · ${runtime.chat_connection ?? runtime.chat_provider}` : ""}</option><option value="lfm">Small voice model · LFM 1.5B</option>
               </select></label>
               <label>Microphone <select aria-label="Microphone" value={inputDevice} onChange={event => chooseInput(event.target.value)}>
                 {deviceOptions(devices.inputs, inputDevice, devices.defaultInput)}

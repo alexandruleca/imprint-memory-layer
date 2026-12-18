@@ -91,7 +91,16 @@ The canceler run `46855531241` cancelled all seven between 09:53:32 and 09:53:36
 
 ## Known gaps
 
-- The native test jobs run the Python suite in parallel workers, `python scripts/run-tests.py -v` ([ADR 0333](adr/0333-the-python-suite-runs-in-parallel-workers-in-ci.md)), and get 60 minutes, or 120 on Windows. A worker still running after 45 minutes prints its stacks and fails; on Windows, whose VM shares the host with the Linux jobs, it gets 90, and under arm64 emulation 120. A worker prints its output when it ends; a passing one is folded into a group. The summary ends with why tests were skipped, by reason, so a missing tool shows: the relay's end-to-end tests skip without Go on `PATH` or `IMPRINT_TEST_RELAY`. The emulated arm64 tests run nightly for releases and get 180.
+- The native test jobs run the Python suite in parallel workers with `python scripts/run-tests.py -v` ([ADR 0333](adr/0333-the-python-suite-runs-in-parallel-workers-in-ci.md)) and get 60 minutes, or 120 on Windows.
+  A worker still running after 45 minutes prints its stacks and fails, with 90 minutes allowed on Windows.
+  A worker prints its output when it ends and the logs group the output of passing workers.
+  The summary lists reasons for skips, including relay tests that need Go on `PATH` or `IMPRINT_TEST_RELAY`.
+- In [`arm64-release.yml`](../.github/workflows/arm64-release.yml), the full Python suite runs on native Linux x64 for the exact release tag.
+  Individual tests have fixed deadlines that can expire under qemu even when the worker finishes in time ([ADR 0505](adr/0505-linux-arm64-nightlies-run-the-full-python-suite-on-native-linux.md)).
+  The arm64 job runs Go checks and the tag's Python runtime and packaging tests with two Python workers and the usual 45-minute worker limit.
+  Releases before the parallel runner use `unittest` directly.
+  The emulated tests and the separate smoke of the extracted archive get 90 minutes each.
+  A failure on either architecture or in the smoke blocks attachment.
 - On emulated arm64 (now the nightly `arm64-release.yml` test job), `go test ./...` once printed nothing until the job's 150-minute timeout (T-4rcdd). It is now its own step: `timeout --signal=ABRT --kill-after=30s 20m`, inside a 22-minute step limit. A passing run takes 1–2 minutes. A hung test binary is still reported first by `go test`'s own 10-minute `-timeout`, with its stacks. At 20 minutes the go command gets `SIGABRT` and dumps its goroutines. `QUIT` would print nothing, because the go command traps it. Without `--foreground`, the signal reaches the whole process group, so no compiler or test binary is left running. The step then fails with a `go test ./... ran past 20 minutes` error. Throwaway arm64 containers have no host mounts, so runs do not share a Go build cache. A hang there is the Go toolchain under qemu-user, not a shared lock or a stuck module download: `go vet` had already finished in the hanging run.
 - Under qemu-user the test interpreter has crashed with a segmentation fault (exit code 139) in a test that passes on every native runner and passed in the emulated job before. The suite runs with `-X faulthandler`, so a crash prints each thread's Python stack. Rerun the job once; a crash that repeats in the same test is a defect to fix, not emulation.
 - Every other job and step gets 60 minutes. The runners share one host, and while it is busy, for example installing a Windows VM, jobs take several times longer than on hosted runners; the limits catch hangs, not slow runs.

@@ -1,6 +1,6 @@
 import { personHeaders } from "./api";
 import {
-  encodeWav, MicrophoneAccessError, microphoneAccessAllows, microphoneProblem,
+  encodeWav, MicrophoneAccessError, microphoneAccessAllows, microphoneProblem, microphoneSettingsHelp,
   openVoiceMicrophone, VoiceGate, type MicrophoneStep,
 } from "./voice-client";
 import { readVoicePreferences } from "./voice-preferences";
@@ -9,6 +9,8 @@ export type DictationState = {
   phase: "idle" | "loading" | "missing" | "installing" | "listening" | "finishing" | "error";
   detail?: string;
   percent?: number;
+  /** The system refused the microphone, and its settings can allow it. */
+  settings?: boolean;
 };
 
 /** A rolling 20 ms gate. A pause ends a phrase, never the session. At the WAV
@@ -128,7 +130,7 @@ export class Dictation {
       await context.resume();
       if (this.socket && !this.finishing) this.update({ phase: "listening" });
     } catch (error) {
-      if (this.socket) this.fail(microphoneProblem(step, error, platform));
+      if (this.socket) this.fail(microphoneProblem(step, error, platform), microphoneSettingsHelp(step, error, platform));
     }
   }
 
@@ -157,7 +159,7 @@ export class Dictation {
     }
   }
 
-  private fail(detail: string) { this.end({ phase: "error", detail }); }
+  private fail(detail: string, settings = false) { this.end({ phase: "error", detail, settings }); }
 
   private end(state: DictationState) {
     this.dispose();

@@ -93,6 +93,8 @@ for (const id of wanted) {
   }
   const dest = path.resolve(here, `../public/models/imprint-${id}.glb`);
   await fs.writeFile(dest, glb);
+  // Star view uses the eye alone without loading the complete Echo model.
+  if (id === "echo") await fs.writeFile(path.join(path.dirname(dest), "echo-eye.png"), synapticIris(256));
   console.log(`${dest}: ${glb.length} bytes, ${avatar.artwork}`);
 }
 

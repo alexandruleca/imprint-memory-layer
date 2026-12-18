@@ -172,6 +172,8 @@ from .browser_api import router as browser_router
 app.include_router(browser_router)
 from .voice_api import router as voice_router, sessions as voice_sessions
 app.include_router(voice_router)
+from .connections_api import router as connections_router  # noqa: E402
+app.include_router(connections_router)
 from .schedule_api import router as schedule_router
 app.include_router(schedule_router)
 from .person_notes_api import router as notes_router
@@ -1379,7 +1381,7 @@ def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, sum
     pending_tool = None
     # The reply as streamed so far. When the user stops the reply (or this
     # generator is closed), what was already shown stays in the conversation.
-    partial, answered = [], False
+    partial, answered, note = [], False, None
     options = {"cancel_event": cancel} if cancel is not None else {}
     if ask is not None:
         options["ask"] = ask
@@ -1391,6 +1393,8 @@ def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, sum
             etype = ev.get("type")
             if etype == "summary":
                 chat_store.set_summary(sid, ev.get("text", ""), ev.get("covers", 0), ev.get("retry_after", 0))
+            elif etype == "fallback":
+                note = ev.get("text")
             elif etype == "token":
                 partial.append(ev.get("text", ""))
             elif etype == "tool_call":
@@ -1406,7 +1410,7 @@ def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, sum
             elif etype == "assistant_message":
                 answered = True
                 chat_store.append_message(
-                    sid, role="assistant", content=ev.get("text", ""),
+                    sid, role="assistant", content=ev.get("text", ""), **({"note": note} if note else {}),
                 )
             yield f"data: {json.dumps(ev)}\n\n"
     except Exception as e:
@@ -1414,7 +1418,7 @@ def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, sum
     finally:
         text = "".join(partial).strip()
         if not answered and text:
-            chat_store.append_message(sid, role="assistant", content=text)
+            chat_store.append_message(sid, role="assistant", content=text, **({"note": note} if note else {}))
 
 
 # ── SSE live updates ───────────────────────────────────────────
