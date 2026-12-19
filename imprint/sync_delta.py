@@ -129,7 +129,7 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
     small datasets, and reads neither Qdrant nor the graph (ADR 0508)."""
     from . import satellite
     if satellite.enabled():
-        return {**{dataset: {} for dataset in DATASETS}, **_small_manifest(workspace)}
+        return small_manifest(workspace)
     from . import source_snapshots
     from . import vectorstore as vs
 
@@ -158,6 +158,13 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
     from . import organize, placement_sync
     return {'memories': memories, 'facts': facts, 'sources': sources, 'placements': placement_sync.manifest(workspace),
             'organize': organize.manifest(workspace), 'backlog': backlog, **_small_manifest(workspace)}
+
+
+def small_manifest(workspace: str) -> dict[str, dict[str, float]]:
+    """The manifest of a satellite, and the one a device lists for a
+    satellite peer: its small datasets alone, so no key of a memory, fact or
+    source snapshot reaches the satellite (ADR 0508)."""
+    return {**{dataset: {} for dataset in DATASETS}, **_small_manifest(workspace)}
 
 
 def _small_manifest(workspace: str) -> dict[str, dict[str, float]]:
@@ -387,6 +394,10 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         # A previous release imports new facts but cannot update an existing
         # fact's end. Keep its membership-only comparison on both sides.
         local = {**local, 'facts': dict.fromkeys(local.get('facts', {}), 0.0)}
+    if 'satellite' in extras:
+        # A satellite is not shown what it may not take either: a manifest's
+        # keys name facts and source snapshots (ADR 0508).
+        local = {dataset: records if dataset in SATELLITE_EXTRAS else {} for dataset, records in local.items()}
     if provider:
         await channel.send({'kind': 'manifest', 'data': await asyncio.to_thread(encode, local)})
         remote = await asyncio.to_thread(decode, (await channel.recv(timeout=WAIT)).get('data'))

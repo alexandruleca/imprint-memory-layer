@@ -3,7 +3,8 @@
 It refuses Qdrant's client, numpy and llama.cpp, as a phone without them
 would, makes a Task of its own, and runs a paired exchange with the test's
 desktop over a local socket (ADR 0508). It prints what it received, what it
-holds afterwards, and every refused import, as one line of JSON.
+holds afterwards, what the desktop's manifest listed, and every refused
+import, as one line of JSON.
 
     python -I tests/satellite_peer.py <port> <repository folder>
 """
@@ -40,6 +41,7 @@ class End:
 
     def __init__(self, reader, writer):
         self.reader, self.writer = reader, writer
+        self.shown: dict = {}  # how many keys of each dataset the desktop's manifest listed
 
     async def send(self, frame):
         await self.send_line(json.dumps(frame))
@@ -52,7 +54,10 @@ class End:
         line = await asyncio.wait_for(self.reader.readline(), timeout)
         if not line:
             raise ConnectionResetError('the desktop closed the connection')
-        return json.loads(line)
+        frame = json.loads(line)
+        if isinstance(frame, dict) and frame.get('kind') == 'manifest':
+            self.shown = {dataset: len(keys) for dataset, keys in sync_delta.decode(frame['data']).items()}
+        return frame
 
 
 async def main():
@@ -75,6 +80,7 @@ async def main():
         'notes': sorted(person_notes.get(note['id'], 'default')['body'] for note in person_notes.list_notes('default')['notes']),
         'reminders': sorted(entry['title'] for entry in schedule.list_entries('upcoming', limit=100)['entries']),
         'held': {dataset: len(keys) for dataset, keys in held.items()},
+        'shown': end.shown,
         'attempted': attempted,
         'loaded': sorted(name for name in sys.modules if name.partition('.')[0] in BLOCKED),
     }))

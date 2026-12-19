@@ -250,7 +250,8 @@ delta protocol version. A peer without it gets and sends whole workspaces
 ([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
 A **satellite**, such as the Android app, says `satellite: true` in this handshake ([ADR 0508](adr/0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md), `sync.satellite`).
 It is sent no memories, facts, source snapshots or memories that wait for tagging, and sends none; it exchanges the Board, Notes, Artifacts, core memories, skills, personas and reminders, and recordings where both devices turn them on.
-Its manifest lists only those, so it reads no Qdrant and loads no embedding runtime.
+Its manifest lists only those, so it reads no Qdrant and loads no embedding runtime, and a device lists a satellite the same small manifest, so the phone sees no key of a memory, fact or snapshot.
+Pairing with a satellite skips the whole-workspace sync that follows a desktop's pairing: the session ends once paired, whichever side the satellite is on, and the paired exchange brings the rest. A satellite takes no one-time sync.
 Every device that can serve one says `satellites: true`; a satellite stops before any transfer with a device that does not, and says that device needs an update.
 A device records at every handshake whether its peer is a satellite, and its Dispatcher neither waits for a satellite nor sends it claims ([exchanging at once](#exchanging-at-once-for-the-dispatcher)).
 A satellite says so already in the first authenticated message of the handshake, which is stored with the time the pair was seen, so a handshake that ends early never makes it a device to wait for.

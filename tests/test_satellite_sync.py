@@ -163,6 +163,28 @@ class ExchangeTests(unittest.TestCase):
         self.exchange(OLDER)
         self.assertIs(sync_pairs.get('pair-1')['peer_satellite'], False)
 
+    def test_a_desktop_lists_a_satellite_peer_only_the_small_datasets_and_reads_no_memories(self):
+        frames = [{'pair_id': 'pair-1', 'state': 'active', 'enabled': True, 'workspace': 'default',
+                   'ends_one': True, 'satellite': True},
+                  {'digest': 'a' * 64, 'delta': sync_delta.VERSION, 'storing': True, **SATELLITE}]
+        sent = []
+
+        class Channel:
+            async def send(self, frame):
+                sent.append(frame)
+
+            async def recv(self, timeout=None):
+                return frames.pop(0)
+        tasks.create(title='Made on the laptop', project='istaryo', workspace='default')
+        with patch.object(sync_delta, 'manifest', side_effect=AssertionError('listed the whole workspace')):
+            exchanged = asyncio.run(sync_pairs.exchange(Channel(), self.pair, self.pair['peer'], provider=True))
+        listed = exchanged['_manifest']
+        self.assertEqual({dataset: listed[dataset] for dataset in sync_delta.MEMORY_DATASETS},
+                         {dataset: {} for dataset in sync_delta.MEMORY_DATASETS})
+        self.assertEqual(len(listed['tasks']), 1)
+        snapshot = next(frame for frame in sent if 'digest' in frame)
+        self.assertEqual(snapshot['digest'], sync_delta.digest(sync_delta.small_manifest('default'), fact_ends=True))
+
     def test_a_satellite_stops_before_any_transfer_with_a_release_that_cannot_serve_it(self):
         with Satellite(), self.assertRaisesRegex(ValueError, 'pixel .*cannot sync with a satellite'):
             self.exchange(OLDER)
@@ -365,6 +387,7 @@ class SatelliteExchangeTests(unittest.TestCase):
         self.assertEqual(phone['notes'], ['Buy the long cable before the demo.'])
         self.assertEqual(phone['reminders'], ['Call Dan'])
         for dataset in sync_delta.MEMORY_DATASETS:
+            self.assertEqual(phone['shown'][dataset], 0, dataset)  # not even a fact's or snapshot's key
             self.assertEqual(phone['held'][dataset], 0, dataset)
             self.assertEqual(sum((phone['received'].get(dataset) or {}).values()), 0, dataset)
         self.assertEqual((phone['received']['tasks']['inserted'], phone['received']['notes']['inserted']), (1, 1))

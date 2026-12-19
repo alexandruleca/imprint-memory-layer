@@ -43,6 +43,7 @@ The flag is learned again at every handshake and kept in the pair record.
 
 **What a satellite takes and offers.**
 A device sends a satellite no memories, facts or source snapshots, and takes none from it.
+Nor does it show them: the manifest it lists for a satellite holds only the small datasets, so no fact's or snapshot's key reaches the phone, and the device reads no Qdrant for it.
 It exchanges the extras both devices offer, as today: Board (`tasks`), `notes`, `artifacts`, `core`, `registry`, and `recordings` when both turn `sync.recordings` on.
 Reminders become such a dataset in [ADR 0512](0512-reminders-sync-between-paired-devices.md).
 A Note written on a satellite reaches a laptop as a Note, and the laptop makes its searchable copy as a receiving device already does.
@@ -65,9 +66,12 @@ A pair whose other device never said it is a satellite, such as one of an older 
 A satellite shows the Board to the person, who can create, comment, move and approve there.
 Its `platform:<device>` setting says it takes no Board work, so a Task is never targeted at it.
 
-**Pairing stays the same.**
+**Pairing stays the same, without the whole-workspace sync.**
 A satellite pairs with the share code, SPAKE2, the device approval and the relay as any device does.
 Its pairs are two-way, because the phone writes Notes and Tasks and the live link needs pairs that send both ways.
+A desktop's pairing session goes on to send each device's whole workspace once. A session with a satellite on either side ends once paired instead, and the paired exchange brings the small datasets:
+- a satellite's grant says `satellite: true`, so a device that pairs with one stops there too;
+- a satellite takes no one-time sync without a pairing, and refuses the whole-workspace requests an older desktop sends.
 
 ## Rejected alternatives
 
@@ -97,6 +101,10 @@ Its pairs are two-way, because the phone writes Notes and Tasks and the live lin
 
 ## Validation
 
-Proposed: nothing is built yet.
+Proposed: the desktop side and the satellite's sync core are built; no phone has synced yet.
 The code paths above were read on `dev` at 31ebc441 on 2026-12-19, and the sizes come from the live installation's `/api/stats` and data folder that day.
-Task T-cx0ya's spike measures the Qdrant-free sync core on an emulator; Task T-wxh90 builds and tests the handshake flag and the Dispatcher's exemption.
+Task T-cx0ya's spike measures the Qdrant-free sync core on an emulator.
+Task T-wxh90 built the handshake flag, the small manifest and the Dispatcher's exemption. On Linux (WSL2, Python 3.12):
+- `tests/test_satellite_sync.py` runs a paired exchange with a satellite in a fresh interpreter that refuses `qdrant_client`, `numpy` and `llama_cpp`. The phone is shown and sent no memory, fact or snapshot, and the Board, Notes and reminders travel both ways;
+- `tests/test_sync_pairs.py`, through a real relay: pairing ends the session whichever side the satellite is on and moves no workspace; a satellite takes no one-time sync and refuses an older desktop's whole-workspace request;
+- the Dispatcher's exemption, including a hello that was not written and a link that dropped, in `tests/test_satellite_sync.py` and `tests/test_dispatch_claims.py`.
