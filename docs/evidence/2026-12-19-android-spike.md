@@ -171,7 +171,8 @@ The exchange took 3.36 s and 1.13 s of CPU.
 | A minute later | 81,844 | 174,776 |
 
 PSS grew slowly over the hour of paired sync below: 77,645 kB after 20 minutes, 78,431 kB after 40 and 78,833 kB after 60, with private dirty memory going from 43,172 to 44,200 kB.
-That is about 1 MB an hour while the laptop added six Tasks and six Notes. It looks like the Board itself and Python's allocator keeping freed memory, not a leak, but a day-long run on a physical phone should confirm it.
+That is about 1 MB an hour while the laptop added six Tasks and six Notes.
+It looks like the Board itself and Python's allocator keeping freed memory, not a leak, but a day-long run on a physical phone should confirm it.
 
 ### One hour of paired sync
 
@@ -204,6 +205,7 @@ A phone in the person's pocket would not run this way: Android stops a backgroun
 
 The arm64-v8a release APK also installs and pairs on the x86_64 emulator, which runs it through its ARM translation (`libndk_translation`; `primaryCpuAbi=arm64-v8a`).
 That proves only that the arm64 build works: `Python.start()` took 5.2 s and importing the sync core 1.87 s under translation, which says nothing about a real arm64 phone.
+That run came before release builds stopped taking the `adb` extras (f4e52480); to repeat it, build `assembleArm64Debug`.
 
 ## Problems met
 
@@ -223,10 +225,11 @@ python -m imprint.cli_sync watch &
 
 # App
 cd android && echo "sdk.dir=$ANDROID_HOME" > local.properties
-./gradlew assembleX86_64Release assembleArm64Release
+./gradlew assembleX86_64Debug assembleArm64Release   # the emulator's debug build pairs; release builds give the sizes above
 avdmanager create avd -n istaryo-spike -k "system-images;android-36;google_apis_playstore;x86_64" -d pixel_6
 emulator -avd istaryo-spike -port 5580 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
-adb -s emulator-5580 install -r app/build/outputs/apk/x86_64/release/app-x86_64-release.apk
+# Only a debug build takes the extras below: the Activity is exported, so a release build ignores them
+adb -s emulator-5580 install -r app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk
 adb -s emulator-5580 shell am start -n com.istaryo.satellite/.MainActivity --es code ws://10.0.2.2:8430/<room>-<pin>
 adb -s emulator-5580 shell am start -n com.istaryo.satellite/.MainActivity --es task "A Task made on the phone"
 adb -s emulator-5580 logcat -v epoch -s python.stdout:*
