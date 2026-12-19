@@ -3,8 +3,11 @@ title: ADR 0252 — A device lets a paired device answer its agents only when th
 description: Answering an agent's permission prompt or question, messaging it and stopping its Dispatched run from another device go over the live link only when the person, on the agent's own device, has ticked that paired device; off by default, never granted from the asking side, and every remote action says which device sent it.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-29
+- Amended by:
+  - [ADR 0507](0507-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md) — proposed: a browser controller paired with this device also acts on its agents, under permissions of its own and with a passkey for each approval; a controller's request a paired device forwards runs under this record's grant to that device and names both
+  - [ADR 0510](0510-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md) — proposed: a second switch per paired device, "Let `<device>` start sessions here", off by default and set only on the device that would run the session
 - Related: [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) (answering a prompt from this device's dashboard), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (messages to an agent), [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (Dispatched runs and their stop)
 
 ## Context
