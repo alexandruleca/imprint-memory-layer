@@ -397,6 +397,7 @@ The relay joins the two and passes every frame on unchanged, sealed end to end, 
   A device announces at most 64 hashes and takes 16 controllers at once; the next gets 503, and a newer controller on an id replaces the older.
   A controller may send 100 frames at once and 50 a second, a device 400 and 200, and either is closed with 1008 past that.
   Each direction of a join may fall 4 MiB behind, and all the joins of an instance 128 MiB: past that the join is closed with 1013, never the device or its other controllers.
+  A side that takes nothing for 5 seconds more is cut off without the close frame.
   Its connections count against the connection limits above, and the relay pings them as it pings room members.
 - **Several instances.** A device's connection stays where it arrived, which registers its ids with their homes; a controller is forwarded to its id's home and on to that instance.
 - **Turning it off.** `istaryo relay --no-remote` turns the channel off: both paths answer 404, as any other path off the root, and `/health` says `"remote": false`.

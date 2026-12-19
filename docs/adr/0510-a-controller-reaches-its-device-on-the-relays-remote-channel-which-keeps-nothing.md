@@ -82,6 +82,7 @@ A-h26zc's design keeps it on the person's devices, and the relay keeps nothing.
   A controller that takes its device's frames too slowly is closed with 1013 and its device hears `fell behind`; one that sends faster than its device takes is closed the same way, and its device hears `device behind`.
   Either way only that join ends, never the device or its other controllers.
   A device that leaves 4 MiB of the relay's own messages unread is closed, and a write to either side has the 30 seconds a write on `/_share` has.
+  A connection closed this way, whose waiting frames the relay drops, has 5 seconds to take the frame already being written to it. If it takes none of it, its socket is cut without a close frame, since one could only follow that frame. The close handshake itself is bounded by the WebSocket library: 5 seconds to write, then 5 for the answer.
 - Connections to `/_remote` count against ADR 0383's connection limits per process and per address, as `/_share` connections do.
   A forwarded controller counts on each instance it passes, as a forwarded room client does.
 - The relay pings both sides as it pings room members ([ADR 0416](0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md)).
@@ -135,7 +136,7 @@ The relay logs no payload and no id.
 Proposed: the relay's side is built and tested; devices and browsers do not use it yet.
 Remote control 05 (Task T-c12ep) built `/_remote` in `cmd/relay_remote.go`, the remote-id registrations and routing in `cmd/relay_cluster.go`, and `--no-remote` and `/health`'s `remote` in `cmd/relay.go`.
 
-Its Go tests in `cmd/relay_remote_test.go` ran on Linux (WSL2) with Go 1.25 and cover:
+Its Go tests in `cmd/relay_remote_test.go` ran on Linux (WSL2) with Go 1.27, and those of `-run 'Remote|Relay|Cluster|Health'` again in a `golang:1.25` container. They cover:
 - the id's derivation, against a vector computed apart from the code;
 - refusal with 404 before the upgrade of an id never announced, a withdrawn id, the ids of a device that left and malformed ids;
 - frames passing both ways byte for byte, empty frames and bytes that are not UTF-8 included, with `open` and `closed` and the right connection numbers;
@@ -143,6 +144,7 @@ Its Go tests in `cmd/relay_remote_test.go` ran on Linux (WSL2) with Go 1.25 and 
 - the 17th controller refused with 503, a controller on the same id replacing the older, and frames over 1 MiB closing their sender with 1009;
 - the token buckets, as a unit and on live sockets, and a controller's text frame closing it;
 - a device that leaves closing its controllers, and a join cut, not the device, when either side falls a queue behind (the test lowers it from 4 MiB), with the instance's pool empty afterwards;
+- a controller that falls behind and reads again hearing 1013, and the socket of one that never reads again closed within the cut grace (lowered to 200 ms), not after the write timeout. The paused readers receive into 256 KiB: below loopback's 64 KiB segment, a reader that starts again is fed by zero-window probes, which under load in a `golang:1.25` container ran past the write timeout;
 - connections counted against the per-address limit and refused with 429 at it, and a device from a web page refused with 403;
 - `--no-remote` answering 404 on both paths, none of them a room, and `/health`'s `remote`;
 - three instances on loopback over mutual TLS: ids homed on the device's instance and on another, reached through the home, from the home itself and from a third instance, a replacement across instances, refusal once the device left, and a home keeping remote ids apart from links and forgetting them with their holder.

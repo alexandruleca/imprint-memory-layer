@@ -638,18 +638,39 @@ func TestRemoteDeviceThatLeavesClosesItsControllers(t *testing.T) {
 	rt.refused(id2, http.StatusNotFound)
 }
 
-// smallBufferDial gives a connection that takes little before it stops
-// reading, so the relay's queue, not the sockets, holds what waits.
-func smallBufferDial() *websocket.DialOptions {
+// pausedReaderDial dials for a reader that stops reading and may start
+// again. Its receive buffer is fixed, so what the kernels hold for it is
+// bounded, and above loopback's 64 KiB segment: once it reads again it
+// takes what waits at once. Below the segment it would be fed by
+// zero-window probes a few KiB at a time, on a loaded machine more slowly
+// than the relay's write timeout allows.
+func pausedReaderDial() *websocket.DialOptions { return receiveBufferDial(256 << 10) }
+
+// stoppedReaderDial dials for a reader that never reads again: with 4 KiB
+// to receive into, the relay's write of a larger frame stops in its middle.
+func stoppedReaderDial() *websocket.DialOptions { return receiveBufferDial(4 << 10) }
+
+func receiveBufferDial(size int) *websocket.DialOptions {
 	return &websocket.DialOptions{HTTPClient: &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 			if err == nil {
-				_ = conn.(*net.TCPConn).SetReadBuffer(4096)
+				_ = conn.(*net.TCPConn).SetReadBuffer(size)
 			}
 			return conn, err
 		},
 	}}}
+}
+
+// relayTrackedNow is the set of client sockets the relay tracks now.
+func relayTrackedNow() map[*websocket.Conn]bool {
+	relayClientsMu.Lock()
+	defer relayClientsMu.Unlock()
+	now := make(map[*websocket.Conn]bool, len(relayClients))
+	for conn := range relayClients {
+		now[conn] = true
+	}
+	return now
 }
 
 // TestRemoteEndsAJoinThatFallsBehind: a controller that stops reading is
@@ -660,13 +681,13 @@ func TestRemoteEndsAJoinThatFallsBehind(t *testing.T) {
 	key, id := testRemoteKey("behind")
 	d := rt.device()
 	d.announce(key)
-	stuck, _, err := rt.dialController(id, smallBufferDial())
+	stuck, _, err := rt.dialController(id, pausedReaderDial())
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.expect("open")
 	payload := make([]byte, 128<<10)
-	for range 100 {
+	for range 200 { // more than the kernels' buffers take before the queue fills
 		d.data(1, payload) // dropped once the controller is cut
 	}
 	if closed := d.expect("closed"); closed.Conn != 1 || closed.Reason != remoteFellBehind {
@@ -685,12 +706,12 @@ func TestRemoteEndsAJoinThatFallsBehind(t *testing.T) {
 	// A device that reads too slowly for its controller: the controller is
 	// cut, not the device.
 	slowKey, slowID := testRemoteKey("slow device")
-	slow := dialRemoteDevice(t, rt.wsURL(remotePath), smallBufferDial())
+	slow := dialRemoteDevice(t, rt.wsURL(remotePath), pausedReaderDial())
 	slow.announce(slowKey)
 	flooding := rt.controller(slowID)
 	slow.expect("open")
 	go func() {
-		for range 80 { // within the controller's burst
+		for range 96 { // within the controller's burst, and more than the kernels take
 			ctx, cancel := remoteTestContext()
 			err := flooding.Write(ctx, websocket.MessageBinary, payload)
 			cancel()
@@ -717,6 +738,49 @@ func TestRemoteEndsAJoinThatFallsBehind(t *testing.T) {
 			t.Fatalf("the pool still holds %d bytes", rt.rr.queued.Load())
 		}
 	}
+}
+
+// TestRemoteCutsAControllerThatNeverReadsAgain: once its join ends, the
+// frame the relay is writing to it gets the cut grace, and then its socket
+// closes, long before the write timeout. (A close the relay has begun
+// writing is bounded by the websocket library itself: 5 s, then 5 s for
+// the answer.)
+func TestRemoteCutsAControllerThatNeverReadsAgain(t *testing.T) {
+	const grace = 200 * time.Millisecond
+	rt := newRemoteTestWith(t, func(rr *remoteRelay) { rr.queueLimit, rr.cutGrace = 256<<10, grace })
+	key, id := testRemoteKey("never reads")
+	d := rt.device()
+	d.announce(key)
+	before := relayTrackedNow()
+	if _, _, err := rt.dialController(id, stoppedReaderDial()); err != nil {
+		t.Fatal(err)
+	}
+	d.expect("open")
+	var socket *websocket.Conn // the relay's side of it
+	for socket == nil {
+		for conn := range relayTrackedNow() {
+			if !before[conn] {
+				socket = conn
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	payload := make([]byte, 128<<10)
+	for range 200 { // more than the kernels' buffers take before the queue fills
+		d.data(1, payload)
+	}
+	if closed := d.expect("closed"); closed.Conn != 1 || closed.Reason != remoteFellBehind {
+		t.Fatalf("closed %+v", closed)
+	}
+	if testtime.Slack(grace+3*time.Second) >= shareWriteTimeout() {
+		t.Skip("the slack reaches the write timeout, which would close it anyway")
+	}
+	for deadline := time.Now().Add(testtime.Slack(grace + 3*time.Second)); relayTrackedNow()[socket]; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the relay still holds the socket of a controller that fell behind and reads nothing")
+		}
+	}
+	d.announce() // the device goes on
 }
 
 // TestRemoteConnectionsCountAgainstTheConnectionLimits and never become
