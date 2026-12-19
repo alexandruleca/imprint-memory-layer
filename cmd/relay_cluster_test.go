@@ -30,6 +30,7 @@ type fakeLocal struct {
 	mu        sync.Mutex
 	live      map[string]bool // room → paired
 	announced []string
+	remoteIDs []string // remote-control ids announced here
 	unpaired  []string // rooms closed as conflicts
 	from      []string // instances whose clients were closed
 }
@@ -57,6 +58,12 @@ func (f *fakeLocal) links() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.announced)
+}
+
+func (f *fakeLocal) remotes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.remoteIDs)
 }
 
 func (f *fakeLocal) announces(id string) bool {
@@ -638,7 +645,7 @@ type shareInstance struct {
 func newShareInstance(t *testing.T) *shareInstance {
 	t.Helper()
 	share := newShareRelay(shareTestHost)
-	handler := share.handler(relayMux("v1.2.3", relayPage, share))
+	handler := share.handler(relayMux("v1.2.3", relayPage, share, nil))
 	in := newTestInstance(t, testPeerSecret, handler)
 	in.relayCluster.local = relayProcess{share: share}
 	share.cluster = in.relayCluster

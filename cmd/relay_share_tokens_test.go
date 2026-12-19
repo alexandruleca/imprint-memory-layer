@@ -275,7 +275,7 @@ func TestRelayHealthReportsPublicLinksAccess(t *testing.T) {
 	tokened.access = access
 	for want, share := range map[string]*shareRelay{"open": newShareRelay(shareTestHost), "token": tokened, "": nil} {
 		rec := httptest.NewRecorder()
-		relayHealthFor("v1.2.3", share)(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+		relayHealthFor("v1.2.3", share, nil)(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
 		var fields map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &fields); err != nil {
 			t.Fatal(err)
