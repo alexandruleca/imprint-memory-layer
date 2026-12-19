@@ -57,8 +57,11 @@ def build(version, commit, retained):
             raise SystemExit('Release IDs must be unique')
         manifests[older['release']] = older
     objects[f'releases/{version}/manifest.json'] = (json.dumps(manifest, indent=2) + '\n').encode()
-    objects['worker.mjs'] = (parser + '\nexport const current = ' + json.dumps(version) +
-                             ';\nexport const releases = ' + json.dumps(manifests) + ';\n' + gateway).encode()
+    module = (parser + '\nexport const current = ' + json.dumps(version) +
+              ';\nexport const releases = ' + json.dumps(manifests) + ';\n' + gateway)
+    # workerd treats all named exports as entry points. Only Node needs those names.
+    objects['gateway.mjs'] = module.encode()
+    objects['worker.mjs'] = re.sub(r'^export (?!default )', '', module, flags=re.MULTILINE).encode()
     for name in ['server.mjs', 'wrangler.toml']:
         objects[name] = (GATEWAY / name).read_bytes()
     objects['LICENSE'] = Path('LICENSE').read_bytes()

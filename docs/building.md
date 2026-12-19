@@ -5,7 +5,8 @@ description: Build the CLI, dashboard, desktop shell and native installers, with
 
 ## Local builds
 
-Build and verify the [independent viewer](public-link-viewer.md) separately with `make viewer-dist VERSION=<release>`.
+Build the [independent viewer](public-link-viewer.md) separately with `make viewer-dist VERSION=<release>`.
+Verify it with `(cd dist/viewer && sha256sum -c SHA256SUMS)`.
 
 ```bash
 make build                         # current platform CLI

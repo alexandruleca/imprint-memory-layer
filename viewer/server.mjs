@@ -1,7 +1,7 @@
 // Bind only on loopback behind a trusted TLS terminator preserving Host.
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
-import {serve, releases} from './worker.mjs';
+import {serve, releases} from './gateway.mjs';
 
 const env = {VIEWER_HOST: process.env.VIEWER_HOST, BUCKET_ORIGIN:'https://local.files.your-objectstorage.com'};
 if (!env.VIEWER_HOST) throw Error('Set VIEWER_HOST to the exact public viewer suffix');

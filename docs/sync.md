@@ -87,13 +87,15 @@ A device sends its token only to the relay its `share.token` names, as `<relay h
 
 `--public-links-block <file>` takes links down ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)).
 For v2 take the 24 characters after `v-` as the id.
+For v2 take the 24 characters after `v-` in the viewer or page name.
 The file lists link ids, the first label of a legacy link's address, one per line and optionally followed by `# note`; `<id>-p`, its page's label, names the same link, and lines starting with `#` are comments.
 A listed link's `GET /bundle` answers 410 with `Imprint-Share-Ended: taken-down`, and the viewer says the relay's operator took it down and clears the page's origin as for any 410; no device is asked for it, and its visitors' running requests are cut.
 The relay still remembers which device announced the link, so removing the id brings the link back at once, for as long as it has left.
 The relay reads the file again when it changes, at each `/bundle` request and every 10 seconds, once it has not changed for 2 seconds (a list rewritten in place is empty for a moment, and reading it then would lift every takedown); a malformed line is logged by its line number and skipped, a file that cannot be read keeps the ids last read, and one that cannot be read at start stops the relay.
 The share host takes the form devices accept: a DNS name of at least two labels, or `localhost`, with an optional port; links use `http` only under `localhost`, where browsers treat plain HTTP as secure.
 Only embedded delivery needs wildcard DNS and a wildcard TLS certificate for `*.<share host>`.
-Under the share host only a link id's two names, `<id>` and `<id>-p`, are a link's; the share host itself and every other name under it, such as `sync.<share host>`, are the relay's own, with its page, `/health` and the sync rooms, so one domain can carry both.
+The relay serves embedded links on `<id>` and `<id>-p` and rejects v2 viewer and page names.
+The apex and `sync.<share host>` can serve the relay page, `/health` and sync rooms.
 The public relay does this on `quentistaryo.com` and accepts what it costs: a blocklist entry for one shared page could reach sync, and until the domain is on the list below, shared pages can read its cookies ([ADR 0432](adr/0432-the-relay-and-public-links-move-to-quentistaryo-com.md)).
 A relay of your own avoids both.
 Make the share host a domain of its own, such as `examplelinks.net`, used for nothing else and never a subdomain of a site with other uses, and list it on the [Public Suffix List](https://publicsuffix.org/submit/): each link's page runs its own scripts with its own origin, and until the list names the share host, a page can set a cookie for the whole domain that every other link's pages, and the relay's own page, then receive.

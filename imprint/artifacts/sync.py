@@ -555,6 +555,11 @@ _DATA = {
 }
 
 
+def valid_external_event(event: dict) -> bool:
+    """Apply the same checks to events a previous reader stored as unknown."""
+    return _checked(event) is not None
+
+
 def _checked(record: dict) -> dict | None:
     """An event another device sent, in the form this store keeps, or None
     when it is malformed."""

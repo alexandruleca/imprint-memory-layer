@@ -46,6 +46,10 @@ jobs:
           python3 scripts/viewer-dist.py --release "$VERSION" "${args[@]}"
           node --test cmd/share/testdata/*.test.mjs viewer/gateway.test.mjs
           (cd dist/viewer && sha256sum -c SHA256SUMS)
+      - name: Exercise the packaged Worker in workerd
+        run: |
+          npm install --prefix "$RUNNER_TEMP/edge" --ignore-scripts --no-audit --no-fund miniflare@4.20260730.0
+          NODE_PATH="$RUNNER_TEMP/edge/node_modules" node viewer/workerd.cjs
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/istaryo-viewer-*.tar.gz
@@ -84,8 +88,24 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.VIEWER_CF_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.VIEWER_ACCOUNT }}
-  production:
+  browser:
     needs: staging
+    runs-on: [self-hosted, linux, x64, viewer]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: viewer
+      - name: Require this release on both staging hosts before production review
+        run: |
+          mkdir -p dist/viewer
+          tar xzf "istaryo-viewer-$VERSION.tar.gz" -C dist/viewer
+          go build -o build/imprint .
+          LIVE_VIEWER=1 node viewer/browser.mjs
+  production:
+    needs: browser
     runs-on: [self-hosted, linux, x64, viewer]
     environment: viewer-production
     steps:

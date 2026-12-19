@@ -1,7 +1,7 @@
 """Public links (ADR 0412): the person shares one Version for a limited
 time through an independent viewer or an explicitly trusted relay.
 
-A link is three synced Artifact events: ``shared`` (the person's, with the
+A link has a synced ``shared`` or ``shared_external`` event (the person's, with the
 link's key and proof), ``unshared`` (the person's revocation, or Imprint's
 note that it expired) and ``share_views`` (each answering device's count).
 The fold (``state.py``) lists them without the key and proof; only
@@ -126,6 +126,8 @@ def _asked(url: str) -> tuple[str | None, str, bool, str, dict]:
     except (OSError, ValueError, http.client.HTTPException) as error:
         return None, f'Your relay did not answer ({error})', False, 'open', {}
     host = body.get('public_links') if isinstance(body, dict) else None
+    if isinstance(body, dict) and body.get('public_links_api_version') == 2:
+        host = body.get('public_links_scope', host)
     # A relay built before ADR 0413 reports no access and takes every device.
     access = 'token' if isinstance(body, dict) and body.get('public_links_access') == 'token' else 'open'
     if isinstance(host, str) and host:
@@ -463,8 +465,13 @@ def _shared_events(conn, uid: str) -> dict[str, dict]:
     for event in events(conn, uid):
         if event['kind'] in ('shared', 'shared_external') and event['actor'] == 'user':
             data = event['data']
-            if public_link.valid_route(data, event['kind'] == 'shared_external'):
-                found.setdefault(data['link'], data)
+            if event['kind'] == 'shared_external':
+                from .sync import valid_external_event
+                if not valid_external_event(event):
+                    continue
+            elif not public_link.valid_route(data, False):
+                continue
+            found.setdefault(data['link'], data)
     return found
 
 

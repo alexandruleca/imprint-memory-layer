@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {serve, current, releases} from '../dist/viewer/worker.mjs';
+import {serve, current, releases} from '../dist/viewer/gateway.mjs';
 
 const suffix = 'quentistaryo.com';
 const id = 'a'.repeat(24);
@@ -15,7 +15,7 @@ function get(url, options = {}, fetcher) {
   return serve(new Request(url,options), env, fetcher || (async request => {
     assert.equal(request.headers.get('cookie'), null);
     assert.equal(request.headers.get('authorization'), null);
-    assert.equal(request.redirect, 'error');
+    assert.equal(request.redirect, 'manual');
     const key = request.url.split('/').pop();
     assert.equal(request.url, env.BUCKET_ORIGIN + '/releases/' + current + '/' + key);
     const file = releases[current].files[key];
@@ -79,4 +79,22 @@ test('two links and different relay origins reuse only the verified object', asy
   assert.match(next.headers.get('Content-Security-Policy'),/other\.example/);
   assert.doesNotMatch(await next.text(),/Private|Notes/);
   assert.equal(calls,1);
+});
+
+test('the bootstrap, worker and replica stay on the selected release', async () => {
+  const script = async name => (await get(page + pinned + name)).text();
+  const bootstrap = await script('bootstrap.js');
+  assert.ok(bootstrap.includes('/' + pinned + 'sw.js'));
+  for (const name of ['bootstrap.html', 'replica']) {
+    const html = await script(name);
+    const dependencies = [...html.matchAll(/(?:src|href)="([^"]+)"/g)];
+    assert.ok(dependencies.length);
+    for (const [, path] of dependencies) {
+      assert.ok(path.startsWith('/' + pinned), path);
+      assert.equal((await get(page + path.slice(1))).status,200);
+    }
+  }
+  assert.match((await get(page + pinned + 'sw.js')).headers.get('Cache-Control'), /no-store/);
+  assert.match((await get(root + pinned + 'viewer.js')).headers.get('Cache-Control'), /immutable/);
+  assert.equal((await get(page + pinned.replace(current,'missing') + 'sw.js')).status,404);
 });

@@ -5,7 +5,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from imprint import artifacts, config, config_schema, sync_ws
-from imprint.artifacts import links, share_provider, sync
+from imprint.artifacts import links, share_provider, store, sync
 from test_artifacts_links import LinksTestCase
 
 
@@ -53,6 +53,18 @@ class ExternalViewerTests(LinksTestCase):
         self.assertIn(made['link'],share_provider.wanted()[self.pair,'malicious.example.com'])
         self.relays.return_value = self.relays.return_value[:1]
         self.assertFalse(any(made['link'] in group for group in share_provider.wanted().values()))
+
+    def test_upgrade_projects_viewer_links_a_legacy_reader_kept_unread(self):
+        made = links.create(self.state['id'])
+        records = [dict(e, type='event') for e in self.events()]
+        sync.import_records(records, 'peer')
+        with store.writing('peer') as conn:
+            uid = store.uid_of(conn, self.state['id'])
+            previous = store.state_of(conn, uid)
+            previous['links'] = []
+            conn.execute('UPDATE artifacts SET state = ? WHERE uid = ?', (json.dumps(previous), uid))
+            conn.execute('PRAGMA user_version = 3')
+        self.assertEqual(links.addresses(self.state['id'], workspace='peer')[0]['url'], made['url'])
 
     def test_legacy_relay_requires_explicit_choice(self):
         del self.health['public_links_api_version']

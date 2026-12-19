@@ -81,6 +81,11 @@ def fold(events: list[dict]) -> dict:
                 version['thumbnail'] = data['sha256']  # the earliest thumbnail wins on every device
             continue
         elif kind in ('shared', 'shared_external', 'unshared', 'share_views'):
+            if kind == 'shared_external':
+                # Earlier versions stored unknown events without validating them.
+                from .sync import valid_external_event
+                if not valid_external_event(event):
+                    continue
             _link_event(links, event, at)
             continue  # Public links are the person's bookkeeping, not a change of the Artifact
         elif kind in COMMENT_ACTORS:

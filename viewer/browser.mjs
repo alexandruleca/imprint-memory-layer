@@ -13,7 +13,7 @@ import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {Device} from '../cmd/share/testdata/present-device.mjs';
-import {serve, releases} from '../dist/viewer/worker.mjs';
+import {serve, releases, current} from '../dist/viewer/gateway.mjs';
 
 const external = process.env.LIVE_VIEWER === '1';
 const dir = mkdtempSync(tmpdir() + '/viewer-browser-');
@@ -49,7 +49,7 @@ function child(command, args) {
   return proc;
 }
 async function waitFor(fn) {
-  const end = Date.now()+30000;
+  const end = Date.now() + 30000 * (Number(process.env.IMPRINT_TEST_TIME_SCALE) || (process.env.CI ? 3 : 1));
   while (Date.now() < end) {
     const result = await fn();
     if (result) return result;
@@ -63,7 +63,7 @@ try {
   const cert = readFileSync(dir+'/cert');
   const pin = createHash('sha256').update(new X509Certificate(cert).publicKey.export({format:'der',type:'spki'})).digest('base64');
   const api = port+1;
-  child(process.env.RELAY || './build/imprint',['relay','--port',String(api),'--public-links','links.example.com',
+  if (!process.env.EXISTING_RELAY) child(process.env.RELAY || './build/imprint',['relay','--port',String(api),'--public-links','links.example.com',
     '--public-links-open','--public-links-api-origin',relayOrigin,'--public-links-viewer-host',suffix]);
   await waitFor(() => fetch('http://127.0.0.1:'+api+'/health').then(r=>r.ok,()=>false));
   const providerURL = 'ws://127.0.0.1:'+api+'/_share';
@@ -114,11 +114,20 @@ try {
   const page = await context.newPage();
   const errors = [];
   const all = [];
+  const delivered = [];
+  page.on('response', r => {
+    const url = new URL(r.url());
+    if (url.hostname.endsWith('.' + suffix.split(':')[0]) && !r.fromServiceWorker() &&
+        (url.pathname === '/' || url.pathname.startsWith('/.imprint/viewer/'))) {
+      delivered.push(r.headers()['x-viewer-release']);
+    }
+  });
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',req=>all.push(req.url()));
   page.on('console',msg=>{if(msg.type()==='error') console.error(msg.text().split('#')[0].slice(0,160));});
   const response = await page.goto(link.replace('#v=2&key=', '#v=2&key=B').slice(0,-1));
   assert.equal(response.status(),200);
+  assert.equal(response.headers()['x-viewer-release'],current);
   await page.waitForSelector('[data-state=address]');
   assert.equal(paths.length,0);
   for (mode of ['html','redirect','tamper']) {
@@ -157,6 +166,7 @@ try {
   }
   assert.ok(paths.every(path=>/^\/api\/public-links\/v2\/[a-z2-7]{24}\/(bundle|present|comment)$/.test(path)));
   assert.ok(all.every(s=>!s.includes(device.linkKey.toString('base64url'))));
+  assert.ok(delivered.length >= 5 && delivered.every(v => v === current), 'unexpected viewer release');
   assert.deepEqual(errors,[]);
   console.log('PASS', external ? 'live viewer' : 'local viewer + Comments', 'tag, redirects, HTML, tamper, SW, isolation, WSS, replica');
 } finally {

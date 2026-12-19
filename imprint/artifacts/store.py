@@ -98,7 +98,9 @@ _FOLD_READS = {1: frozenset(COMMENT_ACTORS),
                2: frozenset({'demo_ref', 'published'}),
                # Decks (ADR 0457): a Version names its speaker notes apart
                # from its files.
-               3: frozenset({'published'})}
+               3: frozenset({'published'}),
+               # A legacy reader stored external links without exposing their key at a v1 address.
+               4: frozenset({'shared_external'})}
 FOLD_VERSION = max(_FOLD_READS)
 
 

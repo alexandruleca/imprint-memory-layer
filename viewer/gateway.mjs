@@ -110,7 +110,7 @@ async function object(route, env, load, cache, ctx) {
     if (hit) return {bytes: await verified(hit, file), result: 'HIT'};
   }
   if (!/^https:\/\/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\.[a-z0-9-]+\.your-objectstorage\.com$/.test(env.BUCKET_ORIGIN)) throw Error();
-  const upstream = await load(new Request(env.BUCKET_ORIGIN + path, {redirect:'error', credentials:'omit'}));
+  const upstream = await load(new Request(env.BUCKET_ORIGIN + path, {redirect:'manual', credentials:'omit'}));
   const bytes = await verified(upstream, file);
   if (cache) {
     const write = cache.put(cacheKey, new Response(bytes, {headers: {

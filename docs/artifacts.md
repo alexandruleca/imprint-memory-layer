@@ -319,7 +319,9 @@ How a visitor's page reaches them:
 
 1. The chosen viewer host (the relay for embedded links) serves a small viewer on the link's address, with a banner saying an Istaryo user shared it and asking visitors not to enter passwords.
 2. The viewer asks the relay for the Version; the relay forwards the request to one of your paired devices that holds it and whose dashboard server runs (a home server or the Docker image counts), and streams back the device's answer.
-3. That answer is encrypted with the key in the address's `#` part, which browsers never send, so the relay passes on bytes it cannot read and stores nothing.
+3. The relay forwards the encrypted answer without storing it.
+   The browser omits the address's `#` part from requests.
+   The viewer code can read the key there, so embedded links require trusting the relay that supplies that code.
 4. The viewer decrypts it in the visitor's browser and shows the page in a sandboxed frame on an origin of the link's own, where it runs as it does on the Artifacts page, without forms, popups or navigating the visitor's tab.
 
 A document, diagram, code or picture Version travels with the view the dashboard shows of it.

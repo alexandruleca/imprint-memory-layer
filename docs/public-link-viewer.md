@@ -51,6 +51,7 @@ The host returned by health cannot change the viewer trust root.
 
 Set `--public-links-api-origin https://sync.example.com` with the existing access flags.
 This enables `public_links_api_version: 2` in health.
+On an API-only relay, `public_links_scope` reports the sharing domain and the legacy `public_links` field is absent so old clients cannot issue broken links.
 By default the relay permits the official viewer.
 Repeat `--public-links-viewer-host` to give the complete allowed list of suffixes with optional ports.
 The exact viewer Origin is mandatory for every v2 request including native clients.
@@ -77,9 +78,18 @@ go build -o build/imprint .
 node viewer/browser.mjs
 ```
 
+To exercise the packaged Worker with the Cloudflare runtime, install Miniflare in a temporary directory and run the test from the repository root.
+
+```bash
+edge=$(mktemp -d)
+npm install --prefix "$edge" --ignore-scripts --no-audit --no-fund miniflare@4.20260730.0
+NODE_PATH="$edge/node_modules" node viewer/workerd.cjs
+```
+
 The browser smoke needs Node 22+, dashboard dependencies and Chromium, OpenSSL and the Python environment.
 Use `RELAY`, `CHROMIUM` and `PLAYWRIGHT_PATH` for alternate paths.
 It tests only synthetic links.
+Use `EXISTING_RELAY=1` to test an isolated relay already listening on the loopback port immediately above `LOCAL_HTTPS_PORT` (default 19447).
 Use `LIVE_VIEWER=1 node viewer/browser.mjs --hosts` for the two exact staging route names.
 After binding them, `LIVE_VIEWER=1 node viewer/browser.mjs` opens them against the local independent test relay.
 
@@ -99,7 +109,7 @@ A plain file server with broad HTTPS and WSS permissions weakens those restricti
 The standalone server reads only local release objects.
 Keep earlier release directories alongside the current one and build with `RETAIN="path/to/old/manifest.json"` for rolling updates.
 All browser scripts and styles use the reserved `/.imprint/viewer/<release>/` path.
-The pinned worker is revalidated and has root scope on the page origin only.
+The pinned service worker is revalidated and has root scope on the page origin only.
 An Artifact still has its documented script, CDN and local file capabilities.
 
 ## Release operations
@@ -113,7 +123,7 @@ It does not isolate a compromised server from storage.
 The gateway checks object length, MIME and SHA-256 against its independently built manifest even on cache hits.
 A writer can still deny access.
 
-The manual viewer workflow expects a trusted isolated Linux x64 runner labelled `viewer`, with Node, Python, boto3 and Wrangler.
+The manual viewer workflow expects a trusted isolated Linux x64 runner labelled `viewer`, with Node, Python, boto3, Wrangler, Go, OpenSSL and Chromium with Playwright available via `PLAYWRIGHT_PATH`.
 Restrict all viewer environments to main and require independent reviewers for production before enabling deployment.
 Configure `VIEWER_REGION`, `VIEWER_BUCKET` and `VIEWER_ACCOUNT` as variables.
 Scope `VIEWER_S3_ACCESS` and `VIEWER_S3_SECRET` to viewer-storage and separate `VIEWER_CF_TOKEN` values to viewer-staging and viewer-production.
@@ -129,6 +139,9 @@ Keep the reverse proxy restricted to legacy labels.
 Disable analytics, Rocket Loader and script rewriting on viewer names.
 Do not log request URLs or headers.
 The gateway uses Cloudflare's per-location cache for unmodified release bytes by checksum.
+Check `X-Viewer-Release` and `X-Viewer-Cache` on a repeated synthetic GET.
+Expect a MISS on a cold edge and HIT after the background write at that location.
+A build uses the same cache entry for a file across link hosts, with no preview fields, cookies or relay locator in the cache key.
 Cache misses and evictions still incur reads.
 HTML, service worker responses and personalized policies bypass browser caching.
 Static filenames pinned to an immutable release can be cached for a year.

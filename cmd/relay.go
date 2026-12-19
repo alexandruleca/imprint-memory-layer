@@ -569,7 +569,7 @@ func relayHealth(version string) http.HandlerFunc { return relayHealthFor(versio
 // devices offer links only through a relay that reports one. Beside it,
 // whether sharing takes a token from the operator (ADR 0413).
 func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
-	publicLinks, access := "", ""
+	publicLinks, access, scope := "", "", ""
 	var api int
 	var embedded *bool
 	var viewers []string
@@ -578,6 +578,10 @@ func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
 		embedded = &share.embedded
 		if share.apiHost != "" {
 			api = 2
+			scope = share.host
+			if !share.embedded {
+				publicLinks = ""
+			}
 			viewers = share.viewerHosts
 		}
 	}
@@ -613,7 +617,8 @@ func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
 			API         int       `json:"public_links_api_version,omitempty"`
 			Embedded    *bool     `json:"public_links_embedded_viewer,omitempty"`
 			Viewers     []string  `json:"public_links_viewer_hosts,omitempty"`
-		}{status, version, count, relayedSessions.Load(), relayStarted, instance, peers, publicLinks, access, api, embedded, viewers})
+			Scope       string    `json:"public_links_scope,omitempty"`
+		}{status, version, count, relayedSessions.Load(), relayStarted, instance, peers, publicLinks, access, api, embedded, viewers, scope})
 	}
 }
 

@@ -35,7 +35,7 @@ func TestExternalViewer(t *testing.T) {
 	resp := st.request("GET", api, "/health", nil)
 	defer resp.Body.Close()
 	var health map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil || health["public_links_api_version"] != float64(2) || health["public_links_embedded_viewer"] != false {
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil || health["public_links_api_version"] != float64(2) || health["public_links_embedded_viewer"] != false || health["public_links"] != nil || health["public_links_scope"] != shareTestHost {
 		t.Fatal(health, err)
 	}
 	good := http.Header{"Origin": {origin}, "Sec-Fetch-Site": {"cross-site"}}

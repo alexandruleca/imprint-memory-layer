@@ -195,11 +195,19 @@ const contents = [
           offline.
         </p>
         <p>
-          Public links pass through the same relay. The key that seals a link’s page, its Comments and any
-          Presentation sits in the link after the <code>#</code>, which browsers never send, so the relay cannot read
-          them and keeps no copy. It sees the link’s ID, the IP addresses of your device and the link’s visitors, and
-          the size and timing of the sealed frames. Its operator can take down a link someone reports, by its ID,
-          which ends it for every visitor.
+          Public links use the same relay to forward encrypted pages, Comments and Presentations without storing them.
+          It sees the link’s ID, device and visitor IP addresses, and frame sizes and timing.
+          Its operator can take down a reported link by ID.
+          The browser omits the key after <code>#</code> from requests.
+          You trust the operator supplying the viewer code, which can read the key.
+          New links use an independent viewer by default.
+          Embedded links trust the relay operator to supply that code.
+        </p>
+        <p>
+          The dashboard offers to publish a preview by default.
+          Edit its title and description or turn it off before creating the link.
+          Those public fields appear in the URL and can stay in logs and chat previews after revocation.
+          Anyone given the complete link, including a chat service, can read and save the shared Version.
         </p>
       </section>
 

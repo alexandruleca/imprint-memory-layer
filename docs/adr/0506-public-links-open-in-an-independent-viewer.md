@@ -11,7 +11,7 @@ description: The person chooses who supplies the browser code that can read a Pu
   - [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) — routing a visitor by path
   - [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) — visitor Comment destination
   - [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) — visitor socket and replica delivery
-- Related: [ADR 0432](0432-the-relay-and-public-links-move-to-quentistaryo-com.md)
+  - [ADR 0432](0432-the-relay-and-public-links-move-to-quentistaryo-com.md) — v2 names belong to the viewer gateway
 
 ## Context
 
@@ -57,5 +57,7 @@ The same client stored an unknown shared_external event without projecting a lin
 On Linux the Go suite, vet, targeted Python relay and sync tests and browser checks passed.
 Chromium opened the independent viewer against a separate TLS proxy and relay, checked the origin binding, refused redirects, HTML and invalid ciphertext, sent a Comment and showed a Presentation replica.
 The embedded browser suite passed 181 checks.
+Chromium also completed the external flow against a standalone relay in a scratch container.
+Local workerd verified cross-link cache reuse, fresh response policies and fail-closed behavior on a cold cache miss during a simulated storage outage.
 Operational rollout is separate from this decision.
 Native Windows, macOS and real third-party chat previews remain unverified.
