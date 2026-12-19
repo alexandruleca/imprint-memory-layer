@@ -93,6 +93,9 @@ const (
 	remoteQueueDefault    = 4 << 20
 	remoteQueueAllDefault = 128 << 20
 	remoteFrameOverhead   = 64 // charged per frame besides its bytes
+	// How long a connection whose queue was dropped has to take the frame
+	// being written to it and the close after it (cutAfterGrace).
+	remoteCutGrace = 5 * time.Second
 	// Each connection's token bucket of frames: it holds the burst and
 	// refills the rate a second.
 	remoteControllerBurst = 100
@@ -146,6 +149,8 @@ type remoteRelay struct {
 	// Tests lower them.
 	queueLimit, queueAll int64
 	queued               atomic.Int64
+	// remoteCutGrace; tests lower it.
+	cutGrace time.Duration
 
 	mu sync.Mutex
 	// id → the device connections that announced it, the latest last: a
@@ -185,12 +190,14 @@ type remoteController struct {
 type remoteQueue struct {
 	pool  *atomic.Int64
 	ready chan struct{}
+	cut   chan struct{} // closed once the queue is dropped (cutAfterGrace)
 
-	mu     sync.Mutex
-	items  []remoteItem
-	held   int64 // bytes of the items no controller sent (from nil)
-	code   websocket.StatusCode
-	reason string // set with code: the queue closes once empty
+	mu      sync.Mutex
+	items   []remoteItem
+	held    int64 // bytes of the items no controller sent (from nil)
+	code    websocket.StatusCode
+	reason  string // set with code: the queue closes once empty
+	dropped bool
 }
 
 type remoteItem struct {
@@ -206,13 +213,33 @@ func newRemoteRelay() *remoteRelay {
 	return &remoteRelay{
 		queueLimit: remoteQueueDefault,
 		queueAll:   remoteQueueAllDefault,
+		cutGrace:   remoteCutGrace,
 		announced:  make(map[string][]*remoteDevice),
 		joined:     make(map[string]*remoteController),
 	}
 }
 
 func (rr *remoteRelay) newQueue() *remoteQueue {
-	return &remoteQueue{pool: &rr.queued, ready: make(chan struct{}, 1)}
+	return &remoteQueue{pool: &rr.queued, ready: make(chan struct{}, 1), cut: make(chan struct{})}
+}
+
+// cutAfterGrace closes conn's socket rr.cutGrace after q is dropped, as when
+// a join ends because it fell behind, unless done closes first. The frame
+// being written to it and the close frame after that get this long: a
+// reader that takes neither is cut off then, not after the write timeout.
+func (rr *remoteRelay) cutAfterGrace(q *remoteQueue, conn *websocket.Conn, done <-chan struct{}) {
+	select {
+	case <-q.cut:
+	case <-done:
+		return
+	}
+	grace := time.NewTimer(rr.cutGrace)
+	defer grace.Stop()
+	select {
+	case <-grace.C:
+		conn.CloseNow()
+	case <-done:
+	}
 }
 
 // remoteHandler serves /_remote and /_remote/<id> on the relay's own names.
@@ -269,6 +296,9 @@ func (rr *remoteRelay) serveDevice(w http.ResponseWriter, r *http.Request) {
 	defer relayUntrack(cl)
 	d := &remoteDevice{conn: conn, cl: cl, out: rr.newQueue(),
 		ids: make(map[string]struct{}), controllers: make(map[uint32]*remoteController)}
+	served := make(chan struct{})
+	defer close(served)
+	go rr.cutAfterGrace(d.out, conn, served)
 	alive, stop := context.WithCancel(context.Background())
 	go cl.keepAlive(alive)
 	written := make(chan struct{})
@@ -621,6 +651,9 @@ func (rr *remoteRelay) serveController(w http.ResponseWriter, r *http.Request, i
 		conn.Close(code, reason)
 		return
 	}
+	served := make(chan struct{})
+	defer close(served)
+	go rr.cutAfterGrace(ctrl.out, conn, served)
 	alive, lost := context.WithCancel(context.Background())
 	defer lost()
 	go cl.keepAlive(alive)
@@ -870,6 +903,10 @@ func (q *remoteQueue) closeLocked(code websocket.StatusCode, reason string, drop
 			q.releaseLocked(item)
 		}
 		q.items = nil
+		if !q.dropped {
+			q.dropped = true
+			close(q.cut)
+		}
 	}
 	if q.code == 0 {
 		q.code, q.reason = code, reason
