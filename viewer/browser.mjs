@@ -108,6 +108,11 @@ try {
     args:['--no-proxy-server','--ignore-certificate-errors-spki-list='+pin,
       '--host-resolver-rules=MAP *.viewer.example.com 127.0.0.1, MAP '+relayName+' 127.0.0.1']});
   const context = await browser.newContext();
+  if (external) {
+    // The public staging origin talks to our loopback TLS proxy. Chromium
+    // requires an explicit grant even when the certificate and CORS are valid.
+    await context.grantPermissions(['local-network-access'], {origin: new URL(link).origin});
+  }
   await context.addInitScript(() => {
     if (location.protocol === 'https:' && top === self) sessionStorage.setItem('imprint-presence', JSON.stringify({exact:true}));
   });
@@ -131,9 +136,11 @@ try {
   await page.waitForSelector('[data-state=address]');
   assert.equal(paths.length,0);
   for (mode of ['html','redirect','tamper']) {
+    const before = paths.length;
     await page.goto('about:blank');
     await page.goto(link);
     await page.waitForSelector('[data-state=failed],[data-state=decrypt]');
+    assert.ok(paths.slice(before).some(path => path.endsWith('/bundle')), 'test relay was not reached');
     assert.equal(page.frames().length,1);
     assert.equal(await page.evaluate(()=>window.compromised),undefined);
   }
