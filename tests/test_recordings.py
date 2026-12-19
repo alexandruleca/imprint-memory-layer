@@ -461,6 +461,82 @@ class RecordingTests(unittest.TestCase):
         submit.assert_called_once_with('transcribe-recording', {'id': started['id']})
         self.assertEqual(listed['recordings'][0]['id'], started['id'])
 
+    def test_stopping_with_transcription_left_to_a_peer_queues_nothing_and_names_it(self):
+        import time
+        import httpx
+        from imprint import sync_pairs
+        from imprint.api import app
+        peer = 'peerfingerprint01'
+        workspace = config.get_active_workspace()
+        sync_pairs.save({'id': 'pair-1', 'peer': {'fingerprint': peer, 'name': 'desk'},
+                         'workspace': workspace, 'remote_workspace': 'default',
+                         'state': 'active', 'enabled': True, 'last_seen': time.time(),
+                         'peer_recordings': True})
+        older = 'olderfingerprint1'
+        sync_pairs.save({'id': 'pair-2', 'peer': {'fingerprint': older, 'name': 'laptop'},
+                         'workspace': workspace, 'remote_workspace': 'default',
+                         'state': 'active', 'enabled': True, 'last_seen': time.time() - 60,
+                         'peer_recordings': True})
+
+        async def run():
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url='http://127.0.0.1:8420') as client:
+                started = (await client.post('/api/recordings', json={'title': 'Sync', 'consent': True})).json()
+                await client.post(f"/api/recordings/{started['id']}/audio", content=b'opus-bytes',
+                                  headers={'content-type': 'application/octet-stream'})
+                with patch.dict(os.environ, {'IMPRINT_RECORDINGS_TRANSCRIBE_HERE': '0',
+                                             'IMPRINT_SYNC_RECORDINGS': '1'}), \
+                        patch.object(job_queue, 'submit', return_value={'job_id': 'j1', 'merged': False}) as submit:
+                    stopped = (await client.post(f"/api/recordings/{started['id']}/stop", json={'duration': 3})).json()
+                    named = (await client.patch(f"/api/recordings/{started['id']}",
+                                                json={'transcribe_on': older})).json()
+                    refused = await client.patch(f"/api/recordings/{started['id']}",
+                                                 json={'transcribe_on': 'notpaireddevice'})
+                return started, stopped, named, refused, submit
+
+        started, stopped, named, refused, submit = asyncio.run(run())
+        submit.assert_not_called()
+        self.assertEqual((stopped['status'], stopped['job'], stopped['transcribe_on'], stopped['takes_recordings']),
+                         ('stopped', None, peer, True))
+        # The workspace as the named device's pair calls it there, not this device's name for it.
+        self.assertEqual(stopped['transcribe_workspace'], 'default')
+        self.assertEqual((named['transcribe_on'], named['takes_recordings'], named['status']), (older, True, 'stopped'))
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(recordings.get(started['id'])['status'], 'stopped')
+
+    def test_the_named_device_is_reported_when_it_does_not_take_recordings(self):
+        import time
+        from imprint import sync_pairs
+        peer = 'peerfingerprint01'
+        sync_pairs.save({'id': 'pair-1', 'peer': {'fingerprint': peer, 'name': 'desk'},
+                         'workspace': config.get_active_workspace(), 'remote_workspace': 'default',
+                         'state': 'active', 'enabled': True, 'last_seen': time.time(),
+                         'peer_recordings': False})
+        meta = recordings.start('Sync', consent=True)
+        recordings.append(meta['id'], b'opus-bytes')
+        with patch.dict(os.environ, {'IMPRINT_RECORDINGS_TRANSCRIBE_HERE': '0', 'IMPRINT_SYNC_RECORDINGS': '1'}):
+            stopped = recordings.stop(meta['id'])
+            report = recordings.waiting_report(stopped)
+        self.assertEqual((stopped['status'], stopped.get('transcribe_on'), report['takes_recordings']),
+                         ('stopped', None, False))
+        recordings.leave_waiting(meta['id'], peer)
+        with patch.dict(os.environ, {'IMPRINT_SYNC_RECORDINGS': '1'}):
+            self.assertFalse(recordings.waiting_report(recordings.get(meta['id']))['takes_recordings'])
+
+    def test_off_takes_effect_only_while_recordings_travel_and_a_satellite_is_off_unless_set(self):
+        clean = {k: v for k, v in os.environ.items()
+                 if k not in ('IMPRINT_SYNC_SATELLITE', 'IMPRINT_RECORDINGS_TRANSCRIBE_HERE', 'IMPRINT_SYNC_RECORDINGS')}
+        with patch.dict(os.environ, clean, clear=True):
+            self.assertTrue(recordings.transcribe_here())
+            with patch.dict(os.environ, {'IMPRINT_RECORDINGS_TRANSCRIBE_HERE': '0', 'IMPRINT_SYNC_RECORDINGS': '0'}):
+                self.assertTrue(recordings.transcribe_here(), 'nothing would carry the recording to a paired device')
+            with patch.dict(os.environ, {'IMPRINT_RECORDINGS_TRANSCRIBE_HERE': '0', 'IMPRINT_SYNC_RECORDINGS': '1'}):
+                self.assertFalse(recordings.transcribe_here())
+            with patch.dict(os.environ, {'IMPRINT_SYNC_SATELLITE': '1'}):
+                self.assertFalse(recordings.transcribe_here())
+            with patch.dict(os.environ, {'IMPRINT_SYNC_SATELLITE': '1', 'IMPRINT_RECORDINGS_TRANSCRIBE_HERE': '1'}):
+                self.assertTrue(recordings.transcribe_here())
+
     def test_an_explicit_workspace_persists_when_a_recording_is_transcribed(self):
         with patch.object(config, 'get_known_workspaces', return_value=['default', 'reviews']):
             meta = recordings.start('Design review', consent=True, workspace='reviews')

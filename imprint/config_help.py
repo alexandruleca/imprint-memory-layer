@@ -265,6 +265,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Whether a meeting recording's transcript tells voices apart. On the microphone the main voice is \"You\" and anyone else near it is \"In the room 1\"; in the computer's audio each person on the call is \"Speaker 1\", \"Speaker 2\"..., or \"Others\" when only one spoke. You can rename them on the Recordings page without transcribing again. It runs on this computer with two small models (about 32 MB, downloaded on first use), adding roughly a tenth of the recording's length to transcription. Off, each channel is one speaker, as before.",
         "example": "false: on a slow laptop where every minute of transcription counts and the calls are always one-to-one.",
     },
+    "recordings.transcribe_here": {
+        "help": "Whether this device transcribes the meeting recordings it makes. On by default; a satellite, as the Android app is, treats it as off unless you set it. Off, stopping a recording queues nothing here: the recording stays stopped and names a paired device that will transcribe it, the most recently seen active pair that syncs recordings. Both devices need sync.recordings on, and off takes effect only while it is. The named device transcribes and tells voices apart when the recording arrives, and the transcript, speakers' names and memories come back by sync. You can name another paired device while the recording still waits.",
+        "example": "false on a phone paired with a desktop: the phone records the meeting, the desktop transcribes it.",
+    },
     "audio.model": {
         "help": "The local CPU model for audio files and recordings. Large v3 (default, 2.9 GiB) takes about as long as the audio lasts. Large v3 Turbo (1.5 GiB) is about twice as fast. Small (464 MiB) is the lightest. Eek Whisper Turbo (787 MiB) is a Romanian and English trial requiring access to eek/whisper-turbo-ro-en and a Hugging Face login or token. A change transcribes audio files again on the next index. Recordings keep their transcripts until you choose Transcribe again.",
         "example": "\"large-v3-turbo\": on a laptop where transcribing an hour-long meeting with the default model takes too long.",
@@ -617,6 +621,14 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The workspace (a separate set of memories) used by agent sessions that no project assigns one, such as desktop app chats, or folders without an approved .imprint/workspace.json or workspace root. Empty (the default) uses whichever workspace is active in the CLI and dashboard at the time; set it to keep such sessions in one fixed workspace. It resets to empty if that workspace is removed.",
         "example": "\"personal\": so Claude Desktop chats always use your personal workspace, not whichever work workspace is active.",
     },
+    "sync.push": {
+        "help": "Send an encrypted notification when a Question, a Task waiting for your review or a comment to you originates here. Only paired devices that asked for notifications and receive this workspace can get one. Turning this off also withdraws this device's request for notifications at the next sync.",
+        "example": "false to silence notifications from this device.",
+    },
+    "sync.push_hosts": {
+        "help": "The exact HTTPS host names this device trusts for paired notifications. Include a port for a nonstandard port. Enter only hosts, never subscription URLs. A paired phone can use your own gateway or a UnifiedPush distributor after you add its host and sync again.",
+        "example": "push.quentistaryo.com,push.example.org to allow both gateways.",
+    },
     "sync.recordings": {
         "help": "Whether this device exchanges meeting recordings with paired devices: the audio, the details and the transcript, end-to-end encrypted like the rest of sync. Both devices must turn it on, since recordings hold other people's voices. Once on, finished recordings travel by themselves; the audio goes in 1 MiB pieces, so an interrupted transfer resumes. A recording deleted on one device, or its audio deleted, is deleted on the other too. The transcript's memories sync either way, like any memories. Recordings larger than audio.max_file_size_mb are not received.",
         "example": "true on your laptop and your desktop: record a call on the laptop, listen to it or transcribe it again on the desktop.",
@@ -628,6 +640,10 @@ HELP: dict[str, dict[str, str]] = {
     "sync.satellite": {
         "help": "Whether this device is a satellite, as the Android app is: it pairs and syncs like any device but keeps only the small datasets (the Board, Notes, Artifacts, core memories, skills and personas, and recordings where both turn them on). Paired devices send it no memories, facts or source snapshots, and their Dispatchers neither wait for it nor send it claims. Search, chat and transcription go to a linked device instead. The Android app sets it; a laptop or desktop leaves it off.",
         "example": "true only in the Android app's own data folder.",
+    },
+    "sync.home_device": {
+        "help": "The fingerprint of the paired device you prefer for searches, recall, Chat, captures and help with Notes on this satellite. Leave it empty to pick the most recently seen linked device that can answer. The same choice applies when your preferred device is offline or cannot handle that request. Each request goes to one device.",
+        "example": "a3f2c1d4 to ask your laptop first if that is its fingerprint on the Devices page.",
     },
     "sync.reembed_received": {
         "help": "Memories synced between the default MLX and llama.cpp runtimes are searchable as soon as they arrive. During upkeep this device embeds them again with its own runtime. Turn this off to keep using the received vectors. Search rankings may differ until this device replaces them.",

@@ -202,8 +202,10 @@ def _reading(workspace: str | None):
 
 @contextmanager
 def _writing(workspace: str | None):
-    path = config.tasks_db_path(_workspace(workspace))
+    workspace = _workspace(workspace)
+    path = config.tasks_db_path(workspace)
     conn = _open(path)
+    conn.notices = []
     try:
         conn.execute('BEGIN IMMEDIATE')
         try:
@@ -215,12 +217,19 @@ def _writing(workspace: str | None):
         forget(('board', str(path)))  # what is read next sees this change
     finally:
         conn.close()
+    if conn.notices:
+        try:
+            from . import push
+            push.enqueue(workspace, conn.notices)
+        except Exception:
+            log.warning('Could not queue Board notifications')
 
 
 class _Connection(Connection):
     """A connection that knows the store it reads for a caller (``_reading``);
     None on one that writes, which always reads the store itself."""
     board: str | None = None
+    notices: list
 
 
 def _tick(conn: sqlite3.Connection) -> str:
@@ -237,6 +246,12 @@ def _append(conn: sqlite3.Connection, task: str, kind: str, data: dict, actor: d
                  'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                  (event['id'], task, kind, json.dumps(data, ensure_ascii=False), event['hlc'], event['device'],
                   event['actor'], event['session'], event['agent'], event['client'], event['recorded_at']))
+    # Only local writes pass here. Imports and re-projection never enqueue
+    # anything, and _writing hands these ids over only after COMMIT.
+    if (kind == 'blocked' and data.get('question')
+            or kind == 'moved' and data.get('status') == 'review'
+            or kind == 'comment' and actor['kind'] != 'user' and 'user' in data.get('to', ())):
+        conn.notices.append((task, kind, event['id'], event['recorded_at']))
     return event
 
 

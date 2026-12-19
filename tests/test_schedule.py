@@ -401,6 +401,40 @@ class ChatToolTests(Case):
         self.assertIn("Cancelled", chat._run_tool("cancel_reminder", {"match": "dan"}, "", True))
         self.assertEqual(chat._run_tool("list_reminders", {}, "", True), "Nothing is scheduled.")
 
+    def test_a_satellite_cannot_schedule_a_job(self):
+        with patch("imprint.satellite.enabled", return_value=True), self.assertRaises(schedule.ScheduleError) as refused:
+            schedule.create("job", payload={"command": "learn"}, in_="1h", now=at("2026-11-08T14:00"))
+        self.assertIn("satellite", str(refused.exception).lower())
+        reminder = schedule.create("reminder", message="call Dan", in_="1h", now=at("2026-11-08T14:00"))
+        self.assertEqual(reminder["kind"], "reminder")
+
+    def test_an_old_schedule_database_upgrades_in_place(self):
+        import sqlite3
+        path = self.data / "schedule.sqlite3"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            "CREATE TABLE entries (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, "
+            "message TEXT NOT NULL DEFAULT '', due_at REAL NOT NULL, timezone TEXT NOT NULL DEFAULT '', "
+            "recurrence TEXT, workspace TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL DEFAULT '{}', "
+            "status TEXT NOT NULL, created_by TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL, "
+            "last_fired_at REAL, snoozed_until REAL, ended_at REAL);"
+            "CREATE TABLE firings (id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, occurrence_at REAL NOT NULL, "
+            "fired_at REAL NOT NULL, late INTEGER NOT NULL DEFAULT 0, missed INTEGER NOT NULL DEFAULT 0, "
+            "state TEXT NOT NULL, snoozed_until REAL, ring INTEGER NOT NULL DEFAULT 1, alerted_at REAL NOT NULL, "
+            "outcome TEXT NOT NULL DEFAULT '{}', UNIQUE(entry_id, occurrence_at));")
+        now = at("2026-11-08T14:00")
+        conn.execute("INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     ("a" * 32, "reminder", "tea", "tea", now + 60, ZONE, None, "", "{}", "scheduled",
+                      "dashboard", now, now, None, None, None))
+        conn.commit()
+        conn.close()
+        entry = schedule.get("a" * 32, now=now)
+        self.assertEqual(entry["title"], "tea")
+        self.assertGreater(entry["changed_at"], 0)
+        self.assertTrue(entry["created_on"])
+        self.assertIn(schedule.entry_key("a" * 32), schedule.manifest())
+
     def test_instructions_carry_the_current_time(self):
         line = schedule.time_context(now=at("2026-11-08T14:05"), zone_name=ZONE)
         self.assertIn("It is Sunday 8 November 2026 (2026-11-08), 14:05 local time", line)

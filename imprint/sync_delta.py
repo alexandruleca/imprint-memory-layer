@@ -31,18 +31,18 @@ WAIT = 600
 # stopped session (ADR 0122): bounds how long a cancelled sync waits for it.
 FILTER_SLICE = 25
 DATASETS = ('memories', 'facts', 'sources', 'core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks',
-            'artifacts', 'notes')
+            'artifacts', 'notes', 'reminders')
 # Datasets a device receives only when its handshake offers each: core
 # memories (ADR 0129), placement rules and Organize's proposals (ADR 0134),
 # the memories that wait for LLM tagging (ADR 0138), skills and personas
 # (ADR 0168), meeting recordings, offered only when sync.recordings is on
 # (ADR 0177), the workspace's Board of Tasks (ADR 0209), its Artifacts,
-# offered while artifacts.sync is on (ADR 0408), and the person's Notes,
-# offered while sync.notes is on (ADR 0444).
-EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks', 'artifacts', 'notes')
+# offered while artifacts.sync is on (ADR 0408), the person's Notes,
+# offered while sync.notes is on (ADR 0444), and reminders (ADR 0510).
+EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks', 'artifacts', 'notes', 'reminders')
 # What a satellite (ADR 0506) offers and takes: the person's small datasets,
 # none that holds or places memories.
-SATELLITE_EXTRAS = ('core', 'registry', 'recordings', 'tasks', 'artifacts', 'notes')
+SATELLITE_EXTRAS = ('core', 'registry', 'recordings', 'tasks', 'artifacts', 'notes', 'reminders')
 # Never sent to a satellite, nor taken from one: memories with their
 # vectors, facts, source snapshots and the memories that wait for tagging.
 MEMORY_DATASETS = ('memories', 'facts', 'sources', 'backlog')
@@ -102,6 +102,9 @@ def extras_of(snapshot: dict) -> frozenset:
     if snapshot.get('core_tiers') is not True:
         offered.discard('core')
     offered.update(feature for feature in ('deletions', 'fact_ends', 'satellites') if snapshot.get(feature) is True)
+    # Only the name, never the subscription, travels with dataset flags.
+    if isinstance(snapshot.get('web_push'), dict):
+        offered.add('web_push')
     if snapshot.get('satellite') is True:
         # A satellite is sent only the small datasets, whatever else it lists.
         offered = {name for name in offered if name not in EXTRAS or name in SATELLITE_EXTRAS} | {'satellite'}
@@ -160,11 +163,11 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
 def _small_manifest(workspace: str) -> dict[str, dict[str, float]]:
     """The datasets a satellite holds too. Core memories, skills and personas
     belong to no workspace: every paired workspace carries them."""
-    from . import core_memories, person_notes_sync, recording_sync, registry, tasks
+    from . import core_memories, person_notes_sync, recording_sync, registry, schedule, tasks
     from .artifacts import sync as artifact_sync
     return {'core': core_memories.manifest(), 'registry': registry.manifest(), 'recordings': recording_sync.manifest(),
             'tasks': tasks.sync_manifest(workspace), 'artifacts': artifact_sync.manifest(workspace),
-            'notes': person_notes_sync.manifest(workspace)}
+            'notes': person_notes_sync.manifest(workspace), 'reminders': schedule.manifest()}
 
 
 def digest(local: dict, *, fact_ends: bool = False) -> str:
@@ -321,6 +324,13 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
         records = core_memories.export(keys['core'])
         for start in range(0, len(records), CHUNK_RECORDS):
             yield _stream(core=records[start:start + CHUNK_RECORDS])
+
+    # Reminders belong to no workspace, like core memories (ADR 0510).
+    if keys.get('reminders'):
+        from . import schedule
+        records = schedule.export(keys['reminders'])
+        for start in range(0, len(records), CHUNK_RECORDS):
+            yield _stream(reminders=records[start:start + CHUNK_RECORDS])
 
     # Meeting recordings (ADR 0177): one piece of audio per stream, counted
     # in bytes, so a large recording on a slow link keeps showing progress.

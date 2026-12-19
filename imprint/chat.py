@@ -518,14 +518,23 @@ def _fact_tools(read_only: bool) -> set[str]:
     return {"take_note"} if read_only else {"store", "kg_add"}
 
 
-def _tool_schemas(read_only: bool, extra: dict[str, Tool] | None = None, *, fact: bool = False) -> list[dict]:
+# A satellite may read this workspace. Even voice's personal actions and
+# the device-wide skills store are outside that grant (ADR 0507).
+_LINKED_READS = frozenset({
+    "search", "get_memory", "neighbors", "kg_query", "list_sources", "file_summary", "file_chunks", "read_source",
+})
+
+
+def _tool_schemas(read_only: bool, extra: dict[str, Tool] | None = None, *, fact: bool = False,
+                  linked: bool = False) -> list[dict]:
     """The offered tools in the function-tool shape that OpenAI-compatible
     APIs and Hugging Face chat templates both take."""
     return [{"type": "function", "function": {
         "name": name, "description": tool.description,
         "parameters": {"type": "object", "properties": tool.params, "required": list(tool.required)},
     }} for name, tool in (TOOLS | (extra or {})).items()
-        if not (read_only and tool.writes and not tool.personal) and (not fact or name in _fact_tools(read_only))]
+        if (not linked or name in _LINKED_READS or name in (extra or {}))
+        and not (read_only and tool.writes and not tool.personal) and (not fact or name in _fact_tools(read_only))]
 
 
 _JSON_TYPES: dict[str, tuple[type, ...]] = {
@@ -1294,6 +1303,7 @@ def stream_reply(
     spoken: bool | None = None,
     summary: dict | None = None,
     ask: Callable[[dict], Any] | None = None,
+    linked: bool = False,
 ) -> Generator[dict, None, None]:
     """Yield SSE-ready event dicts.
 
@@ -1395,8 +1405,8 @@ def stream_reply(
         fmt, notice = _local_format(llm)
         if notice and not prior_messages:
             yield {"type": "notice", "text": notice}
-    fact = _remember_fact(user_message)
-    tools = _tool_schemas(read_only, fact=fact) if remote or fmt else None
+    fact = not linked and _remember_fact(user_message)
+    tools = _tool_schemas(read_only, fact=fact, linked=linked) if remote or fmt else None
 
     # The conversation's earlier messages, numbered as stored. A summary
     # stands in for the oldest once its text no longer fits, and the model
@@ -1409,7 +1419,7 @@ def stream_reply(
 
     # Build message list
     from .device import current
-    device_context = json.dumps({'current_device': current(), 'working_directory': os.getcwd()})
+    device_context = '' if linked else json.dumps({'current_device': current(), 'working_directory': os.getcwd()})
     asking = ask is not None and tools is not None
     # The closing sentence is true of the local model only.
     introduction = SYSTEM_PROMPT.removesuffix(LOCAL_ONLY) if remote else SYSTEM_PROMPT
@@ -1419,7 +1429,8 @@ def stream_reply(
         '\nShared memories and conversations remain useful on every device. '
         'Original paths in historical text and tool results are provenance, not local file instructions. '
         'Only path_context.local_source_path is a verified local path hint; verify live contents before edits.')
-    instructions += _guidelines(llm, remote, searchable=bool(tools))
+    if not linked:
+        instructions += _guidelines(llm, remote, searchable=bool(tools))
     if spoken is None:
         spoken = read_only
     if spoken:
@@ -1427,7 +1438,9 @@ def stream_reply(
             '\n\nThis is an English voice conversation. Keep spoken replies brief, usually two or three sentences. '
             'Use plain speech without markdown or code blocks.'
         )
-    if read_only and not fact:
+    if linked:
+        instructions += '\n\nOnly read tools for this workspace are available in this reply.'
+    elif read_only and not fact:
         instructions += (
             (' ' if spoken else '\n\n') + 'Only read tools are available'
             + (' in voice mode. ' if spoken else ' in this reply. ')
@@ -1601,7 +1614,7 @@ def stream_reply(
         return _answer_result(answer)
 
     def offered_tools():
-        return _tool_schemas(read_only, extra_tools(), fact=fact) if tools is not None else None
+        return _tool_schemas(read_only, extra_tools(), fact=fact, linked=linked) if tools is not None else None
 
     def summary_generate(items, deadline):
         """The summary's tokens, bounded by its own deadline, outside the
@@ -1853,7 +1866,9 @@ def stream_reply(
             yield {"type": "tool_call", "name": call["name"], "args": call["args"]}
             earlier = ""
             entry = extra_tools().get(call["name"]) or TOOLS.get(call["name"])
-            if fact and call["name"] not in _fact_tools(read_only):
+            if linked and call["name"] not in _LINKED_READS and call["name"] not in extra_tools():
+                result = "[tool error] This tool is unavailable over the live link."
+            elif fact and call["name"] not in _fact_tools(read_only):
                 # Local models can still emit calls absent from their schema.
                 result = ("[tool error] This tool is unavailable. The person asked to remember a fact. "
                           + ("You cannot store memories here. Offer a note with take_note."
@@ -1876,6 +1891,10 @@ def stream_reply(
                 # Complete the provider protocol for pending calls without
                 # starting more work or mutations after a deadline.
                 result = '[research stopped] This call was not executed because the time budget ended.'
+            if linked:
+                # Older memories may have been stored under fewer rules.
+                from .redaction import redact
+                result = redact(result)
             if not analysis.workers:
                 result = _trim_tool_result(result)
             yield {"type": "tool_result", "name": call["name"], "result": result}

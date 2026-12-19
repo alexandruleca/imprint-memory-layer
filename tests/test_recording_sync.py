@@ -250,6 +250,87 @@ class RecordingSyncTests(unittest.TestCase):
         self.assertEqual(planned, [f'{rid}@0'])
         self.assertEqual(self.on('b', recording_sync.import_records, records), {'completed': 1, 'skipped': 0})
 
+    def identities(self):
+        for side, identity in (('a', 'deviceaaaa'), ('b', 'devicebbbb')):
+            self.dirs[side].mkdir(parents=True, exist_ok=True)
+            (self.dirs[side] / 'device_id.txt').write_text(identity + '\n', encoding='utf-8')
+
+    def waiting(self, named):
+        meta = recordings.start('Standup', consent=True)
+        recordings.append(meta['id'], b'0123456789')
+        recordings.stop(meta['id'], duration=3)
+        recordings.update(meta['id'], transcribe_on=named)
+        return meta['id']
+
+    def test_an_untranscribed_recording_that_names_this_device_is_queued_once(self):
+        from imprint import queue as job_queue
+        self.identities()
+        rid = self.on('a', self.waiting, 'devicebbbb')
+        records = self.send()[1]
+        with patch.object(job_queue, 'submit', return_value={'job_id': 'j1', 'merged': False}) as submit, \
+                patch.object(job_queue, 'list_queue', return_value={'active': None, 'queued': []}):
+            self.assertEqual(self.on('b', recording_sync.import_records, records), {'completed': 1, 'skipped': 0})
+            submit.assert_called_once_with('transcribe-recording', {'id': rid})
+            held = self.on('b', recordings.get, rid)
+            self.assertEqual((held['status'], held['transcript'], held['transcribe_on']),
+                             ('stopped', False, 'devicebbbb'))
+            self.assertTrue(held.get('transcribe_queued_at'))
+            # A later sync of the same version, and a restart, queue nothing more.
+            self.on('b', recording_sync.import_records, records)
+            self.on('b', recordings.queue_named_here)
+            self.assertEqual(submit.call_count, 1)
+
+    def test_it_is_transcribed_in_the_workspace_its_pair_names_here_when_this_device_has_it(self):
+        from imprint import queue as job_queue
+        self.identities()
+        rid = self.on('a', self.waiting, 'devicebbbb')
+        self.on('a', lambda: recordings.update(rid, transcribe_workspace='meetings'))
+        records = self.send()[1]
+        for known, expected in ((['default'], {'id': rid}), (['default', 'meetings'], {'id': rid, 'workspace': 'meetings'})):
+            with self.subTest(known=known), \
+                    patch.object(config, 'get_known_workspaces', return_value=known), \
+                    patch.object(job_queue, 'submit', return_value={'job_id': 'j1', 'merged': False}) as submit, \
+                    patch.object(job_queue, 'list_queue', return_value={'active': None, 'queued': []}):
+                self.on('b', recording_sync.import_records, records)
+                submit.assert_called_once_with('transcribe-recording', expected)
+            # As if it arrived for the first time again.
+            self.on('b', lambda: recordings.update(rid, transcribe_queued_at=None))
+
+    def test_a_recording_that_names_another_device_or_already_has_a_transcript_is_left_alone(self):
+        from imprint import queue as job_queue
+        self.identities()
+        rid = self.on('a', self.waiting, 'deviceaaaa')
+        with patch.object(job_queue, 'submit') as submit:
+            self.on('b', recording_sync.import_records, self.send()[1])
+            submit.assert_not_called()
+        ready = self.on('a', self.recorded)
+        self.on('a', lambda: recordings.update(ready, transcribe_on='devicebbbb'))
+        with patch.object(job_queue, 'submit') as submit:
+            self.on('b', recording_sync.import_records, self.send()[1])
+            submit.assert_not_called()
+        self.assertTrue(self.on('b', recordings.get, ready)['transcript'])
+
+    def test_the_transcript_and_speakers_travel_back_as_the_recordings_newer_version(self):
+        self.identities()
+        rid = self.on('a', self.waiting, 'devicebbbb')
+        self.on('b', recording_sync.import_records, self.send()[1])
+        (self.dirs['b'] / 'recordings' / rid / 'transcript.md').write_text('# Standup\n\nYou: hello\n', encoding='utf-8')
+        self.on('b', lambda: recordings.update(rid, status='ready', transcribed_at=time.time(),
+                                               speakers={'mic-1': 'You', 'call-1': 'Ana'}))
+        remote, local = self.on('a', recording_sync.manifest), self.on('b', recording_sync.manifest)
+        wanted = [k for k, v in local.items() if k not in remote or v > remote[k]]
+        planned = self.on('b', recording_sync.plan, wanted, remote)
+        records = self.on('b', lambda: list(recording_sync.export(planned)))
+        self.assertEqual(self.on('a', recording_sync.import_records, records), {'completed': 1, 'skipped': 0})
+        held = self.on('a', recordings.get, rid)
+        self.assertEqual((held['status'], held['transcript'], held['speakers']['call-1']), ('ready', True, 'Ana'))
+        self.assertIn('hello', (self.dirs['a'] / 'recordings' / rid / 'transcript.md').read_text(encoding='utf-8'))
+        # Already transcribed: naming this device does not queue it again.
+        from imprint import queue as job_queue
+        with patch.object(job_queue, 'submit') as submit:
+            self.on('a', recordings.queue_named_here)
+            submit.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

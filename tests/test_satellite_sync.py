@@ -18,7 +18,7 @@ from imprint.tasks import platforms
 ROOT = Path(__file__).resolve().parent.parent
 # A satellite's handshake, as extras_offered gives it there.
 SATELLITE = {'core': True, 'placements': False, 'organize': False, 'backlog': False, 'registry': True,
-             'recordings': True, 'tasks': True, 'artifacts': True, 'notes': True, 'core_tiers': True,
+             'recordings': True, 'tasks': True, 'artifacts': True, 'notes': True, 'reminders': True, 'core_tiers': True,
              'deletions': True, 'fact_ends': True, 'satellites': True, 'satellite': True}
 # A desktop release from before satellites.
 OLDER = {'core': True, 'placements': True, 'organize': True, 'backlog': True, 'registry': True, 'tasks': True,
@@ -54,7 +54,7 @@ class HandshakeTests(unittest.TestCase):
         self.assertIs(offered['satellite'], True)
         for dataset in ('placements', 'organize', 'backlog'):
             self.assertIs(offered[dataset], False)
-        self.assertTrue({'tasks', 'core', 'registry', 'artifacts'} <= taken)
+        self.assertTrue({'tasks', 'core', 'registry', 'artifacts', 'reminders'} <= taken)
         self.assertFalse(taken & set(sync_delta.MEMORY_DATASETS))
 
     def test_a_satellite_peer_is_sent_only_the_extras_it_offers_and_may_take(self):
@@ -230,8 +230,10 @@ class SatelliteExchangeTests(unittest.TestCase):
         os.environ.pop('IMPRINT_SYNC_SATELLITE', None)
 
     def test_the_board_and_notes_travel_both_ways_and_no_memory_reaches_the_phone(self):
+        from imprint import schedule
         tasks.create(title='Made on the laptop', project='istaryo', workspace='default')
         person_notes.create('Buy the long cable before the demo.', workspace='default')
+        schedule.create('reminder', message='Call Dan', in_='2h')
         local = sync_delta._small_manifest('default')
         # The laptop's memories, facts and snapshots: listed, never sent.
         local = {**{dataset: {} for dataset in sync_delta.DATASETS}, **local,
@@ -270,6 +272,7 @@ class SatelliteExchangeTests(unittest.TestCase):
         self.assertEqual(phone['loaded'], [])
         self.assertEqual(phone['tasks'], ['Made on the laptop', 'Made on the phone'])
         self.assertEqual(phone['notes'], ['Buy the long cable before the demo.'])
+        self.assertEqual(phone['reminders'], ['Call Dan'])
         for dataset in sync_delta.MEMORY_DATASETS:
             self.assertEqual(phone['held'][dataset], 0, dataset)
             self.assertEqual(sum((phone['received'].get(dataset) or {}).values()), 0, dataset)

@@ -37,8 +37,11 @@ SOURCE = 'recording/'
 _ID = re.compile(r'[0-9a-f]{32}')
 # The details paired devices receive with a recording (ADR 0177).
 SYNCED = ('title', 'project', 'others', 'consent', 'status', 'started_at', 'stopped_at', 'duration', 'error',
-          'memories', 'transcribed_at', 'updated_at', 'audio_removed_at', 'speakers')
+          'memories', 'transcribed_at', 'updated_at', 'audio_removed_at', 'speakers', 'transcribe_on',
+          'transcribe_workspace')
 _RATE = 16000
+# A device fingerprint, as sync names a paired device.
+_FINGERPRINT = re.compile(r'[A-Za-z0-9_-]{8,128}')
 
 
 def root() -> Path:
@@ -141,7 +144,165 @@ def stop(recording_id: str, duration: float | None = None) -> dict:
     seconds = elapsed if duration is None else max(0.0, min(float(duration), elapsed + 5))
     update(recording_id, status='stopped', stopped_at=time.time(), duration=round(seconds, 1))
     index_audio(recording_id)  # Players get its length and can seek (ADR 0184).
+    # With transcription left to a paired device, the recording names who
+    # will do it and stays stopped (ADR 0509).
+    if not transcribe_here():
+        leave_waiting(recording_id)
     return get(recording_id)
+
+
+def transcribe_here() -> bool:
+    """Whether this device transcribes the recordings it makes (ADR 0509).
+    A satellite holds no transcription models, so an unset value is off
+    there. Elsewhere, off takes effect only while recordings travel
+    (``sync.recordings``): nothing would carry them to a paired device."""
+    from . import recording_sync, satellite
+    from .config_schema import resolve
+    value, source = resolve('recordings.transcribe_here')
+    if source == 'default' and satellite.enabled():
+        return False
+    return bool(value) or not (recording_sync.enabled() or satellite.enabled())
+
+
+def own_fingerprint() -> str:
+    """This device's fingerprint, as a paired handshake names it."""
+    from .sync_ws import get_device_identity
+    return get_device_identity()['fingerprint']
+
+
+def peer_takes_recordings(fingerprint: str) -> bool:
+    """Whether a paired device has said it syncs recordings, and this one does too."""
+    from . import recording_sync, sync_pairs
+    if not fingerprint or not recording_sync.enabled():
+        return False
+    for pair in sync_pairs.pairs():
+        peer = (pair.get('peer') or {}).get('fingerprint')
+        if peer == fingerprint and pair.get('enabled', True) and pair.get('state') == 'active' \
+                and pair.get('peer_recordings') is True:
+            return True
+    return False
+
+
+def default_transcriber(workspace: str | None = None) -> tuple[str, str]:
+    """The most recently seen active paired device that syncs recordings, and
+    the name its pair gives the workspace there: (fingerprint, workspace), or
+    empty strings."""
+    from . import config as config_mod
+    from . import recording_sync, sync_pairs
+    if not recording_sync.enabled():
+        return '', ''
+    want = workspace or config_mod.get_active_workspace()
+    chosen, there, seen = '', '', -1.0
+    for pair in sync_pairs.pairs():
+        if not pair.get('enabled', True) or pair.get('state') != 'active':
+            continue
+        if pair.get('peer_recordings') is not True:
+            continue
+        if want and pair.get('workspace') != want:
+            continue
+        last = pair.get('last_seen')
+        fingerprint = (pair.get('peer') or {}).get('fingerprint') or ''
+        if type(last) not in (int, float) or not _FINGERPRINT.fullmatch(fingerprint):
+            continue
+        if float(last) > seen:
+            chosen, there, seen = fingerprint, str(pair.get('remote_workspace') or ''), float(last)
+    return chosen, there
+
+
+def leave_waiting(recording_id: str, fingerprint: str | None = None) -> dict:
+    """Name the paired device that will transcribe a recording that still waits."""
+    meta = get(recording_id)
+    if meta['status'] != 'stopped' or meta['transcript']:
+        raise ValueError('Only a stopped recording with no transcript can wait for a paired device')
+    if fingerprint is None:
+        named, there = default_transcriber(meta.get('workspace'))
+    else:
+        named, there = str(fingerprint or ''), ''
+    if named:
+        if not _FINGERPRINT.fullmatch(named):
+            raise ValueError('Name a paired device by its fingerprint')
+        from . import sync_pairs
+        pairs = [pair for pair in sync_pairs.pairs() if (pair.get('peer') or {}).get('fingerprint') == named]
+        if not pairs:
+            raise ValueError('That device is not paired with this one')
+        if not there:
+            # The workspace names may differ between the devices: its pair says what it is there.
+            here = meta.get('workspace')
+            there = next((str(pair.get('remote_workspace') or '') for pair in pairs if pair.get('workspace') == here),
+                         str(pairs[0].get('remote_workspace') or ''))
+    return update(recording_id, transcribe_on=named or None, transcribe_workspace=there or None)
+
+
+def waiting_report(meta: dict) -> dict:
+    """The recording, and whether the named device takes recordings."""
+    named = meta.get('transcribe_on') or None
+    return {**meta, 'takes_recordings': peer_takes_recordings(named) if named else False}
+
+
+def _transcription_queued(recording_id: str) -> bool:
+    """Whether this recording's transcription is already waiting or running."""
+    from . import queue as job_queue
+    listed = job_queue.list_queue()
+    jobs = ([listed['active']] if listed['active'] else []) + listed['queued']
+    return any(job.get('command') == 'transcribe-recording' and (job.get('body') or {}).get('id') == recording_id
+               for job in jobs)
+
+
+def queue_named_here() -> int:
+    """Queue transcription of recordings that arrived naming this device.
+
+    A recording that already has a transcript, is transcribing, or is already
+    queued is left alone, so a repeated sync or a restart does not start it
+    again (ADR 0509)."""
+    if not transcribe_here():
+        return 0
+    from . import queue as job_queue
+    mine = own_fingerprint()
+    queued = 0
+    for meta in list_all():
+        if meta.get('transcribe_on') != mine:
+            continue
+        if meta['status'] != 'stopped' or meta['transcript'] or not meta['audio_bytes']:
+            continue
+        if meta.get('transcribe_queued_at') or _transcription_queued(meta['id']):
+            if not meta.get('transcribe_queued_at'):
+                update(meta['id'], transcribe_queued_at=time.time())
+            continue
+        workspace = _known_workspace(meta.get('transcribe_workspace')) or _known_workspace(meta.get('workspace'))
+        body = {'id': meta['id'], **({'workspace': workspace} if workspace else {})}
+        try:
+            job_queue.submit('transcribe-recording', body)
+            update(meta['id'], transcribe_queued_at=time.time())
+            queued += 1
+        except (OSError, ValueError) as error:
+            log.warning('Recording %s waits to be transcribed here: %s', meta['id'], error)
+    return queued
+
+
+def _known_workspace(name) -> str | None:
+    """``name`` when it is a workspace of this device, else None (the active one transcribes)."""
+    from . import config as config_mod
+    return name if isinstance(name, str) and name in config_mod.get_known_workspaces() else None
+
+
+def assign_waiting() -> None:
+    """Name a transcriber for a stopped recording that still has none."""
+    if transcribe_here():
+        return
+    for meta in list_all():
+        if meta['status'] == 'stopped' and not meta['transcript'] and not meta.get('transcribe_on'):
+            try:
+                leave_waiting(meta['id'])
+            except ValueError:
+                continue
+
+
+def after_boot() -> None:
+    """Index waiting audio, name a transcriber where one is now known, and
+    queue recordings that arrived for this device (ADR 0184, ADR 0509)."""
+    index_all()
+    assign_waiting()
+    queue_named_here()
 
 
 def remove_audio(recording_id: str) -> dict:

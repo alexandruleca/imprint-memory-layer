@@ -588,6 +588,10 @@ SETTINGS: list[Setting] = [
                 until="Recordings and audio files wait for it.")),
     Setting("audio.diarize", "IMPRINT_AUDIO_DIARIZE", True, bool,
             "Tell voices apart in meeting recordings: who said what within the microphone and within the computer's audio (ADR 0180)"),
+    # A satellite leaves transcription to a paired device (ADR 0509); off
+    # takes effect only while sync.recordings is on (recordings.transcribe_here).
+    Setting("recordings.transcribe_here", "IMPRINT_RECORDINGS_TRANSCRIBE_HERE", True, bool,
+            "Transcribe this device's own meeting recordings; off, a paired device that syncs recordings transcribes them (needs sync.recordings on)"),
     Setting("audio.language", "IMPRINT_AUDIO_LANGUAGE", "auto", str, "Transcription language; Auto detects each audio window and preserves the spoken language",
             choices=(Choice("auto", "Auto"), Choice("ro", "Romanian"), Choice("en", "English"))),
     Setting("audio.max_file_size_mb", "IMPRINT_AUDIO_MAX_FILE_MB", 1024, int, "Maximum audio file size in MiB"),
@@ -800,6 +804,10 @@ SETTINGS: list[Setting] = [
             choices=_workspaces),
 
     # ── Device sync (ADR 0177) ────────────────────────────────
+    Setting("sync.push", "IMPRINT_SYNC_PUSH", True, bool,
+            "Send and request encrypted Board notifications on paired devices"),
+    Setting("sync.push_hosts", "IMPRINT_SYNC_PUSH_HOSTS", "push.quentistaryo.com", str,
+            "HTTPS hosts allowed to receive a paired device's encrypted notifications, comma-separated"),
     # Recordings hold other people's voices: they travel only between devices
     # where the user turned this on, both of them.
     Setting("sync.recordings", "IMPRINT_SYNC_RECORDINGS", False, bool,
@@ -811,6 +819,8 @@ SETTINGS: list[Setting] = [
     # linked device for search, chat and transcription (ADR 0506).
     Setting("sync.satellite", "IMPRINT_SYNC_SATELLITE", False, bool,
             "This device is a satellite: it takes no memories, facts or source snapshots from paired devices and asks a linked one for search and chat"),
+    Setting("sync.home_device", "IMPRINT_SYNC_HOME_DEVICE", "", str,
+            "Fingerprint of the linked device this satellite asks first (empty picks the most recently seen device)"),
     Setting("sync.reembed_received", "IMPRINT_SYNC_REEMBED_RECEIVED", True, bool,
             "Replace vectors received from the other embedding runtime with this device's own during upkeep"),
 

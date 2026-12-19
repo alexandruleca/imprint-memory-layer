@@ -254,6 +254,38 @@ server {
 }
 ```
 
+### Encrypted Web Push on your relay
+
+The optional [push gateway](sync.md#encrypted-board-notifications) runs on the relay's HTTP port under a dedicated HTTPS name such as `push.example.org`.
+Without `--push-credentials`, `/v1/*` returns 404 and `/health` includes `"push": false`.
+With the gateway configured it reports `"push": true` even before the first send.
+
+1. Create your own Firebase project on the [Spark plan](https://firebase.google.com/pricing), register the Android app in it and enable the Firebase Cloud Messaging HTTP v1 API.
+   The phone must obtain its FCM token for that project.
+   Give a [service account](https://firebase.google.com/docs/cloud-messaging/send/v1-api) permission to send FCM messages and mount its JSON key as a read-only secret for the relay alone.
+2. Generate a separate sealing key with `openssl rand -hex 32` and mount it as a secret file, or supply the same hex value through `IMPRINT_PUSH_KEY`.
+   Give every replica the same key and credentials.
+   Replacing the sealing key invalidates every endpoint, so phones must register again and sync the new endpoints.
+3. Point DNS for the push host at the TLS proxy and route that host to the relay, preserving the Host header.
+   Keep URLs, request bodies and headers out of proxy and CDN logs, traces and caches because the path itself is a secret.
+   Apply the same `--trusted-proxy` and `--cloudflare` settings as for sync.
+4. Add these arguments to the relay command, using the paths inside the container.
+   The host defaults to `push.quentistaryo.com`.
+
+   ```sh
+   istaryo relay --push-host push.example.org \
+     --push-credentials /run/secrets/firebase.json --push-key /run/secrets/push-key
+   ```
+
+The phone posts JSON `{"token":"…"}` to `/v1/register` and receives 201 with `{"endpoint":"https://push.example.org/v1/<seal>"}`.
+The versioned base64url seal holds the token under AES-256-GCM, so any replica can open it without a registration database.
+The sender posts the binary `aes128gcm` body to that endpoint with `Content-Encoding`, `TTL`, `Urgency` and optionally `Topic`.
+The gateway returns 201 when FCM accepts the data message, with standard base64 ciphertext in `data.ciphertext`.
+Only `Urgency: high` selects high priority, TTL is capped at four weeks and Topic becomes the Android collapse key.
+The HTTP body limit is 4096 bytes, but [FCM's own 4096-byte limit](https://firebase.google.com/docs/cloud-messaging/customize-messages/set-message-type) includes the base64 expansion and data keys, so keep notifications small.
+Each instance allows a burst of 60 requests per client address, refilling one per second, and 10 sends per FCM token, refilling one every three seconds.
+Each table holds at most 4096 entries in memory, and excess requests get 429.
+
 ### Public links on your relay
 
 A relay can also serve [Public links](artifacts.md#public-links), which show one Artifact Version to people without Istaryo ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)).

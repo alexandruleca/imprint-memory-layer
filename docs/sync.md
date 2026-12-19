@@ -70,7 +70,16 @@ A paired room passes each message on as it arrives, in 64 KiB pieces, so a conne
 An unpaired room expires after an hour. A paired room stays open until a peer disconnects or a transfer stalls, so a one-shot pull whose silent side only receives can finish.
 HTTP headers have a ten-second deadline, and idle HTTP keep-alive connections close after one minute. See [ADR 0383](adr/0383-relay-work-is-bounded-by-connection-and-message-limits.md) and [ADR 0388](adr/0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md).
 
-Only WebSocket requests reach rooms, so protocol errors go to sync clients alone; a browser on any address of the relay gets a static page that explains it ([`cmd/relay.html`](../cmd/relay.html), 404 off the root). The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner: Google Analytics loads only after a visitor accepts, then reports page views as `/` or `/not-found`, never the address itself, since a path may carry a share code; `--privacy-url https://…` gives the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)). `GET /health` returns `{"status","version","rooms","sessions","since"}`: open rooms, rooms both peers joined since the relay started (paired devices reconnect about once a minute, and each reconnect counts), and that start time. Counters live in memory and reset on restart. Any origin may read it, so the website can show the public relay's status.
+Only WebSocket requests reach rooms, so protocol errors go to sync clients alone.
+The relay serves a static [explanation](../cmd/relay.html) at the root and a 404 for unknown paths.
+The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner.
+Google Analytics loads only after a visitor accepts and reports page views as `/` or `/not-found`, since a path may carry a share code.
+Use `--privacy-url https://…` to give the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)).
+
+`GET /health` returns the relay's `status`, `version`, number of open `rooms`, paired `sessions`, start time (`since`) and whether [push](#encrypted-board-notifications) is configured (`push`).
+Each time both peers join a room counts as a session, including automatic reconnects about once a minute.
+Counters live in memory and reset on restart.
+Any origin may read it, so the website can show the public relay's status.
 
 `istaryo relay --public-links <share host>` also serves Public links at `https://<id>.<share host>/` ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), and `/health` then adds `"public_links": "<share host>"`.
 It also needs to know who may share through it ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)), and refuses to start with neither of these:
@@ -166,6 +175,7 @@ A core memory without an origin, or that names `user` without that stamp, is kep
 ### Meeting recordings
 
 Recordings stay on the device that made them unless **Settings → Device sync → Sync recordings** (`sync.recordings`, off by default) is on at both ends ([ADR 0177](adr/0177-recordings-travel-between-devices-that-both-turned-it-on.md)). Then each finished recording, its audio, details, transcript and speakers' names, reaches the other device by itself, end-to-end encrypted like the rest of sync; the transcript's memories sync either way, as memories. The audio goes in 1 MiB pieces, each stored and acknowledged before the next, into a partial file that becomes the recording only once its size and SHA-256 match, so an interrupted transfer resumes where it stopped, and audio the other device already holds is not sent again. Deleting a recording, or only its audio, on one device does the same on the other. A recording larger than `audio.max_file_size_mb` is not received. Audio from a release that did not yet give it its length and seek index is given them on arrival, and that newer version goes back to the sender ([ADR 0184](adr/0184-a-recordings-audio-states-its-length-and-can-be-sought.md)); audio that cannot replace the copy held, as when Windows has it open, is sent again by the next sync. The relay forwards ciphertext and keeps nothing, but sees how much passes and when, so it can tell roughly how long a recording is.
+A device with `recordings.transcribe_here` off leaves transcription to a named paired device: the untranscribed recording travels, that device transcribes it when it arrives, and the newer version comes back ([ADR 0509](adr/0509-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)).
 
 ### Skills and personas
 
@@ -182,6 +192,22 @@ A Note goes in its exact words, secrets included, with its versions and its plac
 Each Note carries when each device last edited its words, so a device can tell an edit that saw the other device's words from one that did not, and keeps the second kind as a version.
 A Note deleted for good leaves a marker for 180 days, so a device that was away does not bring it back; one away for longer can, and so can the sender of a one-way pairing after that time.
 A one-time session and snapshot files carry no Notes.
+
+### Reminders
+
+Reminders, timers, scheduled jobs and questions ([ADR 0510](adr/0510-reminders-sync-between-paired-devices.md)) belong to no workspace, so every paired workspace's sync carries them as the extra dataset `reminders`.
+Each entry is one record, and its newest change wins: an edit, a pause or a deletion on any device holds on all of them.
+Each occurrence's alert is one record, keyed by its entry and its time.
+Marking it done on any device marks it done everywhere, and a later snooze from a device that had not heard yet does not reopen it.
+A snooze changes the alert's next time on every device.
+A device sends them only to a peer whose handshake offers them; a release before that is sent none and is not broken by them.
+A reminder or timer alerts on every device that holds it.
+A job fires only on the device that created it, and a prompt is answered once, by that device.
+The change stamps a paired device sends are held to a day past this device's clock ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
+An entry's due time is kept as sent.
+Firing bookkeeping that keeps an occurrence from firing twice stays on each device.
+Deletions use the existing deletion records, so a deleted entry does not return from a device that was offline.
+A one-time session and snapshot files carry no reminders.
 
 ### Automatic sync between paired devices
 
@@ -216,7 +242,7 @@ progress and stops after 10 minutes without any. Both devices need a compatible
 delta protocol version. A peer without it gets and sends whole workspaces
 ([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
 A **satellite**, such as the Android app, says `satellite: true` in this handshake ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md), `sync.satellite`).
-It is sent no memories, facts, source snapshots or memories that wait for tagging, and sends none; it exchanges the Board, Notes, Artifacts, core memories, skills and personas, and recordings where both devices turn them on.
+It is sent no memories, facts, source snapshots or memories that wait for tagging, and sends none; it exchanges the Board, Notes, Artifacts, core memories, skills, personas and reminders, and recordings where both devices turn them on.
 Its manifest lists only those, so it reads no Qdrant and loads no embedding runtime.
 Every device that can serve one says `satellites: true`; a satellite stops before any transfer with a device that does not, and says that device needs an update.
 A device records at every handshake whether its peer is a satellite, and its Dispatcher neither waits for a satellite nor sends it claims ([exchanging at once](#exchanging-at-once-for-the-dispatcher)).
@@ -364,9 +390,37 @@ says so. The dashboard's paired devices list what the last sync deleted. The
 digest check scans local exported records, and imports can cause one extra
 deduplicating pass. See [ADR 0020](adr/0020-explicit-pairing-and-automatic-workspace-sync.md).
 
+### Encrypted Board notifications
+
+The device where a Question was asked, a Task entered Review for the person, or an agent or Istaryo addressed a comment to `user` sends the notification after the Board commits the change.
+Review follows Needs you and skips Tasks a Dispatcher will review here or on another device.
+Importing the same events by sync or live link sends nothing.
+Run `istaryo config set sync.push false` on a sending device to silence it while keeping sync on.
+On a phone this also withdraws the request for notifications at its next exchange with each device.
+
+The phone supplies its current subscription to `sync_pairs.set_push_subscription` at startup and on rotation.
+The encrypted paired snapshot then includes `web_push` with an HTTPS `endpoint` and `keys` containing the uncompressed P-256 public key `p256dh` and 16-byte secret `auth`, both base64url.
+An absent field withdraws a previous subscription even when the workspace has no changes.
+Devices without push support omit it and sync as before.
+Only active, unpaused pairs that send this workspace to the phone can notify it.
+The subscription stays with the other pair credentials in the private pairing database and is omitted from the dashboard, CLI listings and snapshot exports.
+Exclude that database and the device's private VAPID signing key `data/vapid.pem` from portable backups.
+
+The [sender](../imprint/web_push.py) encrypts the kind, redacted Task title, Task id, stable Task uid and event id with [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and authenticates the request with VAPID.
+It sends only visible notifications at high urgency, with a five-minute lifetime.
+Delivery runs in the background and can be missed if the service is unreachable, the queue fills or the sending process exits.
+The phone can still catch up by sync.
+
+The optional [relay gateway](docker.md#encrypted-web-push-on-your-relay) uses `--push-credentials FILE`, `--push-key FILE` and `--push-host HOST` and reports `"push": true` or `false` on `/health`.
+It opens the sealed FCM token and forwards ciphertext without retaining the registration or learning the title ([ADR 0508](adr/0508-a-phone-is-woken-by-encrypted-web-push-through-a-stateless-gateway-on-the-relay.md)).
+Only `push.quentistaryo.com` is trusted by default.
+For a private gateway or a UnifiedPush distributor, set `sync.push_hosts` on each sender to the exact trusted hosts, for example `istaryo config set sync.push_hosts push.example.org,ntfy.example.org`, then sync again.
+UnifiedPush receives the same encrypted POST directly and needs no Firebase gateway.
+
 ### Live link between paired devices
 
-While the dashboard server runs, it keeps a live link with each paired device it both sends to and receives from ([`live_link.py`](../imprint/live_link.py), [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md)). It carries what changes second by second and a sync would bring too late: another device's agents for the Agents page.
+While the dashboard server runs, it keeps a live link with each paired device it both sends to and receives from ([`live_link.py`](../imprint/live_link.py), [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md)).
+It carries another device's agents for the Agents page, claims and requests from a satellite.
 
 - **A room of its own.** The link meets in a relay room whose id is an HMAC of the pair's room keyed by its secret. It is the room of the active pair with the lowest id, so a device paired in several workspaces has one link with that device. The same key exchange on the pair's secret seals it end to end, the lower fingerprint opening the room; a device that answers there under another identity closes it.
 - **Which devices.** A link needs active, enabled pairs in both directions. A pair set to receive only or send only, a paused pair and a forgotten or removed one open none, and pausing, forgetting or removing closes a running link at once. Pausing one of several pairs keeps the link and hides that pair's workspace on both devices.
@@ -379,6 +433,42 @@ While the dashboard server runs, it keeps a live link with each paired device it
 Pushes and `live` answers are filtered against the current pair scope under the send lock, immediately before the frame is sealed and written. Pausing a workspace while its report waits behind another frame removes its agents from that queued report too; the peer's pause has the same effect once received.
 
 The dashboard renews its watch for 15 seconds while the Agents page polls. A failed or timed-out watch request leaves the remote watch state unknown; the link retries the current wish every 2 seconds until acknowledged, including off when the page closed while the request waited. A late answer to an expired request is ignored.
+
+#### Requests from a satellite
+
+A device with `sync.satellite` on includes `satellite: true` in its live hello.
+A home device names the operations it offers in `serves` and answers them only for a peer whose hello said it was a satellite ([ADR 0507](adr/0507-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)).
+An older device ignores the extra hello fields and refuses an unknown operation without dropping the link.
+
+The satellite asks one home device for each request.
+It prefers the fingerprint in [`sync.home_device`](configuration.md#all-settings) when that device is linked and offers the operation for the workspace.
+Otherwise it asks the most recently seen linked device that can answer.
+It never retries a request on a second device, even if the answer to a capture is lost.
+
+The Python calls `home_request(op, body)` and `home_chat(body)` take the satellite's `workspace` in the body, defaulting to its active one.
+They send the corresponding home workspace over the link.
+The home device checks that both devices have a pair on that sends this workspace to the satellite, and checks again under the send lock before sealing each reply frame.
+A pause while an answer waits turns it into a refusal.
+The home device records the time, operation, workspace and asking device's name from the authenticated pair in `data/live-requests.jsonl`.
+The request text and reply stay out of this log.
+
+- `search` takes the [MCP search arguments](mcp.md#search--retrieval) and returns ranked, redacted results.
+- `recall` takes a question and an optional [recall plan](mcp.md#recall-several-reads-in-one-call), including `kg_query` for facts.
+  Every step uses the same workspace.
+- `chat` takes a `message` for one turn with the home device's Chat model and fallback settings, and the conversation's earlier turns in `history` (at most 200 `user` and `assistant` messages, redacted on arrival); the phone keeps the conversation.
+  The model can look up memories and facts in the shared workspace with read tools only.
+  `home_chat` yields Chat events: `token` events with the reply text, and a `tool_call` with only the tool's name while the model looks something up.
+  Each part has its own frame with `more: true`, followed by a final answer or refusal.
+  The first part has the usual 10 seconds, then each part renews the 120-second inactivity limit shared with Echo.
+  Closing the iterator or cancelling a pending read sends `cancel` with the request id and stops generation.
+  Two streams per link run separately from the eight ordinary requests.
+- `ingest` takes one `url`, `text` or `file` (a name and base64-encoded bytes in `{name, base64, mime?}`) within the 4 MiB frame limit.
+  The home device checks that the same pair is active both ways before ingestion and again before storage.
+  It uses its own fetch, extraction, redaction and embedding paths and returns the status, source, project, workspace and count of new chunks.
+  A URL, and each redirect it follows, must resolve only to public addresses, so a phone cannot reach the home device's router, local services or cloud metadata.
+- `notes_assist` takes a `note` (text or a Note with a `body`) and an `action` of `title`, `summarize` or `tidy`.
+  The [Notes model](notes.md#the-local-model) returns a `suggestion` for the satellite to apply.
+  The home device leaves its Notes unchanged.
 
 ### The share code
 
