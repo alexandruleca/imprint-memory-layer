@@ -95,7 +95,7 @@ async def hosted_start(request: Request):
     """Start a hosted session: ``project``, the first message ``text``, and
     optionally ``client`` (cursor by default), ``model``, ``mode`` (agent,
     plan or ask, where the client has it) and ``remote_control: true``
-    to start with the switch on (ADR 0508); or, with
+    to start with the switch on (ADR 0509); or, with
     ``task``, a session on that Task in its project, the Task its first
     message and ``text`` an optional note after it (ADR 0297). 409 when the
     cap is reached, it cannot start where the project lives, or the Task

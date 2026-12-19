@@ -384,8 +384,8 @@ The dashboard renews its watch for 15 seconds while the Agents page polls. A fai
 
 ### Remote control channel
 
-A relay also carries remote control between a device and the browsers that control it, on `/_remote` at the relay's own address ([ADR 0510](adr/0510-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: the relay's side is built, and no device or browser uses it yet).
-A device holds one WebSocket to `/_remote` and announces a hash of each controller's key, or of the pairing secret its QR carries ([ADR 0509](adr/0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+A relay also carries remote control between a device and the browsers that control it, on `/_remote` at the relay's own address ([ADR 0511](adr/0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: the relay's side is built, and no device or browser uses it yet).
+A device holds one WebSocket to `/_remote` and announces a hash of each controller's key, or of the pairing secret its QR carries ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 The relay answers with the id it derives from each hash, and a controller opens `/_remote/<id>`.
 The relay joins the two and passes every frame on unchanged, sealed end to end, reading none of it; the messages are described in [`relay_remote.go`](../cmd/relay_remote.go).
 
@@ -598,7 +598,7 @@ Nothing besides the memories themselves travels, and nothing derived from a secr
 
 ## Exchanging at once for the Dispatcher
 
-A device's Dispatcher ([Dispatcher claims](dispatcher/sessions.md)) claims a Task before it starts an agent, and asks the sync worker to exchange with the paired devices of that workspace at once rather than at its next attempt. Each pair's record keeps when its last completed exchange began, so the Dispatcher can wait until an exchange that began after its claim has completed with every pair seen in the last 10 minutes, at most 2 minutes, before it starts the agent. A request to exchange at once is honoured for 150 seconds, so a device that does not answer is not asked again in a loop ([ADR 0224](adr/0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md)). A device with a live link answers the claim over that link instead, and no exchange is asked for ([ADR 0451](adr/0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md)).
+A device's Dispatcher ([Dispatcher claims](dispatcher/sessions.md)) claims a Task before it starts an agent, and asks the sync worker to exchange with the paired devices of that workspace at once rather than at its next attempt. Each pair's record keeps when its last completed exchange began, so the Dispatcher can wait until an exchange that began after its claim has completed with every pair seen in the last 10 minutes, at most 2 minutes, before it starts the agent. A request to exchange at once is honoured for 150 seconds, so a device that does not answer is not asked again in a loop ([ADR 0224](adr/0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md)). A device with a live link answers the claim over that link instead, and no exchange is asked for ([ADR 0451](adr/0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md)). Only the dashboard server holds the links: a claim made in a terminal asks the server to carry it, through its loopback route `/api/live-link/claims` ([ADR 0508](adr/0508-a-claim-made-in-a-terminal-goes-over-the-dashboard-servers-live-link.md)).
 
 Only this device starts out of turn: the other one keeps its own minute between attempts.
 When this device joins the paired room (the higher device id), it waits 90 seconds for the other one to answer, longer than that minute, so the exchange meets the other device's next attempt.

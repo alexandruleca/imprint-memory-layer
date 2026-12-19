@@ -1,4 +1,4 @@
-"""``imprint rc``: each session's remote-control switch from a terminal (ADR 0508).
+"""``imprint rc``: each session's remote-control switch from a terminal (ADR 0509).
 
 Usage:
     python -m imprint.cli_rc

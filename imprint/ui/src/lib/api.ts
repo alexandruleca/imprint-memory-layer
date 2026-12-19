@@ -1358,7 +1358,7 @@ export type LiveActivity = {
 /**
  * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
  * a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277), a Codex
- * approval request about to be asked in its terminal, Allow or Deny only (`client: "codex"`, ADR 0514), or the
+ * approval request about to be asked in its terminal, Allow or Deny only (`client: "codex"`, ADR 0515), or the
  * request or question of a session this device hosts (`hosted`, ADR 0281).
  */
 export type AgentPrompt = {
@@ -1404,7 +1404,7 @@ export type LiveTokens = {
   cache_share: number | null; partial: boolean;
   rate_limit: { used_percent: number; window_minutes: number | null; resets_at: number | null } | null;
 };
-/** A local session's switch (ADR 0508). Its id follows the conversation, which can change on an OpenCode card. */
+/** A local session's switch (ADR 0509). Its id follows the conversation, which can change on an OpenCode card. */
 export type RemoteControl = {
   id: string; on: boolean; by: "person" | "agent" | "setting" | null; at: number | null;
 };

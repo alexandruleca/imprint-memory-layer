@@ -377,7 +377,7 @@ class _BoardNotice(Middleware):
         try:
             tasks_tool.touch()
             # A notice can contain links and other free text. Leave it for
-            # the hook or the next ordinary call (ADR 0508).
+            # the hook or the next ordinary call (ADR 0509).
             if context.message.name == 'remote_control' and not by_hook:
                 return result
             if by_hook:

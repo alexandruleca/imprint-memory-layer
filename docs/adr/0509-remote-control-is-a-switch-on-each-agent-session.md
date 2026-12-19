@@ -1,11 +1,11 @@
 ---
-title: ADR 0508 — Remote control is a switch on each agent session
+title: ADR 0509 — Remote control is a switch on each agent session
 description: Each agent session has a remote-control switch, kept on its device and never synced, which the person sets from Live or `istaryo rc` and the agent may set for its own session through a new core MCP tool that returns no secret; a controller sees only sessions with it on, paired devices keep today's view, and the switch ends with its session.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0117](0117-the-dashboard-shows-each-agent-session-and-its-calls.md) (each session records itself in `agent_activity.sqlite3`), [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) (Live), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) and [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (what paired devices see and do, unchanged), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (Dispatched sessions), [ADR 0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) and [ADR 0410](0410-agents-publish-artifacts-through-two-core-mcp-tools.md) (the core tool profile), [ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md) (controllers), [ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md) (remote-ready sessions), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Artifact A-h26zc
+- Related: [ADR 0117](0117-the-dashboard-shows-each-agent-session-and-its-calls.md) (each session records itself in `agent_activity.sqlite3`), [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) (Live), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) and [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (what paired devices see and do, unchanged), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (Dispatched sessions), [ADR 0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) and [ADR 0410](0410-agents-publish-artifacts-through-two-core-mcp-tools.md) (the core tool profile), [ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md) (controllers), [ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md) (remote-ready sessions), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Artifact A-h26zc
 
 ## Context
 
@@ -16,7 +16,7 @@ Claude Code turns its Remote Control on per session (`/remote-control`, `/rc`) o
 Istaryo already knows every agent session on its device: each client's MCP server records itself in `data/agent_activity.sqlite3` ([ADR 0117](0117-the-dashboard-shows-each-agent-session-and-its-calls.md)), and Live reads what each one is doing ([ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md)).
 Paired devices already see each other's agents over the live link ([ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md)) and act on them when the agent's device grants it ([ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)).
 
-A controller is a browser the person pairs with a device, not a paired device ([ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+A controller is a browser the person pairs with a device, not a paired device ([ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 Something has to say which sessions it may see.
 An agent can be steered by text it reads ([threat model](../threat-model.md#what-istaryo-does-not-protect-against)), so nothing an agent can switch may give access to anyone new.
 
@@ -32,7 +32,7 @@ The person decided on 2026-12-19:
 - Each agent session on a device has a remote-control switch.
 - It is kept with the session in `agent_activity.sqlite3`, with who turned it on and when, and it is never synced.
 - It ends with its session and never passes to another session.
-- A controller sees only the sessions whose switch is on, in the workspaces it is scoped to ([ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+- A controller sees only the sessions whose switch is on, in the workspaces it is scoped to ([ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 - Paired devices keep today's view and actions: the switch changes nothing they see or may do ([ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md), [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)).
 
 **The person sets it on Live and in a terminal.**
@@ -62,11 +62,11 @@ The person decided on 2026-12-19:
   It alone sets the initial switch for Dispatched runs, so a person who chooses `all` for interactive sessions still opts in separately to exposing unattended runs.
 - The switch records `setting`, `person` or `agent` and the time it turned on.
   Turning it on again preserves both, and turning it off clears both.
-- A session that `istaryo rc start` or a controller starts has its switch on from the start ([ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md), [ADR 0512](0512-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)).
+- A session that `istaryo rc start` or a controller starts has its switch on from the start ([ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md), [ADR 0513](0513-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)).
 
 **The switch grants nothing.**
 Turning it on exposes the session only to controllers the person has already paired.
-Pairing a controller is the person's own act, from the dashboard or the CLI, confirmed on the device's screen ([ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+Pairing a controller is the person's own act, from the dashboard or the CLI, confirmed on the device's screen ([ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 With no controller paired, the switch exposes nothing.
 
 ## Rejected alternatives
@@ -83,7 +83,7 @@ The person weighed these on 2026-12-19 (A-h26zc, "Decizii"):
 - The core profile grows from 12 tools to 13, so every coding session that uses it receives one more schema.
 - Live and the conversation panel gain the switch and the line saying who turned it on.
 - An agent can expose its own conversation to the person's controllers while the person is away; it cannot reach anyone else, and Live names the agent as the one that turned it on.
-- A terminal session that is switched on gets only what its client allows a controller to do; full control needs a remote-ready session ([ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
+- A terminal session that is switched on gets only what its client allows a controller to do; full control needs a remote-ready session ([ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
 - Sessions served by one MCP process have independent switches once the client identifies their conversations.
   A hosted session and its MCP bridge share one switch.
 

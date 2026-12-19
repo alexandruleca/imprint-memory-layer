@@ -1,15 +1,15 @@
 ---
-title: ADR 0512 — A controller or paired device starts a session on a device that lets it
+title: ADR 0513 — A controller or paired device starts a session on a device that lets it
 description: From a controller or a paired device the person starts a new remote-ready session on any connected device of theirs, in a known project or in a fresh git repository under `remote.ideas_dir`, choosing the client and the first prompt; another device must first grant "Let <device> start sessions here", off by default and set only on that device, and a controller confirms each start with a passkey.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (would amend it once accepted: a second switch per paired device, "Let `<device>` start sessions here", off by default and set only on the device that would run the session, beside the switch for answering, as ADR 0252's invalidation conditions foresee splitting it), [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) (hosted sessions and `agents.hosted_max`), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (agents start no session), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0508](0508-remote-control-is-a-switch-on-each-agent-session.md), [ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md), [ADR 0510](0510-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), [ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md), [hosted sessions](../agents/hosted-cursor.md), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Artifact A-h26zc
+- Related: [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (would amend it once accepted: a second switch per paired device, "Let `<device>` start sessions here", off by default and set only on the device that would run the session, beside the switch for answering, as ADR 0252's invalidation conditions foresee splitting it), [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) (hosted sessions and `agents.hosted_max`), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (agents start no session), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0509](0509-remote-control-is-a-switch-on-each-agent-session.md), [ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md), [ADR 0511](0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), [ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md), [hosted sessions](../agents/hosted-cursor.md), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Artifact A-h26zc
 
 ## Context
 
-A hosted session starts from the dashboard of the device that runs it ([ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md)), or from `istaryo rc start` in its terminal ([ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
+A hosted session starts from the dashboard of the device that runs it ([ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md)), or from `istaryo rc start` in its terminal ([ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
 Its form offers the projects that device knows a folder for.
 When nothing runs and the person has an idea away from the computer, there is no session to control and often no folder for the idea yet.
 
@@ -24,14 +24,14 @@ Its invalidation conditions foresee splitting that switch when the person wants 
 ## Decision
 
 **Who can start, and where.**
-- A controller with the `start` permission ([ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)), or a paired device, the Android app included, can start a new session on any of the person's connected devices.
+- A controller with the `start` permission ([ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)), or a paired device, the Android app included, can start a new session on any of the person's connected devices.
 - On the device a controller is paired with, the controller's `start` permission and its passkey are what is checked.
-- Any other device must first grant **Let `<device>` start sessions here** to the device the request comes from: the paired device itself, or the device that forwards a controller's request ([ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+- Any other device must first grant **Let `<device>` start sessions here** to the device the request comes from: the paired device itself, or the device that forwards a controller's request ([ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
   - It is off by default.
   - The person sets it only on the device that would run the session, as ADR 0252's switch.
   - It is not synced, and nothing a peer sends can turn it on.
   - It is separate from "Let `<device>` answer my agents": either can be on without the other.
-- A new operation, `start`, carries the request, on the live link and on `/_remote` ([ADR 0510](0510-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md)).
+- A new operation, `start`, carries the request, on the live link and on `/_remote` ([ADR 0511](0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md)).
 
 **What the person chooses.**
 1. The device.
@@ -41,7 +41,7 @@ Its invalidation conditions foresee splitting that switch when the person wants 
 4. From a controller, a passkey confirms the start, every time.
 
 **What starts.**
-- A hosted, remote-ready session ([ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)) with its remote-control switch on ([ADR 0508](0508-remote-control-is-a-switch-on-each-agent-session.md)), which opens on the controller or device that asked.
+- A hosted, remote-ready session ([ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)) with its remote-control switch on ([ADR 0509](0509-remote-control-is-a-switch-on-each-agent-session.md)), which opens on the controller or device that asked.
 - The device that runs it checks the request itself: the grant or the controller's permission and passkey, the project, the client, and `agents.hosted_max`.
 - The session names who started it, as every remote action names its source.
 - No agent can use `start`: no MCP tool starts a session, and a Dispatched session starts none ([ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)).

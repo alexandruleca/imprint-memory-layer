@@ -43,7 +43,7 @@ func parseRC(args []string) error {
 }
 
 // RC lists and sets each session's remote-control switch, and starts a
-// hosted session with its switch on (ADR 0508). Implemented by imprint.cli_rc.
+// hosted session with its switch on (ADR 0509). Implemented by imprint.cli_rc.
 func RC(args []string) {
 	if err := parseRC(args); err != nil {
 		output.Fail(err.Error())

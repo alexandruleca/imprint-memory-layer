@@ -150,7 +150,7 @@ func TestAnOlderCodexFindsNoServerCallInItsHooksFile(t *testing.T) {
 
 // Codex's approval requests in a terminal reach the dashboard through its
 // PermissionRequest hook on every platform, given five seconds beyond the
-// hook's own wait, and a second setup changes nothing (ADR 0514).
+// hook's own wait, and a second setup changes nothing (ADR 0515).
 func TestCodexHooksOfferApprovalRequestsToTheDashboard(t *testing.T) {
 	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
 	var found []hookSpec

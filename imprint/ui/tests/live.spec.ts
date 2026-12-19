@@ -987,7 +987,7 @@ test('a Cursor CLI call on the card is denied here or sent to its terminal, neve
   expect(answered[1]).toEqual({ id: 'dddd000011112222', body: { decision: 'terminal' } });
 });
 
-// A Codex approval request about to be asked in its terminal: Allow or Deny here, nothing else (ADR 0514).
+// A Codex approval request about to be asked in its terminal: Allow or Deny here, nothing else (ADR 0515).
 const codexRequest = { id: 'eeee000011112222', tool: 'Bash', kind: 'permission', description: 'Allow `touch notes.txt` outside the read-only sandbox?',
   preview: 'touch notes.txt', questions: [], suggestions: [], created_at: now - 2, expires_at: now + 13, client: 'codex' };
 

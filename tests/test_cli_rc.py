@@ -1,4 +1,4 @@
-"""``istaryo rc``: list and set remote-control switches, and start a hosted session (ADR 0508)."""
+"""``istaryo rc``: list and set remote-control switches, and start a hosted session (ADR 0509)."""
 import contextlib
 import io
 import json

@@ -605,7 +605,7 @@ func (c *relayCluster) linkHolder(id string) string {
 }
 
 // remoteHome is remote-control id's home, or "" when that is this instance
-// or it runs alone (ADR 0510).
+// or it runs alone (ADR 0511).
 func (c *relayCluster) remoteHome(id string) string {
 	members, self := c.view()
 	if home := relayHome("remote:"+id, members); home != self {
@@ -866,7 +866,7 @@ type relayRegistration struct {
 	Port     int      `json:"port"`
 	Rooms    []string `json:"rooms"`
 	Links    []string `json:"links"`
-	// Remote-control ids (ADR 0510); an instance of an earlier release
+	// Remote-control ids (ADR 0511); an instance of an earlier release
 	// sends none and ignores them.
 	Remotes []string `json:"remotes,omitempty"`
 }

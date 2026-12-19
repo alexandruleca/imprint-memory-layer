@@ -1,4 +1,4 @@
-"""One device-local switch per agent session (ADR 0508)."""
+"""One device-local switch per agent session (ADR 0509)."""
 
 import asyncio
 import json
