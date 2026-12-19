@@ -29,6 +29,8 @@ Deletions use the existing deletion records, so a deleted entry does not return 
 Each occurrence's alert is one record, keyed by its entry and its time.
 Marking it done on any device marks it done everywhere, and a later snooze from a device that had not heard yet does not reopen it.
 A snooze changes the alert's next time on every device.
+An occurrence fires at most once per device.
+A newer edit from a device that had not fired it yet can bring the entry back at that time; the device that fired it then moves the entry on as the firing did, without alerting again, and marking that alert done finishes a one-time entry.
 
 **Where each kind fires.**
 
@@ -67,3 +69,4 @@ An occurrence that came due while a device was off fires once there, marked late
 Proposed: nothing is built yet.
 The schedule's storage and firing rules were read in `schedule.py` on `dev` at 31ebc441 on 2026-12-19.
 Task T-zre8m builds and tests the dataset; Task T-ryb7q builds the phone's alarms.
+`tests/test_reminders_sync.py` covers an edit made on a device before it fired, arriving after the other device fired: nothing fires again, a one-time entry stays fired until done, and a repeating one moves to its next time.

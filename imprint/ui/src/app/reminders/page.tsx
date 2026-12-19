@@ -23,8 +23,8 @@ import {
   type Alert, type NewEntry, type ScheduleEntry, type ScheduleKind, type SchedulePage,
 } from "@/lib/schedule";
 
-const DESCRIPTION = "Reminders, timers, scheduled jobs and questions for Istaryo. Set them here, or ask in Chat or Echo: “remind me at 10 to call Dan”, “every weekday at 9 re-index my code folder”. They stay on this device.";
-const SIMPLE_DESCRIPTION = "Reminders, timers and questions for Istaryo to answer later. Set them here, or ask in Chat or Echo: “remind me at 10 to call Dan”, “tomorrow at 8 summarize what I worked on”. They stay on this device.";
+const DESCRIPTION = "Reminders, timers, scheduled jobs and questions for Istaryo. Set them here, or ask in Chat or Echo: “remind me at 10 to call Dan”, “every weekday at 9 re-index my code folder”. They sync to your paired devices; a job runs only on the device that made it.";
+const SIMPLE_DESCRIPTION = "Reminders, timers and questions for Istaryo to answer later. Set them here, or ask in Chat or Echo: “remind me at 10 to call Dan”, “tomorrow at 8 summarize what I worked on”. They sync to your paired devices.";
 const KIND_LABEL: Record<ScheduleKind, string> = { reminder: "Reminder", timer: "Timer", job: "Job", prompt: "Question" };
 const KIND_ICON: Record<ScheduleKind, typeof Bell> = { reminder: Bell, timer: Clock, job: Terminal, prompt: MessageSquare };
 const STATUS_LABEL: Record<ScheduleEntry["status"], string> = { scheduled: "Scheduled", fired: "Rang", done: "Done", cancelled: "Cancelled", missed: "Missed" };
