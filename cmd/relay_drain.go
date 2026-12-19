@@ -227,7 +227,7 @@ func relayRefuseDraining(w http.ResponseWriter, r *http.Request) {
 // relayGate sends every request but /health away while the relay drains.
 func relayGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if relayDraining.Load() && r.URL.Path != "/health" {
+		if relayDraining.Load() && r.URL.Path != "/health" && !strings.HasPrefix(r.URL.Path, visitorPrefix) {
 			relayRefuseDraining(w, r)
 			return
 		}

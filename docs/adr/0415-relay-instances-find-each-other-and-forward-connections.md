@@ -3,8 +3,11 @@ title: ADR 0415 — Relay instances find each other and forward connections
 description: Several relay instances act as one by discovering each other through DNS and forwarding each connection, byte for byte, to the instance where its sync room or Public link lives; a room or link in use never moves, and one instance alone behaves as before.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-13
+- Amended by:
+  - [ADR 0506](0506-public-links-open-in-an-independent-viewer.md) — routing a visitor by path
+  - [ADR 0507](0507-relay-peers-require-mutual-tls.md) — peer authentication, transport and discovery authorization
 - Related: [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (relays are untrusted and see only ciphertext), [ADR 0031](0031-website-analytics-and-public-relay-status.md) (two relays run during a rolling update), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (live links use the relay's rooms), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0416](0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md) (drain and dead roles), [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) (Presentations)
 
 ## Context

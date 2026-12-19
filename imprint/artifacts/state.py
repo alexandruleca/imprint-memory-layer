@@ -80,7 +80,12 @@ def fold(events: list[dict]) -> dict:
             if version is not None and not version['thumbnail']:
                 version['thumbnail'] = data['sha256']  # the earliest thumbnail wins on every device
             continue
-        elif kind in ('shared', 'unshared', 'share_views'):
+        elif kind in ('shared', 'shared_external', 'unshared', 'share_views'):
+            if kind == 'shared_external':
+                # Earlier versions stored unknown events without validating them.
+                from .sync import valid_external_event
+                if not valid_external_event(event):
+                    continue
             _link_event(links, event, at)
             continue  # Public links are the person's bookkeeping, not a change of the Artifact
         elif kind in COMMENT_ACTORS:
@@ -142,11 +147,13 @@ def _link_event(links: dict[str, dict], event: dict, at: float) -> None:
     the person or, once it expired, by Imprint; its views are each device's
     highest count. The key and proof stay in the event, never in the state."""
     kind, data = event['kind'], event['data']
-    if kind == 'shared':
+    if kind in ('shared', 'shared_external'):
         if data['link'] not in links and event['actor'] == 'user':
             links[data['link']] = {'link': data['link'], 'version': data['version'], 'host': data['host'],
                                    'expires_at': data['expires_at'], 'created_at': at, 'created_by': _who(event),
                                    'ended': None, 'views': {}}
+            if kind == 'shared_external':
+                links[data['link']].update({k: data[k] for k in ('link_format', 'viewer_host', 'relay_origin')})
         return
     link = links.get(data['link'])
     if link is None:

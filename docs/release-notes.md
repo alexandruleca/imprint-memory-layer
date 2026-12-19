@@ -3,6 +3,14 @@ title: Release notes
 description: Changes to expect when upgrading Istaryo.
 ---
 
+## Unreleased
+
+### Relay clusters require mutual TLS 1.3
+
+Before upgrading a relay with `--peers`, [issue one certificate per instance and plan a cluster cutover](relay-peer-tls.md).
+The previous HMAC-only peer protocol cannot join a TLS cluster.
+Standalone relays and device encryption are unchanged.
+
 ## v0.80.0
 
 ### Use any model in Chat, Echo and recaps

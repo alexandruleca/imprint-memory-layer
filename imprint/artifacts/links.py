@@ -1,7 +1,7 @@
 """Public links (ADR 0412): the person shares one Version for a limited
-time at ``https://<link>.<share host>/#<key>``.
+time through an independent viewer or an explicitly trusted relay.
 
-A link is three synced Artifact events: ``shared`` (the person's, with the
+A link has a synced ``shared`` or ``shared_external`` event (the person's, with the
 link's key and proof), ``unshared`` (the person's revocation, or Imprint's
 note that it expired) and ``share_views`` (each answering device's count).
 The fold (``state.py``) lists them without the key and proof; only
@@ -21,7 +21,7 @@ import threading
 import time
 import urllib.request
 
-from .. import config
+from .. import config, public_link
 from ..tasks.actors import SYSTEM, USER, _actor
 from .bundle import b64, link_id, new_secrets
 from .state import version_of
@@ -56,7 +56,7 @@ SHARE_HOST = re.compile(r'(?=[^:]{1,253}(?::|$))(?:localhost|[a-z0-9](?:[a-z0-9-
                         r'(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)'
                         r'(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?')
 
-_hosts: dict[str, tuple[float, str | None, str, str]] = {}  # each relay's last answer, with its access
+_hosts: dict[str, tuple[float, str | None, str, str, dict]] = {}  # each relay's last answer, with its access
 _failed: dict[str, tuple[float, str]] = {}  # when each relay last did not answer, and why
 # Each relay's last answer to this device's share token (ADR 0413): the
 # token's SHA-256, never the token, and whether the relay took it.
@@ -115,7 +115,7 @@ def health_url(relay) -> str:
     return f'{"https" if relay.scheme == "wss" else "http"}://{relay.host}/health'
 
 
-def _asked(url: str) -> tuple[str | None, str, bool, str]:
+def _asked(url: str) -> tuple[str | None, str, bool, str, dict]:
     """The share host a relay reports, or None and why not, whether the
     relay answered at all, and who may share through it: ``token`` when only
     holders of its operator's tokens may (ADR 0413), else ``open``."""
@@ -124,16 +124,20 @@ def _asked(url: str) -> tuple[str | None, str, bool, str]:
         with urllib.request.urlopen(request, timeout=HEALTH_TIMEOUT) as response:  # noqa: S310 - a relay the person paired through
             body = json.loads(response.read(64 * 1024))
     except (OSError, ValueError, http.client.HTTPException) as error:
-        return None, f'Your relay did not answer ({error})', False, 'open'
+        return None, f'Your relay did not answer ({error})', False, 'open', {}
     host = body.get('public_links') if isinstance(body, dict) else None
+    if isinstance(body, dict) and body.get('public_links_api_version') == 2:
+        host = body.get('public_links_scope', host)
     # A relay built before ADR 0413 reports no access and takes every device.
     access = 'token' if isinstance(body, dict) and body.get('public_links_access') == 'token' else 'open'
     if isinstance(host, str) and host:
         host = host.lower()
         if SHARE_HOST.fullmatch(host):
-            return host, '', True, access
-        return None, f"Your relay reports the share host {host[:80]!r}, which is not a host name", True, access
-    return None, "Your relay does not serve Public links: its operator starts it with --public-links <share host>", True, access
+            caps = {k: body[k] for k in ('public_links_api_version', 'public_links_viewer_hosts',
+                                         'public_links_embedded_viewer') if k in body}
+            return host, '', True, access, caps
+        return None, f"Your relay reports the share host {host[:80]!r}, which is not a host name", True, access, {}
+    return None, "Your relay does not serve Public links: its operator starts it with --public-links <share host>", True, access, {}
 
 
 def share_url(relay) -> str:
@@ -257,7 +261,7 @@ def _token_problem(relay, access: str, *, check: bool, fresh: bool) -> tuple[boo
 
 
 def share_relay(workspace: str | None = None, *, fresh: bool = False,
-                answering: bool = False) -> tuple[object | None, str | None, str]:
+                answering: bool = False, pinned: str | None = None, viewer: str | None = None) -> tuple[object | None, str | None, str]:
     """The first relay this device syncs the workspace through that serves
     Public links to it, and its share host, or (None, None, why there is
     none). A relay that asks for a share token serves this device only with
@@ -276,14 +280,20 @@ def share_relay(workspace: str | None = None, *, fresh: bool = False,
     now = time.monotonic()
     for relay in relays:
         url = health_url(relay)
+        if pinned:
+            try:
+                if public_link.origin(url.removesuffix('/health')) != pinned:
+                    continue
+            except ValueError:
+                continue
         with _hosts_lock:
             cached, failed = _hosts.get(url), _failed.get(url)
         due = cached is None or now - cached[0] > HOST_TTL
         if fresh or (due and (failed is None or now - failed[0] > HOST_RETRY)):
-            host, why, answered, access = _asked(url)
+            host, why, answered, access, caps = _asked(url)
             with _hosts_lock:
                 if answered:
-                    cached = _hosts[url] = (now, host, why, access)
+                    cached = _hosts[url] = (now, host, why, access, caps)
                     _failed.pop(url, None)
                 else:
                     failed = _failed[url] = (now, why)
@@ -291,6 +301,22 @@ def share_relay(workspace: str | None = None, *, fresh: bool = False,
         # offline must not withdraw every link it serves (ADR 0412).
         if cached is not None and cached[1]:
             refusal, why = _token_problem(relay, cached[3], check=not answering, fresh=fresh)
+            caps = cached[4]
+            if viewer:
+                allowed = caps.get('public_links_viewer_hosts')
+                try:
+                    public_link.origin(url.removesuffix('/health'))
+                    if caps.get('public_links_api_version') != 2:
+                        raise ValueError('Please upgrade your relay to Public links API v2 or explicitly trust '
+                                         'its embedded viewer in Settings, Public links.')
+                    if allowed is not None and (not isinstance(allowed, list) or viewer not in allowed):
+                        raise ValueError('This relay does not allow your chosen viewer host.')
+                except ValueError as error:
+                    reason = reason or why or str(error)
+                    continue
+            elif not answering and caps.get('public_links_embedded_viewer') is False:
+                reason = reason or 'This relay requires an external viewer.'
+                continue
             if not why:
                 return relay, cached[1], ''
             if refusal and refused is None:
@@ -306,22 +332,30 @@ def share_relay(workspace: str | None = None, *, fresh: bool = False,
 def share_host(workspace: str | None = None, *, fresh: bool = False) -> tuple[str | None, str]:
     """The share host links made now go through, or None and why there is
     none."""
-    _, host, why = share_relay(workspace, fresh=fresh)
+    viewer = config.viewer_host() if config.viewer_mode() == 'external' else None
+    _, host, why = share_relay(workspace, fresh=fresh, viewer=viewer)
     return host, why
 
 
 # ── The person's links ──
 
-def address(host: str, link: str, key: str) -> str:
+def address(host: str, link: str, key: str, *, link_format: int = 1, relay_origin: str = '',
+            viewer_host: str = '', preview: dict | None = None) -> str:
     """The link to give out: the key rides in the fragment, which browsers
     never send."""
+    if link_format == 2:
+        return public_link.external(link, key, relay_origin, viewer_host, preview)
+    if link_format != 1 or relay_origin or viewer_host:
+        raise ValueError('Unsupported Public link format')
+    query = '?' + urllib.parse.urlencode(public_link.preview_fields(preview)) if preview else ''
     name = host.partition(':')[0]
     scheme = 'http' if name == 'localhost' or name.endswith('.localhost') else 'https'
-    return f'{scheme}://{link}.{host}/#{key}'
+    return f'{scheme}://{link}.{host}/{query}#{key}'
 
 
 def create(artifact: str, version: str | None = None, hours: float = DEFAULT_HOURS, *,
-           actor: dict | None = USER, workspace: str | None = None, host: str | None = None) -> dict:
+           actor: dict | None = USER, workspace: str | None = None, host: str | None = None,
+           preview: dict | None = None) -> dict:
     """Share one Version for ``hours`` (24 by default, 7 days at most): the
     link's id, address and expiry. Refused when no relay this device syncs
     through serves Public links."""
@@ -333,12 +367,24 @@ def create(artifact: str, version: str | None = None, hours: float = DEFAULT_HOU
     if not 0 < hours <= MAX_HOURS:
         raise ValueError(f'A Public link lasts more than 0 and at most {MAX_HOURS} hours (7 days)')
     ws = workspace_name(workspace)
+    route = {}
+    if preview is not None:
+        route['preview'] = public_link.preview_fields(preview)
     if host is None:
-        host, why = share_host(ws)
+        if config.viewer_mode() == 'external':
+            viewer = config.viewer_host()
+            relay, host, why = share_relay(ws, viewer=viewer)
+            if relay is None:
+                raise Unavailable(why)
+            route.update(link_format=2, viewer_host=viewer,
+                         relay_origin=public_link.origin(health_url(relay).removesuffix('/health')))
+        else:
+            host, why = share_host(ws)
         if host is None:
             raise Unavailable(why)
     key, proof = new_secrets()
     link = link_id(proof)
+    url = address(host, link, b64(key), **route)
     expires_at = time.time() + hours * 3600
     released: set[str] = set()
     with writing(ws) as conn:
@@ -346,12 +392,13 @@ def create(artifact: str, version: str | None = None, hours: float = DEFAULT_HOU
         found = version_of(state_of(conn, uid), version)
         if found['pruned']:
             raise ValueError(f'v{found["number"]} was pruned; its files are gone, so it cannot be shared')
-        append(conn, uid, 'shared', {'version': found['id'], 'link': link, 'proof': b64(proof), 'key': b64(key),
-                                     'host': host, 'expires_at': expires_at}, who)
+        kind = 'shared_external' if route.get('link_format') == 2 else 'shared'
+        append(conn, uid, kind, {'version': found['id'], 'link': link, 'proof': b64(proof), 'key': b64(key),
+                                 'host': host, 'expires_at': expires_at, **route}, who)
         state = project(conn, uid, released)
     remove_unneeded(ws, released)
     _wake_provider()
-    return {'link': link, 'url': address(host, link, b64(key)), 'version': found['id'], 'number': found['number'],
+    return {'link': link, 'url': url, 'version': found['id'], 'number': found['number'],
             'expires_at': expires_at, 'artifact': state['id']}
 
 
@@ -414,8 +461,18 @@ def shared_until(state: dict, version: str, now: float | None = None) -> float |
 
 
 def _shared_events(conn, uid: str) -> dict[str, dict]:
-    return {event['data']['link']: event['data'] for event in events(conn, uid)
-            if event['kind'] == 'shared' and event['actor'] == 'user'}
+    found = {}
+    for event in events(conn, uid):
+        if event['kind'] in ('shared', 'shared_external') and event['actor'] == 'user':
+            data = event['data']
+            if event['kind'] == 'shared_external':
+                from .sync import valid_external_event
+                if not valid_external_event(event):
+                    continue
+            elif not public_link.valid_route(data, False):
+                continue
+            found.setdefault(data['link'], data)
+    return found
 
 
 def addresses(artifact: str, *, actor: dict | None = USER, workspace: str | None = None) -> list[dict]:
@@ -432,7 +489,11 @@ def addresses(artifact: str, *, actor: dict | None = USER, workspace: str | None
     shown = []
     for link in state.get('links') or []:
         data = secrets.get(link['link'])
-        shown.append({**link, 'url': address(link['host'], link['link'], data['key']) if data else None})
+        url = None
+        if data and ('viewer_host' not in data or data['viewer_host'] == config.viewer_host()):
+            route = {k: data[k] for k in ('link_format', 'relay_origin', 'viewer_host', 'preview') if k in data}
+            url = address(data['host'], link['link'], data['key'], **route)
+        shown.append({**link, 'url': url})
     return shown
 
 

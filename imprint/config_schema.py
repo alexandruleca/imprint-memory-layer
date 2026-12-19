@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import page_reading
+from . import page_reading, public_link
 from . import tool_formats
 from . import model_profiles
 from .model_profiles import EMBEDDING_DIM, EMBEDDING_REPO, HELPER_REPO, HELPER_FILE
@@ -515,6 +515,11 @@ SETTINGS: list[Setting] = [
                      Choice("off", "Off", "Only the desktop app renders thumbnails, while it runs")), custom=True),
 
     # ── Public links (ADR 0413) ───────────────────────────────
+    Setting("share.viewer_mode", "IMPRINT_SHARE_VIEWER_MODE", "external", str,
+            "Who delivers the viewer that can read Public link keys",
+            choices=(Choice("external", "Independent viewer"), Choice("embedded", "Trust the relay with viewer code"))),
+    Setting("share.viewer_host", "IMPRINT_SHARE_VIEWER_HOST", public_link.OFFICIAL, public_link.authority,
+            "Independent viewer DNS suffix and optional port. Its operator can read link keys."),
     Setting("share.token",      "IMPRINT_SHARE_TOKEN",      "",               share_token,
             "Share token from your relay's operator, as <relay host>/<token>, which lets this device answer for "
             "Public links through that relay",

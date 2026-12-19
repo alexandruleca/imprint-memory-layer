@@ -25,7 +25,7 @@ RELAY_PATHS.add('/.imprint/canvas.js');
 RELAY_PATHS.add('/.imprint/pin.js'); // the pin tool the bootstrap adds to the pages (ADRs 0417, 0425)
 
 const LABEL = self.location.hostname.split('.')[0];
-const VIEWER = self.location.protocol + '//' + LABEL.replace(/-p$/, '') +
+const VIEWER = typeof ExternalViewer !== 'undefined' ? ExternalViewer.pairedViewer(self.location) : self.location.protocol + '//' + LABEL.replace(/-p$/, '') +
   self.location.hostname.slice(LABEL.length) + (self.location.port ? ':' + self.location.port : '');
 
 // imprint/artifacts/origin.py policy() with this origin as the Version's
@@ -108,6 +108,8 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || RELAY_PATHS.has(url.pathname)) return;
+  // Retained releases have distinct paths, including for tabs open across updates.
+  if (typeof ExternalViewer !== 'undefined' && url.pathname.startsWith('/.imprint/viewer/')) return;
   if (request.mode === 'navigate' && request.destination !== 'iframe') {
     event.respondWith(refuse(403, 'This page opens only inside its Public link'));
     return;

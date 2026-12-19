@@ -321,7 +321,13 @@ class SyncTests(LinksTestCase):
         self.assertIsNone(links.secrets_of('default', bundle.link_id(proof)))
 
 
-class ShareHostTests(LinksTestCase):
+class EmbeddedLinksTestCase(LinksTestCase):
+    def setUp(self):
+        super().setUp()
+        config_schema.set_value('share.viewer_mode', 'embedded')
+
+
+class ShareHostTests(EmbeddedLinksTestCase):
     def test_no_paired_device_means_no_public_links(self):
         with patch('imprint.sync_pairs.pairs', return_value=[]):
             host, why = links.share_host('default')
@@ -380,7 +386,7 @@ class ShareHostTests(LinksTestCase):
                 connection.recv(1024)
                 connection.sendall(b'\x15\x03\x01\x00\x02\x02\x46')  # a TLS alert, not HTTP
         threading.Thread(target=garbage, daemon=True).start()
-        host, why, answered, _ = links._asked(f'http://127.0.0.1:{listener.getsockname()[1]}/health')
+        host, why, answered, _, _ = links._asked(f'http://127.0.0.1:{listener.getsockname()[1]}/health')
         self.assertIsNone(host)
         self.assertFalse(answered)
         self.assertIn('did not answer', why)
@@ -388,7 +394,7 @@ class ShareHostTests(LinksTestCase):
     def test_an_answer_is_trusted_for_ten_minutes_unless_asked_afresh(self):
         relay = sync_ws.Relay('wss', 'relay.example')
         with patch.object(links, '_relays', return_value=[relay]), \
-                patch.object(links, '_asked', return_value=('share.example', '', True, 'open')) as asked:
+                patch.object(links, '_asked', return_value=('share.example', '', True, 'open', {})) as asked:
             links.share_host('default')
             links.share_host('default')
             self.assertEqual(asked.call_count, 1)
@@ -401,7 +407,7 @@ class ShareHostTests(LinksTestCase):
     def test_a_relay_that_stops_answering_keeps_what_it_said_and_one_never_heard_is_asked_again_soon(self):
         relay = sync_ws.Relay('wss', 'relay.example')
         clock = [1000.0]
-        answers = [('share.example', '', True, 'open'), (None, 'Your relay did not answer (timed out)', False, 'open')]
+        answers = [('share.example', '', True, 'open', {}), (None, 'Your relay did not answer (timed out)', False, 'open', {})]
         with patch.object(links, '_relays', return_value=[relay]), \
                 patch.object(links.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(links, '_asked', side_effect=lambda url: answers[0]) as asked:
@@ -418,11 +424,11 @@ class ShareHostTests(LinksTestCase):
             self.assertEqual(asked.call_count, 3)  # ... but well before ten minutes
         forget_relays()
         with patch.object(links, '_relays', return_value=[relay]), \
-                patch.object(links, '_asked', return_value=(None, 'Your relay did not answer (offline)', False, 'open')):
+                patch.object(links, '_asked', return_value=(None, 'Your relay did not answer (offline)', False, 'open', {})):
             self.assertEqual(links.share_host('default'), (None, 'Your relay did not answer (offline)'))
 
     def test_a_relay_that_does_not_answer_says_so(self):
-        host, why, answered, _ = links._asked('http://127.0.0.1:9/health')
+        host, why, answered, _, _ = links._asked('http://127.0.0.1:9/health')
         self.assertFalse(answered)
         self.assertIsNone(host)
         self.assertIn('did not answer', why)
@@ -447,7 +453,7 @@ class ShareHostTests(LinksTestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        host, why, answered, _ = links._asked(f'http://127.0.0.1:{server.server_address[1]}/health')
+        host, why, answered, _, _ = links._asked(f'http://127.0.0.1:{server.server_address[1]}/health')
         self.assertEqual((host, why, answered), (HOST, '', True))
 
 
@@ -455,7 +461,7 @@ TOKEN = 'q5Yv3Jx2mWnR8sKdT0bLhPzA7uEgC1oFiN4yVwX6eQ9'
 OTHER_TOKEN = 'Zk8_Ue2-Wq5Lr1Xc9Vb3Nm7Ah0Sd4Fg6Jh2Kl8Pt1Qy'
 
 
-class ShareTokenTests(LinksTestCase):
+class ShareTokenTests(EmbeddedLinksTestCase):
     """ADR 0413: a relay that asks for its operator's share token serves
     this device only with one it takes, and Share says why not. The token
     goes to the relay that issued it alone, protected, and only when asked."""
@@ -641,7 +647,7 @@ class ShareTokenTests(LinksTestCase):
         self.assertEqual(client.get('/api/config/share.token').json()['value'], '****' + TOKEN[-4:])
 
 
-class ApiTests(LinksTestCase):
+class ApiTests(EmbeddedLinksTestCase):
     def setUp(self):
         super().setUp()
         from imprint.api import app
@@ -702,7 +708,8 @@ class ApiTests(LinksTestCase):
             asked = self.client.get('/api/artifacts/links/share-host')
             self.assertEqual(asked.json()['host'], None)
         self.assertEqual(self.client.get('/api/artifacts/links/share-host').json(),
-                         {'host': HOST, 'reason': '', 'default_hours': 24, 'max_hours': 168})
+                         {'host': HOST, 'reason': '', 'default_hours': 24, 'max_hours': 168,
+                          'viewer_mode': 'embedded', 'viewer_host': HOST})
         links.share_host.side_effect = ValueError('Unknown workspace: gone')
         self.assertEqual(self.client.get('/api/artifacts/links/share-host?workspace=gone').status_code, 400)
         self.assertEqual(self.events(kind='shared'), [])

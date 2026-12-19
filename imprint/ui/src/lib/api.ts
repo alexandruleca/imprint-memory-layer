@@ -2233,7 +2233,7 @@ export const saveDemo = (id: string, save: DemoSave, workspace?: string) =>
 // which carries the dashboard's secret, and never goes into an address or a GET.
 
 /** Whether this device can make Public links now, and why not. */
-export type ArtifactShareHost = { host: string | null; reason: string; default_hours: number; max_hours: number };
+export type ArtifactShareHost = { viewer_mode?: "external" | "embedded"; viewer_host?: string | null; host: string | null; reason: string; default_hours: number; max_hours: number };
 /** An Artifact with every link's address. */
 export type ArtifactLinks = ArtifactDetail & { links: (ArtifactLink & { url: string | null })[] };
 /** The link a share made, and the Artifact after it. */
@@ -2249,8 +2249,9 @@ export function getShareHost(workspace?: string, fresh = false) {
   const query = qs.toString();
   return fetchAPI<ArtifactShareHost>(`/api/artifacts/links/share-host${query ? `?${query}` : ""}`);
 }
-export const shareArtifactVersion = (id: string, version: string, hours: number, workspace?: string) =>
-  changeArtifact<ArtifactShared>(id, `/versions/${encodeURIComponent(version)}/share`, { hours }, workspace);
+export const shareArtifactVersion = (id: string, version: string, hours: number, workspace?: string,
+  preview?: { title: string; description: string }) =>
+  changeArtifact<ArtifactShared>(id, `/versions/${encodeURIComponent(version)}/share`, { hours, preview }, workspace);
 export const getArtifactLinkAddresses = (id: string, workspace?: string) =>
   changeArtifact<ArtifactLinks>(id, "/links", {}, workspace);
 export const revokeArtifactLink = (id: string, link: string, workspace?: string) =>

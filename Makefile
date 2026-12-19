@@ -171,3 +171,7 @@ clean:
 # Always regenerate the static dashboard before a release.
 dashboard-build:
 	cd imprint/ui && npm ci --prefer-offline && npm run build
+
+.PHONY: viewer-dist
+viewer-dist:
+	python3 scripts/viewer-dist.py --release "$(VERSION)" $(foreach m,$(RETAIN),--retain "$(m)")

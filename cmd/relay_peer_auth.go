@@ -1,8 +1,8 @@
 package cmd
 
-// Relay instances prove to each other that they hold the operator's peer
-// secret before either says anything else on the peer port (ADR 0415). Each
-// side sends a random challenge and answers the other's with an HMAC-SHA256
+// The deprecated peer secret is an additional check inside authenticated
+// TLS 1.3 during migration (ADRs 0415 and 0507). Each side sends a random
+// challenge and answers the other's with an HMAC-SHA256
 // of both challenges under the secret, so the secret never crosses the
 // network and an answer cannot be replayed on another connection or
 // reflected back as the other side's.
@@ -19,6 +19,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +39,41 @@ const (
 )
 
 var errRelayPeerRefused = errors.New("the other side did not prove it holds the peer secret")
+
+// Each end sends one byte inside TLS before HTTP. Only an explicit
+// --peer-secret-optional intermediate deployment can talk to both modes.
+// Two peers with secrets must always prove them, even during that roll.
+func (a *relayPeerAuth) checkPeerSecret(conn *tls.Conn, server bool) error {
+	const (
+		off = iota
+		require
+		optional
+	)
+	mode := byte(off)
+	if len(a.secret) != 0 {
+		mode = require
+		if a.optional {
+			mode = optional
+		}
+	}
+	if _, err := conn.Write([]byte{mode}); err != nil {
+		return err
+	}
+	var remote [1]byte
+	if _, err := io.ReadFull(conn, remote[:]); err != nil {
+		return err
+	}
+	if remote[0] > optional || (mode == require && remote[0] == off) || (mode == off && remote[0] == require) {
+		return errRelayPeerRefused
+	}
+	if mode == off || remote[0] == off {
+		return nil
+	}
+	if server {
+		return relayPeerAccept(conn, a.secret)
+	}
+	return relayPeerDial(conn, a.secret)
+}
 
 func relayPeerMAC(secret []byte, label string, first, second []byte) []byte {
 	mac := hmac.New(sha256.New, secret)
@@ -59,8 +95,6 @@ func relayPeerNonce() ([]byte, error) {
 // relayPeerDial authenticates conn as the instance that opened it, and the
 // instance it reached.
 func relayPeerDial(conn net.Conn, secret []byte) error {
-	_ = conn.SetDeadline(time.Now().Add(relayPeerAuthTimeout))
-	defer conn.SetDeadline(time.Time{})
 	mine, err := relayPeerNonce()
 	if err != nil {
 		return err
@@ -87,14 +121,10 @@ func relayPeerDial(conn net.Conn, secret []byte) error {
 // the instance that opened it. The connection carries nothing else unless
 // it returns nil.
 func relayPeerAccept(conn net.Conn, secret []byte) error {
-	began := time.Now()
-	_ = conn.SetDeadline(began.Add(relayPeerFirstBytes))
-	defer conn.SetDeadline(time.Time{})
 	first := make([]byte, len(relayPeerMagic)+relayPeerChallenge)
 	if _, err := io.ReadFull(conn, first); err != nil {
 		return err
 	}
-	_ = conn.SetDeadline(began.Add(relayPeerAuthTimeout))
 	if string(first[:len(relayPeerMagic)]) != relayPeerMagic {
 		return errRelayPeerRefused
 	}
