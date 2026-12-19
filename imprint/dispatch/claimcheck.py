@@ -11,27 +11,60 @@ that fails, sync exchanges at once and the Dispatcher waits, at most
 Then it starts the client only if its claim still holds. While
 the session runs, the Dispatcher checks the claim and stops it when lost
 to another session's claim, released, or ended by the person (ADR 0225).
+
+Only the dashboard server holds the live links. A claim made in another
+process of this device, ``istaryo tasks dispatch run`` in a terminal, goes
+over the server's link through its loopback route ``/api/live-link/claims``
+(ADR 0508).
 """
 
 from __future__ import annotations
 
+import http.client
+import json
+import os
+import socket
 import sqlite3
 import sys
+import threading
 import time
 
-from .. import tasks
+from .. import config, processes, tasks
 from ..tasks import travel
 from . import store
 
 WAIT_SECONDS = 120.0
 SEEN_WITHIN = 600.0
 LINK_SECONDS = 30.0  # for a linked device to store a claim and answer it; a busy one took 13 s
+SERVER_SECONDS = LINK_SECONDS + 10  # for the dashboard server to carry it: one deadline for the whole request
 POLL = 1.0
 
 
+CARRY_PATH = '/api/live-link/claims'
+
+
+def _server_port() -> int | None:
+    """The port of the dashboard server that serves this data directory,
+    when it runs and is another process than this one."""
+    try:
+        registered = json.loads((config.get_data_dir() / 'imprint_ui.json').read_text(encoding='utf-8'))
+        pid, port = int(registered['pid']), int(registered['port'])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if pid == os.getpid() or not 0 < port < 65536 or not processes.is_alive(pid):
+        return None
+    return port
+
+
 def _linked(pair: dict) -> bool:
+    """Whether a claim can go to ``pair``'s device over a live link now: this
+    process's own or, in a process without links, the dashboard server's, as
+    its last pass reported them (ADR 0508). That report is older than the
+    pair's record, so a pause or a receive-only pairing recorded since wins."""
     from .. import live_link
-    return live_link.takes_claims(pair['peer']['fingerprint'], pair['id'])
+    if live_link.runs_here():
+        return live_link.takes_claims(pair['peer']['fingerprint'], pair['id'])
+    return pair['id'] in store.linked_claims() and _blocked(pair) is None and _server_port() is not None
 
 
 def peers(workspace: str, now: float | None = None) -> list[dict]:
@@ -51,12 +84,20 @@ def peers(workspace: str, now: float | None = None) -> list[dict]:
             and there(pair)]
 
 
-def _peer_hold(pair: dict) -> str | None:
+def _blocked(pair: dict) -> str | None:
+    """What stops Board delivery to ``pair``'s device whatever carries it."""
     name = pair['peer'].get('hostname') or pair['id']
     if pair['direction'] == 'receive':
         return f'Board delivery to {name} is unavailable on a receive-only pairing'
     if pair.get('peer_paused'):
         return f'{name} paused the pairing, so it cannot receive Board changes'
+    return None
+
+
+def _peer_hold(pair: dict) -> str | None:
+    if reason := _blocked(pair):
+        return reason
+    name = pair['peer'].get('hostname') or pair['id']
     # A recent peer whose last exchange failed keeps last_error until a later
     # attempt succeeds. Holding before claim stops claim/release churn while
     # last_seen stays fresh from the handshake (ADR 0352 / T-dam8y).
@@ -79,8 +120,11 @@ def hold_reason(workspace: str, *, server: bool = False) -> str | None:
     waiting = peers(workspace)
     linked = set(store.linked_claims()) if server else set()
     for pair in waiting:
-        # A sync that fails says nothing about a linked device: the link carries the claim.
-        if not (_linked(pair) or pair['id'] in linked) and (reason := _peer_hold(pair)):
+        # A sync that fails says nothing about a linked device: the link carries
+        # the claim. A pause recorded since the server's last report still holds.
+        if _linked(pair) or (pair['id'] in linked and _blocked(pair) is None):
+            continue
+        if reason := _peer_hold(pair):
             return reason
     held = store.claim_hold(workspace)
     # Never longer than one window: the clock may have been set back since.
@@ -196,9 +240,13 @@ def refresh(task: str, workspace: str, on_wait=None) -> str | None:
 
 def _carry(task: str, workspace: str, pair: dict, on_wait=None) -> bool:
     """Bring this device's record of ``task`` to a linked device and its
-    record back, over the live link. False when either did not happen."""
+    record back, over the live link: this process's, or else the dashboard
+    server's. False when either did not happen."""
     from .. import live_link
     try:
+        if not live_link.runs_here():
+            _carry_by_server(task, workspace, pair, on_wait)
+            return True
         uid = travel.uid(task, workspace)
         answer = live_link.call(pair['peer']['fingerprint'], 'claim',
                                 {'pair': pair['id'], 'task': uid, 'records': travel.records(uid, workspace)},
@@ -211,6 +259,85 @@ def _carry(task: str, workspace: str, pair: dict, on_wait=None) -> bool:
         print(f'[imprint] dispatcher could not take the claim on {task} to {name} over the live link: {error}',
               file=sys.stderr, flush=True)
         return False
+
+
+def carry_here(task: str, workspace: str, pair_id: str) -> bool:
+    """In the dashboard server, for another process of this device: carry
+    ``task`` to the device of ``pair_id`` over this process's live link, as
+    ``_carry`` would there (ADR 0508). Only a pair of ``workspace`` that takes
+    claims on its link now; False when nothing was carried."""
+    from .. import live_link, sync_pairs
+    if not live_link.runs_here():
+        return False
+    try:
+        pair = sync_pairs.get(pair_id)
+    except ValueError:
+        return False
+    if pair.get('workspace') != workspace or not _linked(pair):
+        return False
+    return _carry(task, workspace, pair)
+
+
+def _carry_by_server(task: str, workspace: str, pair: dict, on_wait=None) -> None:
+    """Ask the dashboard server to carry ``task`` over its live link with
+    ``pair``'s device, within ``SERVER_SECONDS`` all told. Raises OSError or
+    RuntimeError when it did not, and what ``on_wait`` raises; a request
+    still pending is then cut off, and its thread never holds up an exit."""
+    port = _server_port()
+    if port is None:
+        raise RuntimeError('the dashboard server, which holds the live links, is not running')
+    body = json.dumps({'workspace': workspace, 'task': task, 'pair': pair['id']}).encode('utf-8')
+    # Loopback and the server's own port: never through a proxy.
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=SERVER_SECONDS)
+    outcome: dict = {}
+
+    def ask() -> None:
+        try:
+            connection.request('POST', CARRY_PATH, body=body, headers={'Content-Type': 'application/json'})
+            response = connection.getresponse()
+            outcome['answer'] = (response.status, response.read())
+        except BaseException as error:  # handed to the waiting thread, which decides
+            outcome['error'] = error
+    asking = threading.Thread(target=ask, name='imprint-claim-carry', daemon=True)
+    deadline = time.monotonic() + SERVER_SECONDS
+    asking.start()
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            asking.join(max(0.0, min(POLL, left)))
+            if not asking.is_alive():
+                break
+            if left <= 0:
+                raise TimeoutError(f'the dashboard server did not answer within {SERVER_SECONDS:.0f} seconds')
+            if on_wait:
+                on_wait()  # what it raises ends the wait
+    finally:
+        _cut(connection)  # also wakes a thread still reading, which then ends
+    error = outcome.get('error')
+    if isinstance(error, http.client.HTTPException):  # an answer that broke off or made no sense
+        raise RuntimeError(f'the dashboard server answered badly: {error!r}') from error
+    if isinstance(error, OSError):
+        raise error
+    if error is not None:
+        raise RuntimeError(f'asking the dashboard server failed: {error!r}') from error
+    status, data = outcome['answer']
+    if status != 200:
+        raise RuntimeError(f'the dashboard server refused to carry it ({status})')
+    answer = json.loads(data.decode('utf-8'))
+    if not isinstance(answer, dict) or answer.get('carried') is not True:
+        raise RuntimeError('the dashboard server could not carry it over its live link')
+
+
+def _cut(connection: http.client.HTTPConnection) -> None:
+    """Close ``connection``. A request still pending ends too: shutting its
+    socket down wakes the thread blocked reading it."""
+    sock = connection.sock
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+    connection.close()
 
 
 def exchange(workspace: str, claimed_at: float, *, task: str, on_wait=None, wait: float = WAIT_SECONDS) -> str | None:

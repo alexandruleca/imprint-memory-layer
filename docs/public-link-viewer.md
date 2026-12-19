@@ -68,6 +68,11 @@ Rolling back a viewer means redeploying its trusted release with active release 
 Keep the API and viewer routes in place.
 Do not redirect v2 hosts to a relay.
 
+For a cluster, check the [peer TLS migration](relay-peer-tls.md) before updating the relay image.
+The viewer API can roll out on a cluster with compatible peers.
+Moving from HMAC-only peers to a release requiring mutual TLS needs a separate cutover with a certificate for each instance.
+Check the peer count and both link modes on every instance after the change.
+
 ## Build and self-host
 
 ```bash
@@ -92,6 +97,8 @@ It tests only synthetic links.
 Use `EXISTING_RELAY=1` to test an isolated relay already listening on the loopback port immediately above `LOCAL_HTTPS_PORT` (default 19447).
 Use `LIVE_VIEWER=1 node viewer/browser.mjs --hosts` for the two exact staging route names.
 After binding them, `LIVE_VIEWER=1 node viewer/browser.mjs` opens them against the local independent test relay.
+The temporary Chromium session grants the synthetic staging viewer origin local network access so it can reach the loopback test proxy.
+The public viewer and visitors' browsers receive no such grant.
 
 Extract `dist/istaryo-viewer-<version>.tar.gz` in a fresh directory, verify its checksums and run `VIEWER_HOST=viewer.example.com node server.mjs` there.
 For example, use this Caddy configuration with wildcard DNS and a provisioned wildcard certificate.

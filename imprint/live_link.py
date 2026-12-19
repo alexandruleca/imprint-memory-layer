@@ -1200,6 +1200,12 @@ def recheck() -> None:
     _poke()
 
 
+def runs_here() -> bool:
+    """Whether this process holds the links of its data directory: the
+    dashboard server once ``manage`` owns them, never a terminal command."""
+    return _loop is not None
+
+
 def want(seconds: float = WATCH_LEASE) -> None:
     """Ask every linked device to push its report for the next ``seconds``,
     from any thread; the dashboard calls it while its Agents page polls."""

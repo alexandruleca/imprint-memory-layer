@@ -2589,6 +2589,27 @@ async def api_sync_cancel(request: Request):
     return {"ok": True}
 
 
+@app.post("/api/live-link/claims")
+async def api_live_link_claim(request: Request):
+    """Carry a claim another process of this device made, ``istaryo tasks
+    dispatch run`` in a terminal, to one paired device over this server's live
+    link, and that device's record of the Task back (ADR 0508). It sends only
+    records of one Task that the pair's sync would carry anyway and makes no
+    Board change as the person, so it needs no person-acting secret."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    fields = [body.get(name) if isinstance(body, dict) else None for name in ("workspace", "task", "pair")]
+    if not all(isinstance(value, str) and 0 < len(value) <= 200 for value in fields):
+        return JSONResponse({"error": "workspace, task and pair required"}, status_code=400)
+    workspace, task, pair = fields
+    if workspace not in config.get_known_workspaces():
+        return JSONResponse({"error": "Unknown workspace"}, status_code=404)
+    from .dispatch import claimcheck
+    return {"carried": await asyncio.to_thread(claimcheck.carry_here, task, workspace, pair)}
+
+
 @app.get("/api/desktop-learn/history")
 def api_desktop_learn_history():
     """Return the tracker of previously-indexed desktop-export zips.
