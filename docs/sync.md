@@ -152,6 +152,7 @@ Every instance must read the same share tokens and block list, since each checks
   When a purge stops after saving its exclusion, a synced project move skips the excluded chunks and snapshots and moves the remaining sources.
 - Moved memories travel with their origin project, and each device computes IDs from its own placement. A peer on an older version gets no rules and keeps its own layout; copies dedupe instead of undoing a move ([ADR 0036](adr/0036-move-memories-between-projects.md)).
 - Imported records are evidence, not authority: `istaryo refresh-urls` (and the MCP refresh) re-fetch only URLs this device recorded, never URLs that arrived through sync.
+- **Proposed, not built:** a satellite device, such as a phone, would take none of the points, snapshots and facts above, only the extra datasets both devices offer ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
 
 ### Core memories
 
@@ -214,6 +215,7 @@ and the next attempt sends the rest. The sender prepares the next chunk while th
 progress and stops after 10 minutes without any. Both devices need a compatible
 delta protocol version. A peer without it gets and sends whole workspaces
 ([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
+A phone that says in this handshake that it is a satellite, and so takes no memories, facts or source snapshots, is proposed in [ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) and not built yet.
 Received records are redacted again before they are stored; with
 `redact.privacy_filter` on, that takes about a second a memory on a CPU, so a
 first sync of a large workspace can store for hours, unless the sending device
