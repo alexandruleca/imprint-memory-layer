@@ -629,6 +629,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Whether this device is a satellite, as the Android app is: it pairs and syncs like any device but keeps only the small datasets (the Board, Notes, Artifacts, core memories, skills and personas, and recordings where both turn them on). Paired devices send it no memories, facts or source snapshots, and their Dispatchers neither wait for it nor send it claims. Search, chat and transcription go to a linked device instead. The Android app sets it; a laptop or desktop leaves it off.",
         "example": "true only in the Android app's own data folder.",
     },
+    "sync.home_device": {
+        "help": "The fingerprint of the paired device you prefer for searches, recall, Chat, captures and help with Notes on this satellite. Leave it empty to pick the most recently seen linked device that can answer. The same choice applies when your preferred device is offline or cannot handle that request. Each request goes to one device.",
+        "example": "a3f2c1d4 to ask your laptop first if that is its fingerprint on the Devices page.",
+    },
     "sync.reembed_received": {
         "help": "Memories synced between the default MLX and llama.cpp runtimes are searchable as soon as they arrive. During upkeep this device embeds them again with its own runtime. Turn this off to keep using the received vectors. Search rankings may differ until this device replaces them.",
         "example": "Turn this off on a busy laptop and back on later to let upkeep catch up.",

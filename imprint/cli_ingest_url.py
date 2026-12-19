@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from typing import Callable
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -108,7 +109,7 @@ def _parse_args(argv: list[str]) -> tuple[list[str], str, bool, bool, bool, int 
 
 
 def ingest_one(url: str, project: str, known: dict, force: bool = False,
-               workspace: str | None = None) -> tuple[int, str]:
+               workspace: str | None = None, *, before_store: Callable[[], None] | None = None) -> tuple[int, str]:
     """Fetch + store a single URL. Returns (chunks_stored, status).
     status: 'stored' | 'skipped-unchanged' | 'error'."""
     from imprint import config
@@ -147,7 +148,7 @@ def ingest_one(url: str, project: str, known: dict, force: bool = False,
 
     from imprint.config_schema import resolve
     from imprint.tag_backlog import marking
-    pending = marking()  # LLM tagging runs in the background, here or on a paired device (ADR 0067, 0138)
+    pending = marking(workspace)  # LLM tagging runs in the background, here or on a paired device (ADR 0067, 0138)
     enable_zero_shot = resolve("tagger.zero_shot")[0]
 
     records = []
@@ -202,6 +203,8 @@ def ingest_one(url: str, project: str, known: dict, force: bool = False,
     if not records:
         return 0, "error: no chunks produced; previous content retained"
     records[0]['_source_document'] = source_document
+    if before_store is not None:
+        before_store()  # a linked pair can be paused during the fetch
     inserted, _ = vs.replace_source(records, source_key, project, workspace=workspace)
     return inserted, "stored"
 

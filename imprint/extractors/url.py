@@ -13,10 +13,17 @@ can skip re-fetch when the page hasn't changed.
 
 With ``ingest.url_respect_robots`` every request first consults the site's
 robots.txt (RFC 9309), cached per origin for an hour (five minutes after a failure).
+
+Inside ``public_only()`` every request, redirects included, may reach only
+public addresses: another device asked for the fetch (ADR 0507).
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+import ipaddress
+import socket
 import time
 from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
@@ -33,6 +40,57 @@ from . import (
 
 class RobotsDisallowed(ExtractionError):
     """robots.txt forbids the URL, or could not be read (RFC 9309: refuse)."""
+
+
+class PrivateAddress(ExtractionError):
+    """A fetch another device asked for named an address on this device's networks."""
+
+
+_PUBLIC_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar('public_only', default=False)
+
+
+@contextlib.contextmanager
+def public_only():
+    """Refuse loopback, private and link-local hosts for the fetches inside it.
+
+    A satellite may ask its laptop to fetch a URL; without this, a lost phone
+    could read the laptop's router, local services or cloud metadata.
+    """
+    token = _PUBLIC_ONLY.set(True)
+    try:
+        yield
+    finally:
+        _PUBLIC_ONLY.reset(token)
+
+
+def _check_public(url) -> None:
+    """Every address the host resolves to must be global. The connection
+    resolves again, so a host that rebinds between the two can still slip
+    through; the check stops plain links and redirects to local hosts."""
+    if not _PUBLIC_ONLY.get():
+        return
+    parsed = urlparse(str(url))
+    host = (parsed.hostname or '').strip('[]')
+    try:
+        addresses = _addresses(host, parsed.port or (443 if parsed.scheme == 'https' else 80))
+    except (OSError, UnicodeError, ValueError) as error:
+        raise PrivateAddress(f'cannot resolve {host}') from error
+    for text in addresses:
+        address = ipaddress.ip_address(text.split('%', 1)[0])
+        mapped = getattr(address, 'ipv4_mapped', None)
+        if not (mapped or address).is_global:
+            raise PrivateAddress(f'{host} is not a public address')
+
+
+def _addresses(host: str, port: int) -> list[str]:
+    return [str(info[4][0]) for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+
+
+def _client(httpx):
+    """The module itself, or a client that checks each request it sends."""
+    if not _PUBLIC_ONLY.get():
+        return contextlib.nullcontext(httpx)
+    return httpx.Client(event_hooks={'request': [lambda request: _check_public(request.url)]})
 
 
 def extract_links_bs4(data: bytes, base_url: str) -> list[str]:
@@ -115,8 +173,8 @@ def _robots_rules(origin: str, user_agent: str):
     timeout = httpx.Timeout(float(_get_config("ingest.url_timeout_sec", 30)),
                             read=float(_get_config("ingest.url_read_timeout_sec", 300)))
     try:
-        with httpx.stream("GET", origin + "/robots.txt", follow_redirects=True, timeout=timeout,
-                          headers={"User-Agent": user_agent}) as resp:
+        with _client(httpx) as http, http.stream("GET", origin + "/robots.txt", follow_redirects=True,
+                                                 timeout=timeout, headers={"User-Agent": user_agent}) as resp:
             status = resp.status_code
             body = bytearray()
             if 200 <= status < 300:
@@ -124,6 +182,8 @@ def _robots_rules(origin: str, user_agent: str):
                     body += chunk
                     if len(body) >= _ROBOTS_MAX_BYTES:
                         break
+    except PrivateAddress as e:
+        return f"robots.txt at {origin} not fetched ({e})"  # a refusal for this caller only: never cached
     except Exception as e:
         rules = f"robots.txt at {origin} unreachable ({type(e).__name__})"
     else:
@@ -190,10 +250,12 @@ def fetch(url: str) -> list[ExtractedDoc]:
     """
     if not _is_url(url):
         raise ExtractionError(f"not an http(s) url: {url}")
+    _check_public(url)
     _check_robots(url)
 
     # ── Obscura fast-path (JS-rendered HTML) ──────────────────────────────
-    if _get_config("ingest.use_obscura", False):
+    # Its browser follows links this process cannot check.
+    if _get_config("ingest.use_obscura", False) and not _PUBLIC_ONLY.get():
         try:
             from . import obscura as _obs
             docs = _obs.fetch(url)
@@ -211,7 +273,7 @@ def fetch(url: str) -> list[ExtractedDoc]:
     read_timeout = float(_get_config("ingest.url_read_timeout_sec", 300))
     user_agent = str(_get_config("ingest.url_user_agent", "imprint/1.0"))
 
-    with httpx.stream(
+    with _client(httpx) as http, http.stream(
         "GET", url,
         follow_redirects=True,
         timeout=httpx.Timeout(connect_timeout, read=read_timeout),
@@ -320,14 +382,16 @@ def head_check(url: str) -> dict:
     timeout = float(_get_config("ingest.url_timeout_sec", 30))
     user_agent = str(_get_config("ingest.url_user_agent", "imprint/1.0"))
     try:
+        _check_public(url)
         if robots_refusal(url):
             return {}  # the fetch that follows reports why
-        resp = httpx.head(
-            url,
-            follow_redirects=True,
-            timeout=httpx.Timeout(timeout),
-            headers={"User-Agent": user_agent},
-        )
+        with _client(httpx) as http:
+            resp = http.head(
+                url,
+                follow_redirects=True,
+                timeout=httpx.Timeout(timeout),
+                headers={"User-Agent": user_agent},
+            )
         return {
             "etag": resp.headers.get("etag", ""),
             "last_modified": resp.headers.get("last-modified", ""),

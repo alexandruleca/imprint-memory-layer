@@ -381,10 +381,13 @@ Evidence:
 {evidence}"""
 
 
-def _plan(provider: str, question: str, workspace: str, deadline: float) -> tuple[list[tuple[str, dict]], int]:
+def _plan(provider: str, question: str, workspace: str, deadline: float, *, linked: bool = False) -> tuple[list[tuple[str, dict]], int]:
     """The model's valid steps and how many invalid ones it proposed."""
     projects = [name for name, _ in vs.facet_counts("project", limit=20, workspace=workspace) if name]
     prompt = PLAN_PROMPT.format(projects=", ".join(projects) or "(none)", tools=_tool_lines(), question=question)
+    if linked:
+        from .redaction import redact
+        prompt = redact(prompt)
     reply = _ask(provider, prompt, PLAN_TOKENS, _plan_schema(), deadline)
     try:
         proposed = json.loads(reply)["steps"]
@@ -396,12 +399,15 @@ def _plan(provider: str, question: str, workspace: str, deadline: float) -> tupl
     return steps, len(errors)
 
 
-def _answer(provider: str, question: str, blocks: list[str], deadline: float) -> tuple[str, list[int]]:
+def _answer(provider: str, question: str, blocks: list[str], deadline: float, *, linked: bool = False) -> tuple[str, list[int]]:
     """The model's answer and the evidence numbers it cites. Every citation
     must name shown evidence, and there must be one: an answer that cannot be
     traced to evidence is not returned."""
-    reply = _ask(provider, ANSWER_PROMPT.format(question=question, evidence="".join(blocks).strip()),
-                 ANSWER_TOKENS, None, deadline).strip()
+    prompt = ANSWER_PROMPT.format(question=question, evidence="".join(blocks).strip())
+    if linked:
+        from .redaction import redact
+        prompt = redact(prompt)
+    reply = _ask(provider, prompt, ANSWER_TOKENS, None, deadline).strip()
     cited = [int(number) for group in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", reply)
              for number in group.split(",")]
     if not cited or any(not 1 <= number <= len(blocks) for number in cited):
@@ -447,7 +453,7 @@ def _condensed(head: list[str], answer: str, answered: str, items: list[Item], c
     return text + consulted(count)
 
 
-def run(question: str, plan: list | None, max_chars: int, condense: bool, workspace: str) -> str:
+def run(question: str, plan: list | None, max_chars: int, condense: bool, workspace: str, *, linked: bool = False) -> str:
     started = time.monotonic()
     timeout = int(resolve("recall.llm_timeout_sec")[0])
     deadline = started + timeout
@@ -464,7 +470,7 @@ def run(question: str, plan: list | None, max_chars: int, condense: bool, worksp
         return _search(question, workspace, max_chars, notes)
     else:
         try:
-            proposed, invalid = _plan(provider, question, workspace, deadline)
+            proposed, invalid = _plan(provider, question, workspace, deadline, linked=linked)
         except Exception as error:
             notes.append(f"Local model could not plan ({_reason(error, timeout)}); ran the question as one search.")
             return _search(question, workspace, max_chars, notes)
@@ -492,7 +498,7 @@ def run(question: str, plan: list | None, max_chars: int, condense: bool, worksp
         return evidence
     answer_started = time.monotonic()
     try:
-        answer, cited = _answer(provider, question, blocks, deadline)
+        answer, cited = _answer(provider, question, blocks, deadline, linked=linked)
         answered = f" (local model, {time.monotonic() - answer_started:.1f} s)"
         return _condensed(head("Recall answer from the local model; verify the cited evidence before relying on it."),
                           answer, answered, items[:len(blocks)], cited, max_chars, workspace)

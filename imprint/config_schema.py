@@ -811,6 +811,8 @@ SETTINGS: list[Setting] = [
     # linked device for search, chat and transcription (ADR 0506).
     Setting("sync.satellite", "IMPRINT_SYNC_SATELLITE", False, bool,
             "This device is a satellite: it takes no memories, facts or source snapshots from paired devices and asks a linked one for search and chat"),
+    Setting("sync.home_device", "IMPRINT_SYNC_HOME_DEVICE", "", str,
+            "Fingerprint of the linked device this satellite asks first (empty picks the most recently seen device)"),
     Setting("sync.reembed_received", "IMPRINT_SYNC_REEMBED_RECEIVED", True, bool,
             "Replace vectors received from the other embedding runtime with this device's own during upkeep"),
 

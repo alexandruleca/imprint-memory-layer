@@ -133,5 +133,38 @@ class DownloadSizeTests(SiteTests):
         extract.assert_not_called()
 
 
+class PublicOnlyTests(SiteTests):
+    """A fetch another device asked for reaches no local address (ADR 0507)."""
+
+    def test_a_local_address_is_refused_before_any_request(self):
+        with url_ext.public_only():
+            with self.assertRaisesRegex(url_ext.PrivateAddress, '127.0.0.1 is not a public address'):
+                url_ext.fetch(self.base + '/public')
+            self.assertEqual(url_ext.head_check(self.base + '/public'), {})
+        self.assertEqual(Site.seen, [])
+        self.assertIn('public page text', self.text('/public'))  # outside it, unchanged
+
+    def test_a_redirect_to_a_local_address_is_refused_at_that_hop(self):
+        port = self.base.rsplit(':', 1)[1]
+        Site.routes['/hop'] = (302, b'', {'Location': f'http://internal.test:{port}/private'})
+        # The test site stands in for a public host; internal.test resolves into the LAN.
+        addresses = {'127.0.0.1': ['93.184.216.34'], 'internal.test': ['93.184.216.35', '10.0.0.5']}
+        with patch.object(url_ext, '_addresses', side_effect=lambda host, port: addresses[host]), \
+                url_ext.public_only():
+            with self.assertRaisesRegex(url_ext.PrivateAddress, 'internal.test is not a public address'):
+                url_ext.fetch(self.base + '/hop')
+        self.assertEqual(Site.seen, ['/robots.txt', '/hop'])
+
+    def test_a_robots_redirect_to_a_local_address_is_not_cached_for_other_fetches(self):
+        port = self.base.rsplit(':', 1)[1]
+        Site.routes['/robots.txt'] = (302, b'', {'Location': f'http://internal.test:{port}/robots.txt'})
+        addresses = {'127.0.0.1': ['93.184.216.34'], 'internal.test': ['10.0.0.5']}
+        with patch.object(url_ext, '_addresses', side_effect=lambda host, port: addresses[host]), \
+                url_ext.public_only():
+            with self.assertRaisesRegex(url_ext.RobotsDisallowed, 'not fetched .*internal.test is not a public'):
+                url_ext.fetch(self.base + '/public')
+        self.assertEqual(url_ext._ROBOTS, {})
+
+
 if __name__ == '__main__':
     unittest.main()
