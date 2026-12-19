@@ -110,6 +110,7 @@ class ProviderTestCase(ArtifactsTestCase):
     def setUp(self):
         super().setUp()
         forget_relays()
+        self.enterContext(patch.dict(os.environ, {'IMPRINT_SHARE_VIEWER_MODE': 'embedded'}))
         self.addCleanup(forget_relays)
 
     def make_shared(self, files=None, host=HOST, hours=24):

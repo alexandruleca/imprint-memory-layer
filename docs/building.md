@@ -5,6 +5,8 @@ description: Build the CLI, dashboard, desktop shell and native installers, with
 
 ## Local builds
 
+Build and verify the [independent viewer](public-link-viewer.md) separately with `make viewer-dist VERSION=<release>`.
+
 ```bash
 make build                         # current platform CLI
 make all                           # four Go targets (no Intel macOS, ADR 0111)

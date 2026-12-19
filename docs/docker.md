@@ -259,6 +259,20 @@ server {
 A relay can also serve [Public links](artifacts.md#public-links), which show one Artifact Version to people without Istaryo ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)).
 It forwards each visitor's encrypted request to the sharing person's device and keeps nothing.
 
+For [external viewing](public-link-viewer.md) use the ordinary relay container behind your HTTPS proxy.
+Keep the public Host and forward WebSocket upgrades.
+Replace the image tag with a build supporting API v2.
+
+```bash
+docker run --rm -p 127.0.0.1:8430:8430 imprint-relay relay --port 8430 \
+  --public-links sync.example.com --public-links-open \
+  --public-links-api-origin https://sync.example.com
+```
+
+Open admission lets anyone share through your relay.
+Use the token file below to restrict it.
+The next wildcard instructions apply only to embedded delivery, enabled alongside the API by `--public-links-embedded-viewer`.
+
 1. **Use a domain of its own** for links, such as `examplelinks.net`: a separate registrable domain, never a subdomain of a site with other uses.
    Every link's page runs on its own name under it, and browsers let pages under one registrable domain set cookies for each other, so a shared page could plant cookies other links (or your other sites) read.
    Ask for the domain to be added to the [Public Suffix List](https://publicsuffix.org/submit/) (private section); once browsers ship it, each link's cookies stay its own.

@@ -58,6 +58,12 @@ Each memory's `origin` names the Istaryo write path that stored it; callers cann
   Under settings that name a hook after a git event, Istaryo's git runs nothing that could start a hook and pushes nothing to such a repository; it pushes to a repository on this machine only by an absolute path ([ADR 0397](adr/0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md)).
   Deploy merges onto the base it has just fetched and pushes with a lease on it ([ADR 0239](adr/0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)); a failed fetch starts work only from the tip Istaryo itself last fetched ([ADR 0380](adr/0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md)).
   Deploy and Land make that merge in a repository of Istaryo's own, which takes every object through `index-pack`, so what they push holds only content the reviewed ids name, whatever the project's shared object store holds ([ADR 0395](adr/0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)).
+- **Public link keys are readable by the viewer.**
+  [External viewing](public-link-viewer.md) separates code delivery from relay responses.
+  Embedded links trust the relay to deliver that code.
+  Endpoint, DNS, TLS, browser, release and gateway administrators remain trusted.
+  Relay denial of service, a holder saving or forging content, domain cookies and DNS rebinding are outside the protection of origin validation.
+  Preview titles and descriptions are public unless switched off.
 - **Sync uses established cryptography only.**
   SPAKE2 turns the share code's PIN into a key, HKDF-SHA256 derives a key per direction, and AES-256-GCM seals every frame ([sync](sync.md#end-to-end-encryption)).
   The relay sees sizes and timing, never content.

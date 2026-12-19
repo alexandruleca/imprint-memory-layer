@@ -4,3 +4,4 @@ self-hosted-runner:
     - imprint-windows
     - imprint-pr
     - imprint-arm64
+    - viewer
