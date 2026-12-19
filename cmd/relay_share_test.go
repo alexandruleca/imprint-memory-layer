@@ -46,7 +46,7 @@ func newShareTestWith(t *testing.T, host string, set func(*shareRelay)) *shareTe
 	t.Helper()
 	share := newShareRelay(host)
 	set(share)
-	srv := httptest.NewServer(share.handler(relayMux("v1.2.3", relayPage, share)))
+	srv := httptest.NewServer(share.handler(relayMux("v1.2.3", relayPage, share, nil)))
 	t.Cleanup(srv.Close)
 	return &shareTest{t: t, share: share, srv: srv}
 }
@@ -230,7 +230,7 @@ func waitVisit(t *testing.T, ch <-chan visitResult) visitResult {
 }
 
 func TestRelayWithoutPublicLinksIsUnchanged(t *testing.T) {
-	srv := httptest.NewServer(relayServer("v1.2.3", relayPage, nil))
+	srv := httptest.NewServer(relayServer("v1.2.3", relayPage, nil, nil))
 	t.Cleanup(srv.Close)
 	_, id := testProof("unchanged")
 	for host, want := range map[string]int{id + "." + shareTestHost: 200, "localhost": 200} {
@@ -267,7 +267,7 @@ func TestRelayWithoutPublicLinksIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := fields["public_links"]; ok || len(fields) != 5 {
+	if _, ok := fields["public_links"]; ok || len(fields) != 6 || string(fields["remote"]) != "false" {
 		t.Errorf("/health without Public links: %v", fields)
 	}
 	// /_share is a room like any other path there, as it always was.
@@ -281,7 +281,7 @@ func TestRelayWithoutPublicLinksIsUnchanged(t *testing.T) {
 }
 
 func TestRelayHealthReportsPublicLinks(t *testing.T) {
-	srv := httptest.NewServer(relayServer("v1.2.3", relayPage, newShareRelay(shareTestHost)))
+	srv := httptest.NewServer(relayServer("v1.2.3", relayPage, newShareRelay(shareTestHost), nil))
 	t.Cleanup(srv.Close)
 	resp, err := http.Get(srv.URL + "/health")
 	if err != nil {
