@@ -565,6 +565,8 @@ the reply belongs to. See [long conversations](local-models.md#long-conversation
 
 ## Remote control of a local session
 
+`istaryo rc` lists the current folder's sessions from this API's store, and `istaryo rc on|off` sets one with the same selection rules as the POST below.
+`istaryo rc start <client> [folder]` starts a hosted session with `"remote_control": true`; the route takes the dashboard's secret, so a terminal without it is refused.
 `GET /api/agents/remote-control?folder=…` returns an empty list when no session runs there.
 Each session has an opaque `id`, its `directory`, and its `client`, agent `name` and `workspace` when known.
 The boolean `on` gives the current state.

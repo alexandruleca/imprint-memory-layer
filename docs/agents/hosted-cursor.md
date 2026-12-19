@@ -4,7 +4,9 @@ title: Hosted sessions
 
 A hosted session is an agent that Istaryo runs and you talk to on the dashboard, without a terminal.
 **New session**, above the cards on **Live**, starts one in Cursor, Grok or OpenCode.
-Only you start one, from here: no agent tool can.
+`istaryo rc start <client> [folder]` asks the dashboard to start one the same way, with remote control on, in the current folder or the folder you name.
+Only your dashboard holds the secret that starts one ([ADR 0320](../adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)), so on a usual install the command says to use **New session** instead; it starts one where the dashboard's secret is set in the terminal's environment, as in a container.
+Only you start one: no agent tool can.
 
 ## Start one
 

@@ -256,6 +256,11 @@ istaryo artifacts [list|show|open|export|delete] [--workspace <name>]
                            # what agents made for you to look at: list (--project/--kind/--tag), show a Version
                            # and its history, open it in the dashboard, export a Version's files to a folder or
                            # .zip (never overwriting), delete (asks first, or --yes); agents publish through MCP
+istaryo rc                 # sessions in this folder and whether remote control is on
+istaryo rc on|off [session]
+                           # turn remote control on or off: the only session here, or one named by id or unique prefix
+istaryo rc start <client> [folder]
+                           # start a hosted session with remote control on (cursor, grok or opencode)
 # Heavy jobs (ingest/refresh/retag/scrub/ingest-url/refresh-urls) serialize via a
 # shared queue lock. If another job is already running, the CLI hands its job to
 # the dashboard's queue (an identical waiting job absorbs it) or waits; with
