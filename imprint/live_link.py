@@ -315,7 +315,6 @@ async def _trail(link: 'Link', body: dict):
     device, as its own panel reads it (ADR 0244), only when the agent is shared
     with the other device (ADR 0251). A hosted session uses this device's
     hosted record reader (ADR 0278), not a terminal transcript."""
-    from . import agent_activity, agents_live
     agent_id = body.get('agent')
     if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 200:
         raise LinkError('malformed trail request')
@@ -325,21 +324,27 @@ async def _trail(link: 'Link', body: dict):
     agent = next((a for a in agents or [] if isinstance(a, dict) and a.get('id') == agent_id), None)
     if agent is None or not link.shares(agent):
         raise LinkError('That agent is not shared with this device')
+    return {_TRAIL_WORKSPACE: agent.get('workspace'), **await read_trail(agent, after, before)}
+
+
+async def read_trail(agent: dict, after: int | None, before: int | None, *, room: int | None = None) -> dict:
+    """One page of a shared agent's conversation, fitted to ``room`` of a
+    frame: what a paired device's ``trail`` and a controller's read (ADR 0510)."""
+    from . import agent_activity, agents_live
+    agent_id = agent['id']
     try:
         if agent_activity.is_hosted(agent):
-            page = await asyncio.to_thread(_hosted_trail, agent_id, after, before)
-        else:
-            page = await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)
-            page = _fitted(page, polling=after is not None)
+            return await asyncio.to_thread(_hosted_trail, agent_id, after, before, room)
+        page = await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)
+        return _fitted(page, polling=after is not None, room=room)
     except OSError as error:
         raise LinkError(f'Its transcript could not be read: {error}') from error
     except LookupError as error:
         raise LinkError('That agent is not shared with this device') from error
-    return {_TRAIL_WORKSPACE: agent.get('workspace'), **page}
 
 
 def _act(link: 'Link', channel, agent: dict, op: str, body: dict) -> dict:
-    from . import agent_messages, config, permission_prompts, sync_pairs
+    from . import sync_pairs
 
     # Scope is advertised asynchronously. Re-read the local records at the
     # point of use so an in-flight request cannot rely on stale local consent.
@@ -351,8 +356,16 @@ def _act(link: 'Link', channel, agent: dict, op: str, body: dict) -> dict:
     workspace = agent['workspace']
     if not any(pair in theirs['receives'] and pair in scope.answers and here == workspace for pair, here in scope.sends):
         raise LinkError(f"{socket.gethostname()} doesn't let {link.plan.hostname} answer its agents in this workspace")
+    return act(agent, op, body, link.plan.hostname)
 
-    source = link.plan.hostname
+
+def act(agent: dict, op: str, body: dict, source: str) -> dict:
+    """Answer a prompt of, write to, or stop an agent of this device for
+    ``source``, which the conversation, the Task copy and the prompt's
+    record name: a paired device once its grant was checked (ADR 0252), or a
+    controller once the remote host checked it (ADR 0510)."""
+    from . import agent_messages, config, permission_prompts
+    workspace = agent['workspace']
     agent_id = agent['id']
     if op == 'answer':
         prompt = body.get('prompt')
@@ -419,7 +432,7 @@ async def _remote_action(link: 'Link', op: str, body: dict):
         raise LinkError(str(error)) from error
 
 
-def _hosted_trail(agent_id: str, after: int | None, before: int | None) -> dict:
+def _hosted_trail(agent_id: str, after: int | None, before: int | None, room: int | None = None) -> dict:
     """One page of a hosted session's record in the trail panel's shape."""
     from . import hosted
     if before is not None:
@@ -431,7 +444,7 @@ def _hosted_trail(agent_id: str, after: int | None, before: int | None) -> dict:
     page = {'client': 'cursor', 'entries': list(part.get('entries') or []),
             'start': after or 0, 'next': version, 'size': version, 'more_before': False,
             'messages': [], 'transcript': True}
-    return _fitted(page, polling=True, versions=True)
+    return _fitted(page, polling=True, versions=True, room=room)
 
 
 TRAIL_ROOM = FRAME_LIMIT - 64 * 1024  # what one trail page may take of its answer's frame

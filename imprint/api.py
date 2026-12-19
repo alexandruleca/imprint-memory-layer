@@ -186,6 +186,8 @@ from .presentations_api import router as presentations_router
 app.include_router(presentations_router)
 from .hosted_api import router as hosted_router
 app.include_router(hosted_router)
+from .remote_api import router as remote_router
+app.include_router(remote_router)
 
 
 @app.middleware("http")
@@ -257,6 +259,9 @@ async def _start_queue_dispatcher():
     # This device answers for the person's Public links through its relay (ADR 0412).
     from .artifacts import share_provider
     app.state.share_provider = asyncio.create_task(share_provider.run())
+    # Browsers paired as controllers reach this device's agents through its relay (ADR 0510).
+    from . import remote_host
+    app.state.remote_host = asyncio.create_task(remote_host.run())
     # Reminders, timers and scheduled jobs fire from this process (ADR 0158).
     from . import schedule
     schedule.start(run_prompt=_scheduled_prompt)
