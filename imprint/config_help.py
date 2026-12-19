@@ -625,6 +625,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Whether this device exchanges your Notes with paired devices: the exact words, secrets in them included, with their versions and the Trash, end-to-end encrypted like the rest of sync, so the relay cannot read them. On by default; both devices must have it on. A Note edited on two devices before they synced keeps the words edited last, and the others stay as a version. One deleted for good is deleted on the other device too. Off, the device keeps the Notes it has and neither sends nor receives any; what search holds of each Note, with its secrets hidden, syncs either way, like any memories.",
         "example": "false on a shared or work computer that should find what your Notes say but not hold them.",
     },
+    "sync.satellite": {
+        "help": "Whether this device is a satellite, as the Android app is: it pairs and syncs like any device but keeps only the small datasets (the Board, Notes, Artifacts, core memories, skills and personas, and recordings where both turn them on). Paired devices send it no memories, facts or source snapshots, and their Dispatchers neither wait for it nor send it claims. Search, chat and transcription go to a linked device instead. The Android app sets it; a laptop or desktop leaves it off.",
+        "example": "true only in the Android app's own data folder.",
+    },
     "sync.reembed_received": {
         "help": "Memories synced between the default MLX and llama.cpp runtimes are searchable as soon as they arrive. During upkeep this device embeds them again with its own runtime. Turn this off to keep using the received vectors. Search rankings may differ until this device replaces them.",
         "example": "Turn this off on a busy laptop and back on later to let upkeep catch up.",
