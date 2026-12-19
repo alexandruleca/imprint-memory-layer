@@ -16,11 +16,16 @@ Pass `-PbuildPython=/path/to/python3.13` when it is elsewhere; `uv python instal
 cd android
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew assembleX86_64Debug          # the emulator
-./gradlew assembleArm64Release         # phones (arm64-v8a), minified, signed with the debug key for now
+./gradlew assembleArm64Release         # phones (arm64-v8a), minified, signed with the debug key
 ```
 
 Each ABI is a product flavor with its own APK under `app/build/outputs/apk/<abi>/<type>/`.
 Native libraries are stored uncompressed and 16 KB aligned.
+A local build is version `0.0.0-local` with version code 1.
+
+Each release carries `istaryo-android-arm64.apk`, built by the release's `android` job ([building](../docs/building.md#android-app)).
+That job passes `-PistaryoVersionName` and `-PistaryoVersionCode` (both or neither) and `-PistaryoUnsignedRelease=true`, then signs the unsigned APK with `apksigner` outside Gradle, so the release key never reaches the build ([ADR 0514](../docs/adr/0514-only-a-publishing-run-signs-the-apk-with-the-release-key-outside-gradle.md)).
+`release-signing-cert.sha256` holds the SHA-256 of the release certificate, which the job checks every signed APK against.
 
 ## Pair with a laptop (spike)
 

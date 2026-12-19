@@ -1,0 +1,169 @@
+name: Build the Android app
+
+# The Android app's APK for a release (ADRs 0513, 0514, docs/building.md#android-app).
+# build-release.yml calls it as its `android` job, with release-signing on only
+# in a publishing run; publish then requires the release-signed APK.
+# Any other run is a test build: it signs with a throwaway key, touches no
+# signing secret and publishes nothing. Once this file is on main, start one
+# from any branch:
+#   gh workflow run android-apk.yml --ref <branch> -f version=v0.0.0-dev.1
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      release-signing:
+        default: false
+        type: boolean
+    secrets:
+      ANDROID_KEYSTORE_B64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build, vX.Y.Z or vX.Y.Z-dev.N (a test build, signed with a throwaway key; publishes nothing)
+        default: v0.0.0-dev.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # Ubuntu 24.04 with OpenJDK 17, Android platform 36 and build-tools 36.0.0.
+  ANDROID_IMAGE: cimg/android:2026.12.1@sha256:df29e99c2a9b458ea2c01a6a0abf2f4edb4f55a75bcabe5a3e1835d1445d0f4a
+
+jobs:
+  apk:
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 60
+    steps:
+      # The tree goes into the build container, so its Git configuration keeps no token.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The runners' image carries the locked dependencies, as branch-tests.yml uses them.
+      - name: Dependencies baked into the runner
+        id: baked
+        shell: bash
+        run: |
+          if [ -x /opt/imprint-ci/bin/python ]; then
+            echo /opt/imprint-ci/bin >> "$GITHUB_PATH"
+            echo VIRTUAL_ENV=/opt/imprint-ci >> "$GITHUB_ENV"
+            echo venv=true >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.baked.outputs.venv != 'true'
+        with:
+          python-version: '3.12'
+      - if: steps.baked.outputs.venv != 'true'
+        run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
+      # The release checks, and the sync core the app bundles in satellite mode (ADR 0508).
+      - run: python scripts/run-tests.py -j 1 test_android_release test_satellite test_satellite_sync
+
+      - name: Version name and code
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/android_release.py version "$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Run the app's unit tests and build the unsigned APK
+        # The runner drives the host's Docker, where its workspace path does not
+        # exist, so the tree is copied in and the APK out (ADR 0112). Gradle,
+        # its plugins and Chaquopy download what they need; no secret is here.
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          cid=$(docker create -u root -w /work -e VERSION_NAME -e VERSION_CODE "$ANDROID_IMAGE" bash scripts/android-build-apk.sh)
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          docker cp . "$cid:/work"
+          docker start -a "$cid"
+          mkdir -p build/android
+          docker cp "$cid:/work/android/app/build/outputs/apk/arm64/release/app-arm64-release-unsigned.apk" build/android/unsigned.apk
+
+      # Only a publishing run brings the release key. Without it this run signs
+      # nothing, and publish refuses a release without the APK (ADR 0514).
+      - name: Release key
+        id: release-key
+        if: inputs.release-signing
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_B64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo '::warning::ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD are not all set, so no APK was signed and publish will refuse this release.'
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Shell built-ins write the secrets to files only this job's user can read.
+          KEY="$RUNNER_TEMP/android-signing"
+          rm -rf "$KEY"
+          umask 077
+          mkdir "$KEY"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$KEY/keystore.p12"
+          printf '%s' "$ANDROID_KEYSTORE_PASSWORD" > "$KEY/store-pass"
+          printf '%s' "$ANDROID_KEY_PASSWORD" > "$KEY/key-pass"
+          printf '%s' "$ANDROID_KEY_ALIAS" > "$KEY/alias"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Sign and verify the APK without network
+        if: steps.release-key.outputs.ready == 'true' || !inputs.release-signing
+        env:
+          KIND: ${{ inputs.release-signing && 'release' || 'test' }}
+        run: |
+          set -euo pipefail
+          # A test build brings no key: the signing container makes a throwaway one.
+          KEY="$RUNNER_TEMP/android-signing"
+          mkdir -p "$KEY"
+          cid=$(docker create --network none -u root -w /sign -e KIND "$ANDROID_IMAGE" bash /sign/android-sign-apk.sh)
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          docker cp "$KEY/." "$cid:/sign"
+          docker cp scripts/android-sign-apk.sh "$cid:/sign/android-sign-apk.sh"
+          docker cp build/android/unsigned.apk "$cid:/sign/unsigned.apk"
+          docker start -a "$cid"
+          docker cp "$cid:/sign/out/." build/android/
+
+      - name: Check the signer, version and size
+        if: steps.release-key.outputs.ready == 'true' || !inputs.release-signing
+        env:
+          VERSION: ${{ inputs.version }}
+          RELEASE: ${{ inputs.release-signing }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE" = true ]; then
+            APK=istaryo-android-arm64.apk CERT=android/release-signing-cert.sha256
+          else
+            APK=istaryo-android-arm64-test.apk CERT=build/android/test-signing-cert.sha256
+          fi
+          python scripts/android_release.py check "build/android/$APK" --version "$VERSION" \
+            --verify build/android/apksigner-verify.txt --badging build/android/badging.txt --certificate-sha256 "$CERT"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.release-key.outputs.ready == 'true'
+        with:
+          name: android-apk
+          path: build/android/istaryo-android-arm64.apk
+          if-no-files-found: error
+      # Under another name than the release's, which publish never downloads.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.release-signing }}
+        with:
+          name: android-apk-test
+          path: build/android/istaryo-android-arm64-test.apk
+          if-no-files-found: error
+
+      - name: Remove the decoded release key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/android-signing"

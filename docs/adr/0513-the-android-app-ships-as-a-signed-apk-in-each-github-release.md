@@ -5,7 +5,7 @@ description: Every release builds, tests and signs the Android app with the desk
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0108](0108-installations-opt-in-to-dev-builds-in-settings.md) (the update channel), [ADR 0202](0202-stable-releases-submit-the-extension-to-the-chrome-web-store.md) (store jobs that skip without secrets), [ADR 0335](0335-releases-start-only-by-hand.md) (releases start by hand), [ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [building](../building.md)
+- Related: [ADR 0108](0108-installations-opt-in-to-dev-builds-in-settings.md) (the update channel), [ADR 0202](0202-stable-releases-submit-the-extension-to-the-chrome-web-store.md) (store jobs that skip without secrets), [ADR 0335](0335-releases-start-only-by-hand.md) (releases start by hand), [ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [ADR 0514](0514-only-a-publishing-run-signs-the-apk-with-the-release-key-outside-gradle.md) (how the job signs, and no release without the APK), [building](../building.md)
 
 ## Context
 
