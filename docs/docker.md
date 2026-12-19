@@ -383,35 +383,26 @@ Every share response says `Cache-Control: no-store, no-transform`, so Cloudflare
 Several relay instances can act as one, so the relay can grow past one process's limits and an update or a node's failure cuts only the clients of one instance ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
 Each instance forwards every connection, byte for byte, to the instance where its sync room or Public link lives, so the proxy can send each client to any instance.
 [sync.md](./sync.md) explains how they share the work.
-With Docker Swarm and [`docker-compose.relay.yml`](https://github.com/alexandruleca/istaryo/blob/main/docker-compose.relay.yml):
+Before upgrading a cluster, follow [Mutual TLS between relay instances](relay-peer-tls.md) to issue certificates, provision Docker Secrets, cut over from HMAC and rotate credentials.
+Standalone relays need no peer credentials.
 
-1. **Make a secret every instance shares**, at least 16 bytes, which the instances prove they hold without sending it:
+1. Give each relay a distinct certificate and key signed by the cluster's private CA.
+   Set `--peers`, `--peer-tls-cert`, `--peer-tls-key` and `--peer-tls-ca` on each instance.
+   The cluster name must resolve directly to all tasks and each member's individual name must resolve to its own address.
+   Use separate services or per-task provisioning so replicas never share a private key.
+2. Keep the peer port private.
+   All peer traffic uses mutual TLS 1.3 ([ADR 0507](adr/0507-relay-peers-require-mutual-tls.md)).
+   Use a dedicated encrypted Swarm overlay for peers on Linux and keep Traefik on a restricted proxy network.
+   The peer port (8431 by default) must differ from the public port and listens on all interfaces.
+   Never publish it or give it a router.
+   The relay allows 32 simultaneous handshakes, at most four per address, and waits two seconds for the initial TLS hello.
+3. Give every instance the same share tokens and block list.
+   Each instance checks the token where a device connects and the block list where a visitor arrives.
+   A bind-mounted block-list folder must exist on each node that can run the service.
+4. Have the proxy check `/health` often to avoid draining instances.
+   Each instance reports a random `instance` id and a `peers` count that should be one fewer than the number of active instances.
+   Verify that count on every relay before replacing the next one.
 
-   ```bash
-   openssl rand -hex 32 | docker secret create relay-peer-secret -
-   ```
-
-   Uncomment the `relay-peer-secret` secret in the service and at the bottom of the file, and turn the bottom one into `external: true`, or keep it as `file:` with the file beside the compose file.
-   Outside Swarm, mount a file that the image's `imprint` user can read.
-2. **Add `--peers` and `--peer-secret` to the command**: `"--peers", "tasks.imprint_imprint-relay", "--peer-secret", "/run/secrets/relay-peer-secret"`.
-   `tasks.<stack>_<service>` resolves to every running instance of the service; this one is the service `imprint-relay` of a stack deployed as `imprint`.
-   On Kubernetes, use a headless Service's name.
-   Each instance resolves the name every 10 seconds and finds itself among the addresses.
-3. **Keep the peer port private.** Instances talk to each other on port 8431 (`--peer-port`), which must differ from `--port`; publish it nowhere and give no router a rule for it.
-   Like the proxy's traffic to the relay, the peer traffic has no TLS: sync frames and Public link bundles are encrypted end to end, but room names, link ids and client addresses cross in clear, so keep it on the private network the proxy reaches the relay on (`docker network create --opt encrypted` encrypts a Swarm overlay network).
-   A connection that cannot prove it holds the secret is closed, and the relay logs it at most every 10 seconds.
-   The peer port listens on every network the relay joins, so put the relay on a network that only its instances and the proxy share.
-   On it, nothing without the secret gets past the challenge, but anything can connect: the relay lets at most 32 connections prove themselves at once, 4 from one address, and closes one whose first bytes take more than 2 seconds, so a container that only knocks cannot keep the instances from reaching each other.
-   [`docker-compose.relay.yml`](https://github.com/alexandruleca/istaryo/blob/main/docker-compose.relay.yml) uses `traefik-public`; when other stacks' containers share that network too, give the relay and Traefik an overlay network of their own instead, and name it in the `traefik.docker.network` label.
-   Adding the network to Traefik's service restarts Traefik; with its ports published in host mode, every site it serves pauses for a few seconds.
-   Keep to one label family on a service: Traefik v3 skips a service that carries both `traefik.docker.*` and `traefik.swarm.*` labels ("both Docker and Swarm labels are defined"), and its routers disappear.
-   A second network beside `traefik-public` only for the peer traffic would not help, since the peer port would still listen on `traefik-public`.
-4. **Give every instance the same share tokens and block list.** An instance checks a device's token where the device connects and the block list where a visitor arrives.
-   A Swarm secret reaches every replica; a block-list folder must exist on every node the replicas run on, or pin them all to the node that holds it.
-5. **Let the proxy check `/health` often**, so it stops sending clients to an instance that drains: the compose file carries Traefik's health check commented out.
-6. **Set `replicas`** and deploy.
-
-Each instance's `/health` then adds `"instance"`, an id it draws at start, and `"peers"`, how many other instances it sees, which should be one fewer than the replicas.
 An instance that cannot reach another logs `relay peers: <address> does not answer`, and one missing from the list it resolved says so at start.
 
 Limits are counted by each instance, so they multiply: three instances hold three times the rooms and connections [sync.md](./sync.md) lists, and one client address can open three times its per-address share.

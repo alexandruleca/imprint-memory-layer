@@ -244,7 +244,7 @@ func TestRelayHealthNamesTheInstanceOnlyAmongSeveral(t *testing.T) {
 	if fields := read(); fields["instance"] != nil || fields["peers"] != nil {
 		t.Fatalf("a relay alone reports %s and %s", fields["instance"], fields["peers"])
 	}
-	c := newRelayCluster("unused", relayPeerPortDefault, testPeerSecret, newFakeLocal())
+	c := newRelayCluster("unused", relayPeerPortDefault, testPeerAuth(t, nil), newFakeLocal())
 	relayClusterNow.Store(c)
 	t.Cleanup(func() { relayClusterNow.Store(nil) })
 	fields := read()

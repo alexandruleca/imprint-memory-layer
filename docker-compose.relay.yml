@@ -23,26 +23,24 @@ services:
     # "--presentation-visitors", "N" lets N visitors follow one Presentation
     # of a link (50 by default).
     # Compose reads `$` as a variable, so the rule ends its pattern with `$$`.
-    # Several instances acting as one (docs/docker.md#several-relay-instances):
-    # add
-    #   "--peers", "tasks.imprint_imprint-relay",
-    #   "--peer-secret", "/run/secrets/relay-peer-secret"
-    # (tasks.<stack>_<service>: every instance of this service, here deployed
-    # as the stack "imprint"), uncomment the relay-peer-secret secret here and
-    # at the bottom, and raise replicas below. Instances reach each other on
-    # the peer port, 8431, which no router here exposes; it listens on every
-    # network the relay joins, so keep those to networks only the relay and
-    # Traefik share (docs/docker.md). Every instance needs the same share
-    # tokens and block list.
+    # For a cluster see docs/relay-peer-tls.md. Give each task a distinct
+    # key, e.g. one service per identity with stop-first updates, and add
+    #   "--peers", "relays.internal",
+    #   "--peer-tls-cert", "/run/secrets/peer.crt",
+    #   "--peer-tls-key", "/run/secrets/peer.key",
+    #   "--peer-tls-ca", "/run/secrets/ca.crt"
+    # Use a dedicated encrypted overlay for peer DNS and traffic.
+    # Never publish port 8431. Restrict access on all attached networks.
     # secrets:
     #   - share-tokens
-    #   - relay-peer-secret
+    #   - {source: relay-ca-v1, target: ca.crt}
+    #   - {source: relay-a-cert-v1, target: peer.crt}
+    #   - {source: relay-a-key-v1, target: peer.key, uid: "${RELAY_UID}", mode: 0400}
     # A relay told to stop drains: it closes every connection with 1012, which
     # sends devices to another instance within seconds, and ends within 10 s.
     stop_grace_period: 15s
     deploy:
       replicas: 1
-      # replicas: 2
       # An update (e.g. a webhook re-pulling :latest) starts the new relay
       # first and rolls back if it never turns healthy.
       update_config:
@@ -76,5 +74,6 @@ networks:
 # secrets:
 #   share-tokens:
 #     file: ./share-tokens
-#   relay-peer-secret:
-#     file: ./relay-peer-secret
+#   relay-ca-v1: {external: true}
+#   relay-a-cert-v1: {external: true}
+#   relay-a-key-v1: {external: true}

@@ -1257,7 +1257,7 @@ func (up *presentUpstream) dial(c *relayCluster) (*websocket.Conn, error) {
 	header.Set(relayRouteHeader, relayRouteHome)
 	header.Set(relayPathHeader, c.instance)
 	header.Set(presentPeerHeader, "1")
-	conn, _, err := websocket.Dial(ctx, "ws://"+up.home+presentPeerPath+"?link="+url.QueryEscape(up.route.link),
+	conn, _, err := websocket.Dial(ctx, "wss://"+up.home+presentPeerPath+"?link="+url.QueryEscape(up.route.link),
 		&websocket.DialOptions{HTTPClient: &http.Client{Transport: c.transport}, HTTPHeader: header})
 	if err != nil {
 		var dialFailed *relayDialError
