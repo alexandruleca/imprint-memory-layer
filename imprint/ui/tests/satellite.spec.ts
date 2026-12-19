@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 360, height: 740 } });
 
-async function phone(page: Page, grant = true) {
+async function phone(page: Page, grant = true, extra: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const writes: unknown[] = [];
   const prompt = { id: 'perm', kind: 'permission', tool: 'Bash', preview: 'printf hello', questions: [], suggestions: [] };
@@ -15,6 +15,7 @@ async function phone(page: Page, grant = true) {
     artifacts: [{ id: 'paper', title: 'Brief', kind: 'page' }],
     artifact: { title: 'Brief', version: 'v', type: 'text/html', path: 'index.html', files: ['index.html'],
       text: '<p>Local preview</p><script>parent.document.title="ran"</script>', comments: [] },
+    ...extra,
   };
   await page.route('**/api/**', async route => {
     const req = route.request();
@@ -89,4 +90,54 @@ test('the laptop can withhold the grant while continuing to show its agents', as
   await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeDisabled();
   await expect(page.getByText('Send message')).toHaveCount(0);
   await expect(page.getByText('Stop run')).toHaveCount(0);
+});
+
+const meeting = { id: 'r1', title: 'Standup', status: 'ready', started_at: 1900000000, duration: 754, error: '',
+  audio_bytes: 2900000, transcript: true, speakers: ['Speaker 2', 'You'], transcriber: 'Laptop', takes_recordings: true };
+
+test('a meeting is recorded natively and its transcript shows who spoke', async ({ page }) => {
+  const waiting = { ...meeting, id: 'r2', title: 'Retro', status: 'stopped', transcript: false, speakers: [],
+    transcriber: 'Old laptop', takes_recordings: false };
+  const { writes } = await phone(page, true, {
+    recordings: { recordings: [meeting, waiting], devices: [{ fingerprint: 'fp', name: 'Laptop' }] },
+    recording: { ...meeting, text: '', parts: [{ speaker: 'You', start: 1, text: 'Morning.' },
+      { speaker: 'Speaker 2', start: 4, text: 'Ship it today?' }] },
+  });
+  const asked: [string, string][] = [];
+  page.on('dialog', dialog => { asked.push([dialog.message(), dialog.defaultValue()]); void dialog.accept(''); });
+  await page.getByText('More', { exact: true }).click();
+  await page.getByText('Recordings').click();
+  await expect(page.getByText('calls held in other apps')).toBeVisible();
+  await expect(page.getByText('Old laptop does not sync recordings')).toBeVisible();
+  await page.getByLabel('Meeting title').fill('Planning');
+  await page.getByRole('button', { name: 'Record', exact: true }).click();
+  expect(asked).toEqual([]);  // consent comes first
+  await page.getByLabel('Everyone in the room knows').check();
+  await page.getByRole('button', { name: 'Record', exact: true }).click();
+  expect(asked).toEqual([['record', JSON.stringify({ title: 'Planning', consent: true })]]);
+  await page.getByText('Standup').click();
+  await expect(page.getByText('Ship it today?')).toBeVisible();
+  await expect(page.getByText('Transcribed · Speaker 2, You')).toBeVisible();
+  expect(writes).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
+
+test('a recording in progress stops natively and reminders are marked done locally', async ({ page }) => {
+  const { writes } = await phone(page, true, {
+    recordings: { recordings: [{ ...meeting, status: 'recording', transcript: false, speakers: [] }], devices: [] },
+    reminders: { alerts: [{ entry: 'e1', kind: 'reminder', title: 'Call the bank', message: '', when: 'today 10:00',
+      late: false }], upcoming: [{ id: 'e2', kind: 'timer', title: 'Tea', message: '', when: 'today 11:00', repeat: '' }] },
+  });
+  const asked: string[] = [];
+  page.on('dialog', dialog => { asked.push(dialog.message()); void dialog.accept(''); });
+  await page.getByText('More', { exact: true }).click();
+  await page.getByText('Recordings').click();
+  await page.getByRole('button', { name: 'Stop recording' }).click();
+  expect(asked).toEqual(['stop-recording']);
+  await page.getByText('More', { exact: true }).click();
+  await page.getByText('Reminders').click();
+  await expect(page.getByText('Tea')).toBeVisible();
+  await page.getByRole('button', { name: 'Snooze 10 min' }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect.poll(() => writes).toEqual([['reminder', { id: 'e1', action: 'snooze' }], ['reminder', { id: 'e1', action: 'done' }]]);
 });

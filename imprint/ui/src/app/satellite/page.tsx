@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
 import { Board, Live, Needs } from "./work";
 import { Artifacts, Core, Notes, Skills } from "./library";
+import { Recordings, Reminders } from "./meetings";
 import { change, hint, LastExchange, panel, Row, Save, useLocal } from "./local";
 
 type Pair = { name: string; workspace: string; last: number | null; error: string; active: boolean };
@@ -54,7 +55,7 @@ function PairProgress({ pairing, refresh }: { pairing: Pairing; refresh: () => v
 const tabs = [
   ["Board", ListTodo], ["Needs you", Inbox], ["Live", Radio], ["Notes", NotebookPen], ["More", Ellipsis],
 ] as const;
-const library = ["Artifacts", "Core memories", "Skills and personas", "Devices"] as const;
+const library = ["Recordings", "Reminders", "Artifacts", "Core memories", "Skills and personas", "Devices"] as const;
 type Page = typeof tabs[number][0] | typeof library[number];
 
 export default function Satellite() {
@@ -88,6 +89,8 @@ export default function Satellite() {
           {page === "Live" && <Live />}
           {page === "Notes" && <Notes />}
           {page === "More" && library.map(name => <Row key={name} title={name} open={() => select(name)} />)}
+          {page === "Recordings" && <Recordings />}
+          {page === "Reminders" && <Reminders />}
           {page === "Artifacts" && <Artifacts />}
           {page === "Core memories" && <Core />}
           {page === "Skills and personas" && <Skills />}

@@ -1,9 +1,12 @@
 package com.istaryo.satellite
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.view.Gravity
@@ -20,6 +23,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import com.chaquo.python.PyObject
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -39,6 +43,15 @@ class MainActivity : ComponentActivity() {
         if (scan.originalIntent?.getBooleanExtra("MISSING_CAMERA_PERMISSION", false) == true)
             notice("Allow camera access to scan or enter the code by hand.")
     }
+    // A recording waiting for the microphone permission: its title and the page's prompt.
+    private var recordAsked: Pair<String, JsPromptResult>? = null
+    private val microphone = registerForActivityResult(RequestPermission()) { granted ->
+        val (title, result) = recordAsked ?: return@registerForActivityResult
+        recordAsked = null
+        if (granted) startRecorder(title)
+        result.confirm(if (granted) "" else "Allow the microphone to record a meeting.")
+    }
+    private val notifications = registerForActivityResult(RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +79,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         generation++
         gate.cancel()
+        recordAsked = null
         signal?.cancel()
         signal = null
         web?.let { frame.removeView(it); it.destroy() }
@@ -117,6 +131,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         dashboard = server
                         showDashboard(url)
+                        askForNotifications()
                         if (code != null) Satellite.executor.execute {
                             try {
                                 server["pairing"]!!.callAttr("start", code)
@@ -166,6 +181,11 @@ class MainActivity : ComponentActivity() {
                             .setOrientationLocked(false).setBeepEnabled(false).setPrompt("Scan the code on your laptop"))
                     } else if (message == "agent" && value != null) {
                         confirmAction(view, value, result)
+                    } else if (message == "record" && value != null) {
+                        record(value, result)
+                    } else if (message == "stop-recording") {
+                        startService(Intent(this@MainActivity, RecorderService::class.java).setAction(RecorderService.STOP))
+                        result.confirm("")
                     } else result.cancel()
                     return true
                 }
@@ -191,6 +211,33 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { if (web === view) result.confirm(response) }
             }
         }, { result.cancel() })
+    }
+
+    /** The page asked to record; the meeting's consent was confirmed there (ADR 0518). */
+    private fun record(payload: String, result: JsPromptResult) {
+        val request = runCatching { JSONObject(payload) }.getOrNull()
+        if (request == null || !request.optBoolean("consent") || recordAsked != null) return result.cancel()
+        val title = request.optString("title")
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startRecorder(title)
+            result.confirm("")
+        } else {
+            recordAsked = title to result
+            microphone.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Started while the app is visible, as a microphone foreground service must be.
+    private fun startRecorder(title: String) = startForegroundService(Intent(this, RecorderService::class.java)
+        .setAction(RecorderService.START).putExtra(RecorderService.TITLE, title).putExtra(RecorderService.CONSENT, true))
+
+    /** Reminders ring as notifications (ADR 0519); set their alarm on each unlock. */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val app = applicationContext
+        Satellite.background.execute { runCatching { Alarms.refresh(app) } }
     }
 
     private fun notice(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()

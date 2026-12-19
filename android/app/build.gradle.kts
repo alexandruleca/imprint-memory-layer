@@ -64,6 +64,8 @@ dependencies {
     implementation("androidx.work:work-runtime:2.9.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")
+    // android.jar's org.json is a stub on the JVM; the alarm plan parses the bridge's JSON.
+    testImplementation("org.json:json:20240303")
 }
 
 // Include Python and the built-in skills, never the dashboard's Node modules.
@@ -148,6 +150,8 @@ chaquopy {
             install("spake2==0.9")
             install("websockets==17.3")
             install("PyYAML==6.0.3")
+            // The IANA zones reminders repeat in (ADR 0519); Android's own are not in zoneinfo's format.
+            install("tzdata==2026.5")
         }
     }
     sourceSets {
