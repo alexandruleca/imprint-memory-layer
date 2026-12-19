@@ -131,12 +131,15 @@ const (
 // or "--flag=value"; relayShareFlags are every --public-links flag there is.
 var (
 	relayValueFlags = map[string]bool{
+		"--public-links-api-origin": true, "--public-links-viewer-host": true,
 		"--port": true, "--ga4-id": true, "--privacy-url": true, "--trusted-proxy": true, "--cloudflare": true,
 		"--public-links": true, "--public-links-tokens": true, "--public-links-block": true,
 		"--peers": true, "--peer-port": true, "--peer-secret": true, "--presentation-visitors": true,
+		"--peer-tls-cert": true, "--peer-tls-key": true, "--peer-tls-ca": true,
 		"--push-credentials": true, "--push-key": true, "--push-host": true,
 	}
 	relayShareFlags = map[string]bool{
+		"--public-links-api-origin": true, "--public-links-viewer-host": true, "--public-links-embedded-viewer": true,
 		"--public-links": true, "--public-links-tokens": true, "--public-links-open": true, "--public-links-block": true,
 	}
 )
@@ -145,8 +148,10 @@ var (
 // it among the commands and `istaryo relay --help` prints it alone.
 const RelayUsage = `  istaryo relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--cloudflare CIDR,…|@FILE]
                 [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]
-                 [--presentation-visitors N]]
-                [--peers DNS-NAME --peer-secret FILE [--peer-port N]]
+                 [--public-links-api-origin HTTPS-ORIGIN] [--public-links-viewer-host HOST]
+                 [--public-links-embedded-viewer] [--presentation-visitors N]]
+                [--peers DNS-NAME --peer-tls-cert FILE --peer-tls-key FILE --peer-tls-ca FILE
+                 [--peer-port N] [--peer-secret FILE [--peer-secret-optional]]]
                 [--push-credentials FILE [--push-key FILE] [--push-host HOST]]
                              Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
                              banner, to its browser page; --privacy-url is the policy the banner links;
@@ -154,15 +159,19 @@ const RelayUsage = `  istaryo relay [--port N] [--ga4-id G-…] [--privacy-url U
                              --cloudflare counts a client at one of Cloudflare's ranges by CF-Connecting-IP;
                              --push-credentials enables Web Push with a Firebase service account and a
                              32-byte hex key in --push-key or IMPRINT_PUSH_KEY (host push.quentistaryo.com);
-                             --public-links serves Public links at https://<id>.HOST/ (wildcard DNS + TLS);
-                             HOST is a domain of its own, such as examplelinks.net, on the Public Suffix List;
+                             --public-links names the sharing domain. --public-links-api-origin enables the
+                             external viewer API on the public HTTPS relay origin. --public-links-viewer-host
+                             allows a viewer suffix (repeatable, defaults to quentistaryo.com).
+                             --public-links-embedded-viewer serves legacy links (wildcard DNS and TLS).
                              --public-links-tokens lets only devices with a token from FILE ("<label> <token>"
                              lines, reread when it changes) share, --public-links-open lets every device share;
                              --public-links-block takes down the link ids FILE lists, one per line;
                              --presentation-visitors lets N visitors follow one Presentation (50 by default);
                              --peers makes the instances DNS-NAME lists (such as tasks.<service>) act as one,
-                             proving themselves with the secret in FILE on the peer port (8431 by default)
-`
+                             using mutual TLS 1.3 on the peer port (8431 by default).
+                             --peer-secret adds deprecated HMAC inside TLS during migration.
+                             --peer-secret-optional also accepts mTLS peers that have retired HMAC.
+` + relayPKIUsage
 
 // relayHelp reports whether args ask for the relay's usage: -h or --help,
 // not as the value of a flag that takes one.
@@ -186,6 +195,15 @@ func relayArgs(args []string) ([]string, error) {
 	out := make([]string, 0, len(args))
 	for i, arg := range args {
 		name, value, hasValue := strings.Cut(arg, "=")
+		if strings.HasPrefix(name, "--peer") {
+			switch {
+			case name == "--peer-secret-optional" && !hasValue:
+			case !relayValueFlags[name]:
+				return nil, fmt.Errorf("invalid relay peer option %s", arg)
+			case hasValue && value == "" || !hasValue && (i+1 == len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--")):
+				return nil, fmt.Errorf("%s takes a value", name)
+			}
+		}
 		if hasValue && relayValueFlags[name] {
 			out = append(out, name, value)
 			continue
@@ -222,6 +240,12 @@ func Relay(args []string, version string) {
 		fmt.Print("Usage:\n" + RelayUsage)
 		return
 	}
+	if len(args) > 0 && args[0] == "pki" {
+		if err := relayPKI(args[1:]); err != nil {
+			output.Fail("relay pki: " + err.Error())
+		}
+		return
+	}
 	args, err := relayArgs(args)
 	if err != nil {
 		output.Fail(err.Error())
@@ -234,12 +258,17 @@ func Relay(args []string, version string) {
 	ga4ID := ""
 	privacyURL := ""
 	publicLinks := ""
+	var apiOrigin string
+	var viewerHosts []string
+	var embedded, apiSet bool
 	tokensFile := ""
 	openLinks := false
 	blockFile := ""
 	presentationVisitors, presentationVisitorsSet := presentVisitorsDefault, false
-	peersName, peerSecretFile, peerPort, peerPortSet := "", "", relayPeerPortDefault, false
-	for i, arg := range args {
+	var files peerFiles
+	peersName, peerPort, peerPortSet := "", relayPeerPortDefault, false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--port" {
 			port = relayPort(arg, args[i+1:])
 		}
@@ -262,6 +291,15 @@ func Relay(args []string, version string) {
 				output.Fail("--cloudflare takes Cloudflare's ranges, comma-separated, or @FILE with one per line: " + err.Error())
 			}
 			relayCloudflare = append(relayCloudflare, prefixes...)
+		}
+		if arg == "--public-links-api-origin" {
+			apiOrigin, apiSet = args[i+1], true
+		}
+		if arg == "--public-links-viewer-host" {
+			viewerHosts = append(viewerHosts, args[i+1])
+		}
+		if arg == "--public-links-embedded-viewer" {
+			embedded = true
 		}
 		if arg == "--public-links" {
 			if i+1 >= len(args) {
@@ -298,33 +336,40 @@ func Relay(args []string, version string) {
 			}
 			presentationVisitors, presentationVisitorsSet = n, true
 		}
-		if arg == "--peers" {
-			if i+1 >= len(args) || args[i+1] == "" {
-				output.Fail("--peers takes the DNS name that lists every relay instance, such as tasks.imprint-relay")
-			}
+		switch arg {
+		case "--peers":
 			peersName = args[i+1]
-		}
-		if arg == "--peer-secret" {
-			if i+1 >= len(args) || args[i+1] == "" {
-				output.Fail("--peer-secret takes the file holding the secret every relay instance shares")
-			}
-			peerSecretFile = args[i+1]
-		}
-		if arg == "--peer-port" {
+		case "--peer-tls-cert":
+			files.cert = args[i+1]
+		case "--peer-tls-key":
+			files.key = args[i+1]
+		case "--peer-tls-ca":
+			files.ca = args[i+1]
+		case "--peer-secret":
+			files.secret = args[i+1]
+		case "--peer-secret-optional":
+			files.optional = true
+		case "--peer-port":
 			peerPort, peerPortSet = relayPort(arg, args[i+1:]), true
 		}
+		if relayValueFlags[arg] {
+			i++
+		}
 	}
-	if peersName == "" && (peerSecretFile != "" || peerPortSet) {
-		output.Fail("--peer-port and --peer-secret apply only with --peers <dns name>")
-	}
-	if peersName != "" && peerSecretFile == "" {
-		output.Fail("--peers takes --peer-secret <file>: instances prove themselves to each other with it")
+	if peersName == "" && (files != (peerFiles{}) || peerPortSet) {
+		output.Fail("--peer-port, --peer-tls-* and --peer-secret apply only with --peers <dns name>")
 	}
 	if peersName != "" && peerPort == port {
 		output.Fail("--peer-port must differ from --port: no proxy may reach the peer port")
 	}
 	if err := checkPublicLinksAccess(publicLinks, tokensFile, openLinks); err != nil {
 		output.Fail(err.Error())
+	}
+	if (apiSet || embedded || len(viewerHosts) > 0) && publicLinks == "" {
+		output.Fail("Viewer flags require --public-links")
+	}
+	if apiSet && apiOrigin == "" {
+		output.Fail("--public-links-api-origin takes a public HTTPS origin")
 	}
 	if blockFile != "" && publicLinks == "" {
 		output.Fail("--public-links-block applies only with --public-links <share host>")
@@ -351,6 +396,9 @@ func Relay(args []string, version string) {
 	var share *shareRelay
 	if publicLinks != "" {
 		share = newShareRelay(publicLinks)
+		if err := share.configureViewer(apiOrigin, viewerHosts, embedded); err != nil {
+			output.Fail(err.Error())
+		}
 		share.presentVisitors = presentationVisitors
 	}
 	if tokensFile != "" {
@@ -369,11 +417,14 @@ func Relay(args []string, version string) {
 	}
 	var cluster *relayCluster
 	if peersName != "" {
-		secret, err := loadPeerSecret(peerSecretFile)
+		auth, err := files.load(peersName)
 		if err != nil {
-			output.Fail("--peer-secret: " + err.Error())
+			output.Fail(err.Error())
 		}
-		cluster = newRelayCluster(peersName, peerPort, secret, relayProcess{share: share})
+		if files.secret != "" {
+			log.Print("relay peers: --peer-secret is deprecated. Retire HMAC after the mutual TLS rollout.")
+		}
+		cluster = newRelayCluster(peersName, peerPort, auth, relayProcess{share: share})
 		if share != nil {
 			share.cluster = cluster
 		}
@@ -395,7 +446,12 @@ func Relay(args []string, version string) {
 		fmt.Printf("  Counts visitors from %d Cloudflare range(s) by CF-Connecting-IP\n", len(relayCloudflare))
 	}
 	if share != nil {
-		fmt.Printf("  Forwards Public links at https://<id>.%s/ to the devices that announce them\n", publicLinks)
+		if share.apiHost != "" {
+			fmt.Printf("  Public links API v2 at https://%s%s\n", share.apiHost, visitorPrefix)
+		}
+		if share.embedded {
+			fmt.Printf("  Embedded viewer at https://<id>.%s/ can read link keys. Configure --public-links-api-origin for independent viewing.\n", publicLinks)
+		}
 		if share.access == nil {
 			fmt.Printf("  Lets every device that connects share Public links (--public-links-open)\n")
 		} else {
@@ -421,7 +477,7 @@ func Relay(args []string, version string) {
 		}
 		relayClusterNow.Store(cluster)
 		go cluster.run(nil)
-		fmt.Printf("  Acts as one with the relay instances %s lists, over port %d\n", peersName, peerPort)
+		fmt.Printf("  Acts as one with the relay instances %s lists, over mutual TLS 1.3 on port %d\n", peersName, peerPort)
 	}
 	fmt.Printf("  Drains on SIGTERM: closes every connection with 1012 and ends within %s\n", relayDrainLimit)
 	fmt.Println()
@@ -547,9 +603,21 @@ func relayHealth(version string) http.HandlerFunc { return relayHealthFor(versio
 // devices offer links only through a relay that reports one. Beside it,
 // whether sharing takes a token from the operator (ADR 0413).
 func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
-	publicLinks, access := "", ""
+	publicLinks, access, scope := "", "", ""
+	var api int
+	var embedded *bool
+	var viewers []string
 	if share != nil {
 		publicLinks, access = share.host, share.accessMode()
+		embedded = &share.embedded
+		if share.apiHost != "" {
+			api = 2
+			scope = share.host
+			if !share.embedded {
+				publicLinks = ""
+			}
+			viewers = share.viewerHosts
+		}
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		roomsMu.Lock()
@@ -580,8 +648,12 @@ func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
 			Peers       *int      `json:"peers,omitempty"`
 			PublicLinks string    `json:"public_links,omitempty"`
 			Access      string    `json:"public_links_access,omitempty"`
+			API         int       `json:"public_links_api_version,omitempty"`
+			Embedded    *bool     `json:"public_links_embedded_viewer,omitempty"`
+			Viewers     []string  `json:"public_links_viewer_hosts,omitempty"`
+			Scope       string    `json:"public_links_scope,omitempty"`
 			Push        bool      `json:"push"`
-		}{status, version, count, relayedSessions.Load(), relayStarted, instance, peers, publicLinks, access, relayPush != nil})
+		}{status, version, count, relayedSessions.Load(), relayStarted, instance, peers, publicLinks, access, api, embedded, viewers, scope, relayPush != nil})
 	}
 }
 

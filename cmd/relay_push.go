@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-// ADR 0508. Set once at startup. The registration itself lives only on the phone.
+// ADR 0510. Set once at startup. The registration itself lives only on the phone.
 var relayPush *pushGateway
 
 const (

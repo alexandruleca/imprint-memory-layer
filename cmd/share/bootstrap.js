@@ -20,12 +20,17 @@
 
   const host = location.hostname;
   const label = host.split('.')[0];
-  if (!/^[a-z2-7]{24}-p$/.test(label)) {
-    say('This is not the page of a Public link.');
-    return;
+  let viewer;
+  if (typeof ExternalViewer !== 'undefined') {
+    viewer = ExternalViewer.pairedViewer(location);
+  } else {
+    if (!/^[a-z2-7]{24}-p$/.test(label)) {
+      say('This is not the page of a Public link.');
+      return;
+    }
+    viewer = location.protocol + '//' + label.slice(0, -2) + host.slice(label.length) +
+      (location.port ? ':' + location.port : '');
   }
-  const viewer = location.protocol + '//' + label.slice(0, -2) + host.slice(label.length) +
-    (location.port ? ':' + location.port : '');
   if (window.parent === window) {
     say('This page opens only inside its Public link.');
     return;
@@ -56,7 +61,7 @@
   // service workers from running never gets there: it is told so.
   function control() {
     const ready = (async () => {
-      await navigator.serviceWorker.register('/sw.js', {scope: '/'});
+      await navigator.serviceWorker.register('/sw.js', {scope: '/', updateViaCache: 'none'});
       await navigator.serviceWorker.ready;
       if (navigator.serviceWorker.controller) return;
       await new Promise((resolve) => {

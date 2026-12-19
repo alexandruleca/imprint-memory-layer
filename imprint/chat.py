@@ -519,7 +519,7 @@ def _fact_tools(read_only: bool) -> set[str]:
 
 
 # A satellite may read this workspace. Even voice's personal actions and
-# the device-wide skills store are outside that grant (ADR 0507).
+# the device-wide skills store are outside that grant (ADR 0509).
 _LINKED_READS = frozenset({
     "search", "get_memory", "neighbors", "kg_query", "list_sources", "file_summary", "file_chunks", "read_source",
 })

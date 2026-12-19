@@ -3,11 +3,12 @@ title: ADR 0432 — The relay and Public links move to quentistaryo.com
 description: The public relay's sync host and Public links move under quentistaryo.com, the relay keeps its own names out of share handling, saved pairings and share tokens read the old relay hosts as the new one, the old hosts are cut once the owner's devices run v0.76.0, and the share domain's Public Suffix List entry waits until the list's registration and user requirements hold.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-14
 - Amends:
   - [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) — the share host: `quentistaryo.com`, with the public relay's sync host under it, without a Public Suffix List entry until the list's requirements hold
   - [ADR 0413](0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md) — the host a share token is bound to: a token saved for an old public relay host is read as bound to the new one
+- Amended by: [ADR 0506](0506-public-links-open-in-an-independent-viewer.md) — v2 names belong to the viewer gateway
 - Related: [ADR 0430](0430-the-product-is-named-istaryo-and-its-internal-names-stay-imprint.md) (the product is named Istaryo), [ADR 0431](0431-the-website-moves-to-istaryo-com.md) (the website moves in the same sitting), [ADR 0031](0031-website-analytics-and-public-relay-status.md) (the public relay's hosts and status), [ADR 0194](0194-website-and-relay-analytics-load-only-after-consent.md) (analytics on the relay page), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (the relay's Swarm stack), [ADR 0420](0420-the-relay-counts-cloudflare-visitors-by-the-address-cloudflare-names.md) (the relay behind Cloudflare and a shared Traefik)
 
 ## Context

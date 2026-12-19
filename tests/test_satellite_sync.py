@@ -1,5 +1,5 @@
 """A satellite device pairs without memories, facts or source snapshots, and
-the Dispatcher does not wait for it (ADR 0506)."""
+the Dispatcher does not wait for it (ADR 0508)."""
 import asyncio
 import json
 import os

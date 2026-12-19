@@ -145,14 +145,14 @@ def stop(recording_id: str, duration: float | None = None) -> dict:
     update(recording_id, status='stopped', stopped_at=time.time(), duration=round(seconds, 1))
     index_audio(recording_id)  # Players get its length and can seek (ADR 0184).
     # With transcription left to a paired device, the recording names who
-    # will do it and stays stopped (ADR 0509).
+    # will do it and stays stopped (ADR 0511).
     if not transcribe_here():
         leave_waiting(recording_id)
     return get(recording_id)
 
 
 def transcribe_here() -> bool:
-    """Whether this device transcribes the recordings it makes (ADR 0509).
+    """Whether this device transcribes the recordings it makes (ADR 0511).
     A satellite holds no transcription models, so an unset value is off
     there. Elsewhere, off takes effect only while recordings travel
     (``sync.recordings``): nothing would carry them to a paired device."""
@@ -253,7 +253,7 @@ def queue_named_here() -> int:
 
     A recording that already has a transcript, is transcribing, or is already
     queued is left alone, so a repeated sync or a restart does not start it
-    again (ADR 0509)."""
+    again (ADR 0511)."""
     if not transcribe_here():
         return 0
     from . import queue as job_queue
@@ -299,7 +299,7 @@ def assign_waiting() -> None:
 
 def after_boot() -> None:
     """Index waiting audio, name a transcriber where one is now known, and
-    queue recordings that arrived for this device (ADR 0184, ADR 0509)."""
+    queue recordings that arrived for this device (ADR 0184, ADR 0511)."""
     index_all()
     assign_waiting()
     queue_named_here()

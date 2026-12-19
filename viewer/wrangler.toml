@@ -1,0 +1,21 @@
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = false
+
+[env.staging]
+name = "istaryo-viewer-staging"
+[env.staging.vars]
+VIEWER_HOST = "quentistaryo.com"
+BUCKET_ORIGIN = "https://REPLACE.REGION.your-objectstorage.com"
+LEGACY = "off"
+
+[env.production]
+name = "istaryo-viewer"
+[env.production.vars]
+VIEWER_HOST = "quentistaryo.com"
+BUCKET_ORIGIN = "https://REPLACE.REGION.your-objectstorage.com"
+LEGACY = "on"

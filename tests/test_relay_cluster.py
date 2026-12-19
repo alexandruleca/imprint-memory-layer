@@ -2,7 +2,7 @@
 
 Three relay processes built from this checkout run on loopback. They find
 each other through IMPRINT_RELAY_TEST_PEERS, the test-only stand-in for the
-DNS name --peers resolves, and prove themselves with a peer secret. A pair
+DNS name --peers resolves, and use distinct certificates for mutual TLS. A pair
 whose two devices reach different instances syncs; a Public link whose
 device is on one instance is served to visitors on the others, and its
 Presentation reaches them through the link's home; killing an
@@ -70,8 +70,11 @@ class Cluster:
         self.case = case
         self.binary = relay_binary()
         self.folder = Path(case.enterContext(tempfile.TemporaryDirectory()))
-        self.secret = self.folder / 'peer-secret'
-        self.secret.write_text(secrets.token_hex(32) + '\n')
+        self.ca = self.folder / 'ca'
+        self.pki('init', self.ca)
+        self.identities = [self.folder / f'relay{i}' for i in range(count)]
+        for identity in self.identities:
+            self.pki('issue', self.ca, 'relay.test', '127.0.0.1', identity)
         for _ in range(3):
             # A port free when picked may be taken before a relay binds it:
             # then every instance starts again on other ports.
@@ -91,6 +94,9 @@ class Cluster:
             self.case.fail('the relays did not start: ' + '\n'.join(self.log(i) for i in range(count)))
         self.wait_members(count - 1)
 
+    def pki(self, *args):
+        subprocess.run([self.binary, 'relay', 'pki', *args], check=True, timeout=30)
+
     def started(self) -> bool:
         """Whether every instance answers /health; False once one exited."""
         deadline = time.monotonic() + slack(20)
@@ -106,8 +112,11 @@ class Cluster:
         with (self.folder / f'relay{i}.log').open('wb') as log:
             process = subprocess.Popen(
                 [self.binary, 'relay', '--port', str(self.ports[i]), '--peers', 'relay.test',
-                 '--peer-port', str(self.peer_ports[i]), '--peer-secret', str(self.secret),
-                 '--public-links', self.share_host, '--public-links-open'],
+                 '--peer-port', str(self.peer_ports[i]), '--peer-tls-ca', str(self.ca / 'ca.crt'),
+                 '--peer-tls-cert', str(self.identities[i] / 'peer.crt'),
+                 '--peer-tls-key', str(self.identities[i] / 'peer.key'),
+                 '--public-links', self.share_host, '--public-links-open',
+                 '--public-links-api-origin', 'https://sync.example.com', '--public-links-embedded-viewer'],
                 stdout=log, stderr=subprocess.STDOUT,
                 env={**os.environ, 'IMPRINT_RELAY_TEST_PEERS': ','.join(self.members)})
         self.case.addCleanup(self.stop, process)
@@ -204,6 +213,46 @@ class Balancer:
         finally:
             with contextlib.suppress(Exception):
                 writer.close()
+
+
+@unittest.skipUnless(GO or GIVEN, NO_RELAY)
+class ClusterCertificateTests(unittest.TestCase):
+    def test_roll_new_keys_one_relay_at_a_time_and_reconnect(self):
+        cluster = Cluster(self)
+        for i, current in enumerate(cluster.identities):
+            new = cluster.folder / f'rotated{i}'
+            cluster.pki('rotate', cluster.ca, current, new)
+            for name in ('peer.key', 'peer.crt'):
+                self.assertNotEqual((current / name).read_bytes(), (new / name).read_bytes())
+            previous = health(cluster.ports[i])[1]['instance']
+            cluster.stop(cluster.processes[i])
+            cluster.identities[i] = new
+            cluster.processes[i] = cluster.start(i)
+            self.assertTrue(cluster.started(), cluster.log(i))
+            cluster.wait_members(2)
+            self.assertNotEqual(health(cluster.ports[i])[1]['instance'], previous)
+
+            # Exercise a fresh encrypted forward to the replacement, even
+            # when the other two processes still have their original keys.
+            async def through_replacement():
+                room = cluster.room_homed_at(i)
+                async with ws_connect(cluster.relay((i + 1) % 3).url(room, 'provider')) as provider, \
+                        ws_connect(cluster.relay(i).url(room, 'consumer')) as consumer:
+                    payload = secrets.token_bytes(128)
+                    await provider.send(payload)
+                    self.assertEqual(await asyncio.wait_for(consumer.recv(), slack(10)), payload)
+
+            cluster.run(through_replacement())
+
+    def test_hmac_alone_cannot_start_a_cluster(self):
+        with tempfile.TemporaryDirectory() as folder:
+            secret = Path(folder) / 'peer-secret'
+            secret.write_text(secrets.token_hex(32))
+            result = subprocess.run([relay_binary(), 'relay', '--peers=relay.test', '--peer-secret', str(secret)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        for flag in (b'--peer-tls-cert', b'--peer-tls-key', b'--peer-tls-ca'):
+            self.assertIn(flag, result.stdout)
 
 
 @unittest.skipUnless(GO or GIVEN, NO_RELAY)
@@ -351,7 +400,11 @@ class ClusterLinkTests(ProviderTestCase):
     def request(self, port: int, host: str, path: str) -> tuple[int | None, bytes]:
         connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
         try:
-            connection.request('GET', path, headers={'Host': host})
+            headers = {'Host': host}
+            if path.startswith('/api/public-links/v2/'):
+                link = path.split('/')[4]
+                headers['Origin'] = f'https://v-{link}-{"b" * 26}.quentistaryo.com'
+            connection.request('GET', path, headers=headers)
             response = connection.getresponse()
             return response.status, response.read()
         except OSError:
@@ -379,6 +432,10 @@ class ClusterLinkTests(ProviderTestCase):
             try:
                 for port in self.cluster.ports:
                     sealed = await self.visit(port, created['link'], 200)
+                    status, payload = await asyncio.to_thread(self.request, port, 'sync.example.com',
+                                                              f'/api/public-links/v2/{created["link"]}/bundle')
+                    self.assertEqual(status, 200)
+                    self.assertEqual(bundle.open_sealed(payload, key), bundle.open_sealed(sealed, key))
                     _, contents = bundle.unpack(bundle.open_sealed(sealed, key))
                     self.assertEqual(contents['index.html'], b'<!DOCTYPE html><h1>Plans</h1>')
                     status, page = await asyncio.to_thread(self.request, port, f'{created["link"]}.{self.cluster.share_host}', '/')
