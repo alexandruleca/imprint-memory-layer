@@ -1,11 +1,11 @@
 ---
-title: ADR 0508 — A phone is woken by encrypted Web Push through a stateless gateway on the relay
+title: ADR 0510 — A phone is woken by encrypted Web Push through a stateless gateway on the relay
 description: When something waits for the person, the device where it happened sends an end-to-end encrypted Web Push message to an endpoint the phone handed over the pair; the default endpoint is a gateway on the relay that opens a sealed Firebase token and forwards the ciphertext, storing nothing, and UnifiedPush and polling remain as alternatives.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0506](0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (answering agents from another device), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (several relay instances), [threat model](../threat-model.md#a-satellite-device)
+- Related: [ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (answering agents from another device), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (several relay instances), [threat model](../threat-model.md#a-satellite-device)
 
 ## Context
 
@@ -35,6 +35,7 @@ The phone sends the endpoint and its public keys to each paired device over the 
 
 **The device where it happens sends.**
 The device where the event happens sends the message: the device that runs a waiting agent, or the device on which a Task entered Review, a Question was asked or a comment addressed `user`.
+A waiting agent is announced only when its prompt still waits 15 seconds after it was asked, so a prompt answered at the terminal sends nothing, and its message names the client and the kind of answer, not what it asks.
 A change that arrived by sync sends nothing, so several laptops do not notify for the same event.
 The message is small: its kind, a redacted title and the id to open.
 It is encrypted with RFC 8291 for the phone's keys and posted as a Web Push request to the endpoint.
@@ -53,7 +54,7 @@ It then runs a short sync or opens the live link to bring the details.
 A phone without Google services hands over an endpoint from a UnifiedPush distributor instead, and the laptops send the same encrypted request to it.
 Whoever runs their own relay can run the gateway with their own Firebase project, use the public gateway, which sees only ciphertext, or use UnifiedPush.
 WorkManager polling stays as the safety net when no push arrives.
-Reminders need no push: the phone schedules them itself ([ADR 0510](0510-reminders-sync-between-paired-devices.md)).
+Reminders need no push: the phone schedules them itself ([ADR 0512](0512-reminders-sync-between-paired-devices.md)).
 
 ## Rejected alternatives
 
@@ -68,7 +69,8 @@ Reminders need no push: the phone schedules them itself ([ADR 0510](0510-reminde
 - A waiting agent or Task reaches the phone in seconds, also from Doze, when the notification is visible.
 - Google sees when a message arrives, its size and the app's token. The relay sees the same, plus the sending device's address. Neither sees the content.
 - The relay gains a stateless HTTP endpoint, a sealing key and a Firebase credential to keep secret, shared by its instances.
-- FCM must cost nothing. Task T-qb5tt confirms that on the Firebase project before the gateway goes live; until then, polling and UnifiedPush are the only paths.
+- Checked on 2026-12-19 against [Firebase pricing](https://firebase.google.com/pricing) and the [HTTP v1 service account instructions](https://firebase.google.com/docs/cloud-messaging/send/v1-api).
+  FCM sending has no charge on the Spark (no-cost) plan, and sending through the HTTP v1 API with a service account needs no billing account.
 - The remote control Feature (Task T-cm4yh) reuses the same sender on the desktop (`imprint/web_push.py`).
 
 ## Invalidation conditions
@@ -79,7 +81,7 @@ Reminders need no push: the phone schedules them itself ([ADR 0510](0510-reminde
 
 ## Validation
 
-Proposed: nothing is built yet.
 The constraints come from the Android and FCM documentation cited in Artifact A-xsvhq, read on 2026-12-19.
-That FCM costs nothing is not yet checked on Istaryo's Firebase project.
-Task T-qb5tt builds and tests the gateway and the sender; Task T-sc9dn builds the phone's side.
+Task T-qb5tt covers the relay and sender with local substitutes for OAuth and FCM and the RFC 8291 example.
+Delivery on Istaryo's Firebase project and on a sleeping phone remains unverified.
+Task T-sc9dn builds the phone's side.

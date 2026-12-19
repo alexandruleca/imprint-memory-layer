@@ -79,7 +79,13 @@ def _secret(label: str) -> bytes:
 
 def _vector(name: str) -> dict:
     data = json.loads((ROOT / 'tests' / 'fixtures' / name).read_text())
-    return {'key': data['key'], 'proof': data['proof'], 'id': data['link'], 'bundle': base64.b64decode(data['bundle'])}
+    # Keep checking the original vector, then renew the browser fixture
+    # with a fresh nonce so its dated expiry cannot break the live test.
+    key = B.unb64(data['key'])
+    header, files = B.unpack(B.open_sealed(base64.b64decode(data['bundle']), key))
+    header['expires_at'] = int(time.time()) + 86400
+    return {'key': data['key'], 'proof': data['proof'], 'id': data['link'],
+            'bundle': B.seal(B._packed(header, list(files.values())), key)}
 
 
 def _probe_bundle(key: bytes, expires_at: int) -> bytes:
@@ -101,7 +107,7 @@ def _probe_bundle(key: bytes, expires_at: int) -> bytes:
 
 def _probe() -> dict:
     key, proof = _secret('probe key'), _secret('probe proof')
-    return {'key': B.b64(key), 'proof': B.b64(proof), 'id': B.link_id(proof), 'bundle': _probe_bundle(key, 1797638400)}
+    return {'key': B.b64(key), 'proof': B.b64(proof), 'id': B.link_id(proof), 'bundle': _probe_bundle(key, int(time.time()) + 86400)}
 
 
 def _brief() -> dict:

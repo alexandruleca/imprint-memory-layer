@@ -1,11 +1,11 @@
 ---
-title: ADR 0506 — A satellite device pairs without memories, and the Dispatcher does not wait for it
+title: ADR 0508 — A satellite device pairs without memories, and the Dispatcher does not wait for it
 description: A phone pairs like any device but says in its paired handshake that it is a satellite; it is sent no memories, facts or source snapshots, keeps the small datasets it offers, builds its manifest without Qdrant, and a laptop's Dispatcher neither waits for it nor sends it claims.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (one sync implementation), [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) (a claim reaches the paired devices first), [ADR 0451](0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) (claims over the live link), [ADR 0486](0486-board-work-is-a-device-choice.md) (Board work is a device choice), [ADR 0507](0507-a-linked-device-searches-chats-and-ingests-for-a-satellite.md) (what a linked device does for a satellite), [sync](../sync.md#automatic-sync-between-paired-devices), [threat model](../threat-model.md#a-satellite-device)
+- Related: [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (one sync implementation), [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) (a claim reaches the paired devices first), [ADR 0451](0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) (claims over the live link), [ADR 0486](0486-board-work-is-a-device-choice.md) (Board work is a device choice), [ADR 0509](0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md) (what a linked device does for a satellite), [sync](../sync.md#automatic-sync-between-paired-devices), [threat model](../threat-model.md#a-satellite-device)
 
 ## Context
 
@@ -43,10 +43,11 @@ The flag is learned again at every handshake and kept in the pair record.
 
 **What a satellite takes and offers.**
 A device sends a satellite no memories, facts or source snapshots, and takes none from it.
+Nor does it show them: the manifest it lists for a satellite holds only the small datasets, so no fact's or snapshot's key reaches the phone, and the device reads no Qdrant for it.
 It exchanges the extras both devices offer, as today: Board (`tasks`), `notes`, `artifacts`, `core`, `registry`, and `recordings` when both turn `sync.recordings` on.
-Reminders become such a dataset in [ADR 0510](0510-reminders-sync-between-paired-devices.md).
+Reminders become such a dataset in [ADR 0512](0512-reminders-sync-between-paired-devices.md).
 A Note written on a satellite reaches a laptop as a Note, and the laptop makes its searchable copy as a receiving device already does.
-A capture shared to the phone goes to a laptop through the `ingest` op of [ADR 0507](0507-a-linked-device-searches-chats-and-ingests-for-a-satellite.md), not as a memory without a vector.
+A capture shared to the phone goes to a laptop through the `ingest` op of [ADR 0509](0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md), not as a memory without a vector.
 
 **No Qdrant on a satellite.**
 A satellite runs this repository's Python sync code, so there is still one implementation ([ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md)).
@@ -57,12 +58,20 @@ The memory stream and its vector requirement stay as they are, because a satelli
 A satellite runs no agents, so it never claims a Task and cannot make a claim that competes with a laptop's.
 `claimcheck` leaves satellite pairs out of the devices it waits for and of the holds it applies.
 The Dispatcher asks no exchange at once with a satellite and sends it no `claim` over the live link.
+A device learns that its peer is a satellite before it could count it as a device seen now:
+- the satellite says `satellite: true` in the first authenticated message of a paired handshake, and the same update that records the pair as seen stores it, so a handshake that ends there still leaves the pair out;
+- its live hello says `satellite: true` and `claims: false`; the link writes that into every pair with the device, and the Dispatcher of that process leaves it out at once, and still after the link drops, until the next hello;
+- a satellite refuses a `claim` that reaches it anyway.
+A pair whose other device never said it is a satellite, such as one of an older release, is a laptop, waited for and held on as ADR 0352 says. No state is left in which a device of this release is seen but not yet known.
 A satellite shows the Board to the person, who can create, comment, move and approve there.
 Its `platform:<device>` setting says it takes no Board work, so a Task is never targeted at it.
 
-**Pairing stays the same.**
+**Pairing stays the same, without the whole-workspace sync.**
 A satellite pairs with the share code, SPAKE2, the device approval and the relay as any device does.
 Its pairs are two-way, because the phone writes Notes and Tasks and the live link needs pairs that send both ways.
+A desktop's pairing session goes on to send each device's whole workspace once. A session with a satellite on either side ends once paired instead, and the paired exchange brings the small datasets:
+- a satellite's grant says `satellite: true`, so a device that pairs with one stops there too;
+- a satellite takes no one-time sync without a pairing, and refuses the whole-workspace requests an older desktop sends.
 
 ## Rejected alternatives
 
@@ -77,12 +86,12 @@ Its pairs are two-way, because the phone writes Notes and Tasks and the live lin
 ## Consequences
 
 - A phone's first sync moves about 100 MB instead of about 8 GB, and the phone holds no memories, facts or snapshots to lose.
-- Search, chat, transcription and captures need a paired laptop online ([ADR 0507](0507-a-linked-device-searches-chats-and-ingests-for-a-satellite.md), [ADR 0509](0509-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)). Offline, the phone has its local datasets and an exact search over them.
+- Search, chat, transcription and captures need a paired laptop online ([ADR 0509](0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md), [ADR 0511](0511-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)). Offline, the phone has its local datasets and an exact search over them.
 - Two shapes of pair exist, and every new dataset has to say whether a satellite takes it.
 - Dispatched runs no longer wait for, or stop on, a sleeping phone.
 - A paired device that falsely says it is a satellite only gives up the memories it would have received and the claims it would have been told about. It is a paired device, trusted as the person's own (T3).
 - A desktop's handshake digest covers its memories, so a memory change there starts a handshake with the phone that then transfers nothing. It costs a few frames and no data.
-- Older desktops cannot pair with a satellite until they update, and the APK ships with the desktop's version ([ADR 0511](0511-the-android-app-ships-as-a-signed-apk-in-each-github-release.md)).
+- Older desktops cannot pair with a satellite until they update, and the APK ships with the desktop's version ([ADR 0513](0513-the-android-app-ships-as-a-signed-apk-in-each-github-release.md)).
 
 ## Invalidation conditions
 
@@ -92,6 +101,10 @@ Its pairs are two-way, because the phone writes Notes and Tasks and the live lin
 
 ## Validation
 
-Proposed: nothing is built yet.
+Proposed: the desktop side and the satellite's sync core are built; no phone has synced yet.
 The code paths above were read on `dev` at 31ebc441 on 2026-12-19, and the sizes come from the live installation's `/api/stats` and data folder that day.
-Task T-cx0ya's spike measures the Qdrant-free sync core on an emulator; Task T-wxh90 builds and tests the handshake flag and the Dispatcher's exemption.
+Task T-cx0ya's spike measures the Qdrant-free sync core on an emulator.
+Task T-wxh90 built the handshake flag, the small manifest and the Dispatcher's exemption. On Linux (WSL2, Python 3.12):
+- `tests/test_satellite_sync.py` runs a paired exchange with a satellite in a fresh interpreter that refuses `qdrant_client`, `numpy` and `llama_cpp`. The phone is shown and sent no memory, fact or snapshot, and the Board, Notes and reminders travel both ways;
+- `tests/test_sync_pairs.py`, through a real relay: pairing ends the session whichever side the satellite is on and moves no workspace; a satellite takes no one-time sync and refuses an older desktop's whole-workspace request;
+- the Dispatcher's exemption, including a hello that was not written and a link that dropped, in `tests/test_satellite_sync.py` and `tests/test_dispatch_claims.py`.

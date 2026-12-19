@@ -299,7 +299,13 @@ A **Public link** shows one Version to people without Istaryo, for a time you ch
 - Only you share, from the dashboard.
   Agents cannot: the MCP tools and `istaryo artifacts show` only say that a Version is shared and until when, and never give its address.
 
-The link is `https://<id>.<share host>/#<key>`.
+New links open directly on the [independent viewer](public-link-viewer.md).
+**Publish a link preview** starts checked.
+Edit the public title and short description before creating a link or clear the checkbox for a generic Istaryo card.
+The two public fields travel in the query and can remain in logs and chat history after revocation.
+Never include secrets there.
+Anyone receiving the full URL, including a chat service, can retain the Artifact.
+The embedded format is `https://<id>.<share host>/#<key>` without a custom preview.
 The share host belongs to the relay your devices sync through, which serves Public links only when its operator starts it with `--public-links` (see [Docker](docker.md#public-links-on-your-relay)); otherwise Share says why it cannot make a link.
 A relay whose operator lets only the people they give a share token share through it ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)) needs yours on each device that should answer for your links.
 The operator gives it as `<relay host>/<token>`, the relay's host as your devices pair with it (with its port, if it has one): `istaryo config set share.token sync.example.com/<token>`, or Settings → Public links.
@@ -311,9 +317,11 @@ A device whose token the relay refuses tries again once a minute, so a token the
 
 How a visitor's page reaches them:
 
-1. The relay serves a small viewer on the link's address, with a banner saying an Istaryo user shared it and asking visitors not to enter passwords.
+1. The chosen viewer host (the relay for embedded links) serves a small viewer on the link's address, with a banner saying an Istaryo user shared it and asking visitors not to enter passwords.
 2. The viewer asks the relay for the Version; the relay forwards the request to one of your paired devices that holds it and whose dashboard server runs (a home server or the Docker image counts), and streams back the device's answer.
-3. That answer is encrypted with the key in the address's `#` part, which browsers never send, so the relay passes on bytes it cannot read and stores nothing.
+3. The relay forwards the encrypted answer without storing it.
+   The browser omits the address's `#` part from requests.
+   The viewer code can read the key there, so embedded links require trusting the relay that supplies that code.
 4. The viewer decrypts it in the visitor's browser and shows the page in a sandboxed frame on an origin of the link's own, where it runs as it does on the Artifacts page, without forms, popups or navigating the visitor's tab.
 
 A document, diagram, code or picture Version travels with the view the dashboard shows of it.

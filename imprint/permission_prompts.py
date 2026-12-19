@@ -734,6 +734,7 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
                 pass
     try:
         _write(path, record)
+        _notify(path, record)
         deadline = time.monotonic() + wait_seconds
         while time.monotonic() < deadline:
             kept = take(path, record)
@@ -984,6 +985,7 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
                 pass
     try:
         _write(path, record)
+        _notify(path, record)
         deadline = time.monotonic() + wait_seconds
         while time.monotonic() < deadline:
             kept = take(path, record)
@@ -1236,7 +1238,19 @@ def hold(data_dir, record: dict) -> Path:
     """Write a hosted request's record where every reader finds it."""
     path = folder(data_dir) / f"{record['id']}.json"
     _write(path, record)
+    _notify(path, record)
     return path
+
+
+def _notify(path: Path, record: dict) -> None:
+    """Tell the paired phones when the prompt still waits a little later
+    (ADR 0510). Cursor's ten-second offers are not announced: their record
+    is gone before a phone could answer."""
+    try:
+        from .tasks import push
+        push.prompt_waiting(path, record)
+    except Exception:  # a notification must never keep an agent from asking
+        pass
 
 
 def release(data_dir, record: dict, answered: bool = False, *, answer: dict | None = None) -> None:

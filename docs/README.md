@@ -65,6 +65,7 @@ The 2026-12 evaluation scores production readiness in a [scorecard](evaluation/s
 
 Explored designs, kept because decisions cite them.
 They describe what was tried, not current behavior: the [voice assistant and floating avatar feasibility](voice-avatar-feasibility.md) study, the PersonaPlex memory prototype (removed, [ADR 0118](adr/0118-personaplex-prototype-removed.md)) and the [LFM2.5-Audio local voice experiment](lfm-audio-prototype.md).
+The [Android spike](evidence/2026-12-19-android-spike.md) measured an Android app that runs the Python sync core with Chaquopy and pairs with a laptop.
 The voice feature that shipped is the [Echo voice companion](live-voice.md).
 
 ## Decisions and upkeep

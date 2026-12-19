@@ -70,9 +70,21 @@ A paired room passes each message on as it arrives, in 64 KiB pieces, so a conne
 An unpaired room expires after an hour. A paired room stays open until a peer disconnects or a transfer stalls, so a one-shot pull whose silent side only receives can finish.
 HTTP headers have a ten-second deadline, and idle HTTP keep-alive connections close after one minute. See [ADR 0383](adr/0383-relay-work-is-bounded-by-connection-and-message-limits.md) and [ADR 0388](adr/0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md).
 
-Only WebSocket requests reach rooms, so protocol errors go to sync clients alone; a browser on any address of the relay gets a static page that explains it ([`cmd/relay.html`](../cmd/relay.html), 404 off the root). The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner: Google Analytics loads only after a visitor accepts, then reports page views as `/` or `/not-found`, never the address itself, since a path may carry a share code; `--privacy-url https://…` gives the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)). `GET /health` returns `{"status","version","rooms","sessions","since"}`: open rooms, rooms both peers joined since the relay started (paired devices reconnect about once a minute, and each reconnect counts), and that start time. Counters live in memory and reset on restart. Any origin may read it, so the website can show the public relay's status.
+Only WebSocket requests reach rooms, so protocol errors go to sync clients alone.
+The relay serves a static [explanation](../cmd/relay.html) at the root and a 404 for unknown paths.
+The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner.
+Google Analytics loads only after a visitor accepts and reports page views as `/` or `/not-found`, since a path may carry a share code.
+Use `--privacy-url https://…` to give the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)).
 
-`istaryo relay --public-links <share host>` also serves Public links at `https://<id>.<share host>/` ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), and `/health` then adds `"public_links": "<share host>"`.
+`GET /health` returns the relay's `status`, `version`, number of open `rooms`, paired `sessions`, start time (`since`) and whether [push](#encrypted-board-notifications) is configured (`push`).
+Each time both peers join a room counts as a session, including automatic reconnects about once a minute.
+Counters live in memory and reset on restart.
+Any origin may read it, so the website can show the public relay's status.
+
+Add `--public-links-api-origin https://sync.example.com` to enable the [independent viewer API](public-link-viewer.md).
+The client pins its paired relay, even if another relay reports the same sharing domain.
+Only the sharing device sends a provider token.
+For legacy installations `istaryo relay --public-links <share host>` also serves Public links at `https://<id>.<share host>/` ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), and `/health` then adds `"public_links": "<share host>"`.
 It also needs to know who may share through it ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)), and refuses to start with neither of these:
 
 - `--public-links-tokens <file>` lets only devices holding a token the file lists connect to `/_share`. Each line is `<label> <token>`: the label names the person, the token is at least 32 base64url characters, and lines starting with `#` are comments. A device sends its token as `Authorization: Bearer <token>`; without a listed one the upgrade gets 401 and no WebSocket. The relay compares tokens in constant time, keeps only their SHA-256, and logs labels, never tokens. It reads the file again when it changes, at each `/_share` upgrade and every 10 seconds, once it has not changed for 2 seconds (a file rewritten in place is empty for a moment), and then closes the connections made with a token the file no longer lists. A malformed line is logged by its line number and skipped; a file that cannot be read keeps the tokens last read, while one that cannot be read at start stops the relay.
@@ -83,13 +95,16 @@ The relay takes `--flag value` and `--flag=value` alike, and refuses to start on
 A device sends its token only to the relay its `share.token` names, as `<relay host>/<token>`, only over `wss://` (or `ws://` to `localhost`) and only when that relay's `/health` reports `"public_links_access": "token"`.
 
 `--public-links-block <file>` takes links down ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)).
-The file lists link ids, the first label of a link's address, one per line and optionally followed by `# note`; `<id>-p`, its page's label, names the same link, and lines starting with `#` are comments.
-A listed link's `GET /bundle` answers 410 with `Istaryo-Share-Ended: taken-down`, and the viewer says the relay's operator took it down and clears the page's origin as for any 410; no device is asked for it, and its visitors' running requests are cut.
+For v2 take the 24 characters after `v-` as the id.
+For v2 take the 24 characters after `v-` in the viewer or page name.
+The file lists link ids, the first label of a legacy link's address, one per line and optionally followed by `# note`; `<id>-p`, its page's label, names the same link, and lines starting with `#` are comments.
+A listed link's `GET /bundle` answers 410 with `Imprint-Share-Ended: taken-down`, and the viewer says the relay's operator took it down and clears the page's origin as for any 410; no device is asked for it, and its visitors' running requests are cut.
 The relay still remembers which device announced the link, so removing the id brings the link back at once, for as long as it has left.
 The relay reads the file again when it changes, at each `/bundle` request and every 10 seconds, once it has not changed for 2 seconds (a list rewritten in place is empty for a moment, and reading it then would lift every takedown); a malformed line is logged by its line number and skipped, a file that cannot be read keeps the ids last read, and one that cannot be read at start stops the relay.
 The share host takes the form devices accept: a DNS name of at least two labels, or `localhost`, with an optional port; links use `http` only under `localhost`, where browsers treat plain HTTP as secure.
-It needs wildcard DNS and a wildcard TLS certificate for `*.<share host>`.
-Under the share host only a link id's two names, `<id>` and `<id>-p`, are a link's; the share host itself and every other name under it, such as `sync.<share host>`, are the relay's own, with its page, `/health` and the sync rooms, so one domain can carry both.
+Only embedded delivery needs wildcard DNS and a wildcard TLS certificate for `*.<share host>`.
+The relay serves embedded links on `<id>` and `<id>-p` and rejects v2 viewer and page names.
+The apex and `sync.<share host>` can serve the relay page, `/health` and sync rooms.
 The public relay does this on `quentistaryo.com` and accepts what it costs: a blocklist entry for one shared page could reach sync, and until the domain is on the list below, shared pages can read its cookies ([ADR 0432](adr/0432-the-relay-and-public-links-move-to-quentistaryo-com.md)).
 A relay of your own avoids both.
 Make the share host a domain of its own, such as `examplelinks.net`, used for nothing else and never a subdomain of a site with other uses, and list it on the [Public Suffix List](https://publicsuffix.org/submit/): each link's page runs its own scripts with its own origin, and until the list names the share host, a page can set a cookie for the whole domain that every other link's pages, and the relay's own page, then receive.
@@ -121,11 +136,12 @@ After a 1012, and only then, a paired device's sync worker, a live link and the 
 A paired sync cut by the close resumes from the chunks the other device already acknowledged (below), while a one-shot `istaryo sync <code>` session has to be started again.
 Devices of earlier releases treat 1012 as any other close and come back at their usual pace.
 
-**Several instances act as one** with `istaryo relay --peers <dns name> --peer-secret <file>` ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
-The DNS name lists every instance, such as `tasks.<service>` on Docker Swarm or a headless Service on Kubernetes; each instance resolves it every 10 seconds, finds itself among the addresses, and asks the others whether they are there and draining.
-Instances talk to each other on `--peer-port` (8431 by default), which must differ from `--port` and which no proxy should reach.
-It listens on every network the instance joins, so those networks belong to the relay instances and their proxy alone; at most 32 connections may be proving themselves at once, 4 from one address, and one whose first bytes take more than 2 seconds is closed.
-Each side of a peer connection answers the other's random challenge with an HMAC-SHA256 of it under the secret, at least 16 bytes read from the file, so the secret never crosses the network; a connection that fails the challenge is closed, and only a proven peer is trusted with a client's `X-Forwarded-For`.
+**Several instances act as one** with `istaryo relay --peers <dns name> --peer-tls-cert <file> --peer-tls-key <file> --peer-tls-ca <file>`.
+The relay resolves the cluster name every 10 seconds and asks the other listed instances whether they are there and draining ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
+The private peer port (`--peer-port`, default 8431) requires mutual TLS 1.3 for every call and forward ([ADR 0507](adr/0507-relay-peers-require-mutual-tls.md)).
+Each side verifies the other against the private cluster CA, the cluster name and the member's address before trusting routing or a forwarded client address.
+See [peer certificates and migration](relay-peer-tls.md) before upgrading an HMAC-only cluster.
+A standalone relay needs no peer certificates.
 Each sync or live-link room and each Public link has a home instance, chosen from its name by rendezvous hashing over the instances that answer and do not drain.
 An instance that misses a call is passed over until it answers again, but its homes keep what it told them until it has been silent for a minute or comes back as a new instance, so a blip does not cut its links off or split its rooms.
 An instance a client reaches asks the home where the room or link lives and forwards the whole request or WebSocket there, byte for byte, over the peer port; a room not live anywhere opens at its home.
@@ -152,7 +168,7 @@ Every instance must read the same share tokens and block list, since each checks
   When a purge stops after saving its exclusion, a synced project move skips the excluded chunks and snapshots and moves the remaining sources.
 - Moved memories travel with their origin project, and each device computes IDs from its own placement. A peer on an older version gets no rules and keeps its own layout; copies dedupe instead of undoing a move ([ADR 0036](adr/0036-move-memories-between-projects.md)).
 - Imported records are evidence, not authority: `istaryo refresh-urls` (and the MCP refresh) re-fetch only URLs this device recorded, never URLs that arrived through sync.
-- A satellite device, such as the Android app, takes none of the points, snapshots and facts above, only the extra datasets both devices offer ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
+- A satellite device, such as the Android app, takes none of the points, snapshots and facts above, only the extra datasets both devices offer ([ADR 0508](adr/0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
 
 ### Core memories
 
@@ -166,7 +182,7 @@ A core memory without an origin, or that names `user` without that stamp, is kep
 ### Meeting recordings
 
 Recordings stay on the device that made them unless **Settings → Device sync → Sync recordings** (`sync.recordings`, off by default) is on at both ends ([ADR 0177](adr/0177-recordings-travel-between-devices-that-both-turned-it-on.md)). Then each finished recording, its audio, details, transcript and speakers' names, reaches the other device by itself, end-to-end encrypted like the rest of sync; the transcript's memories sync either way, as memories. The audio goes in 1 MiB pieces, each stored and acknowledged before the next, into a partial file that becomes the recording only once its size and SHA-256 match, so an interrupted transfer resumes where it stopped, and audio the other device already holds is not sent again. Deleting a recording, or only its audio, on one device does the same on the other. A recording larger than `audio.max_file_size_mb` is not received. Audio from a release that did not yet give it its length and seek index is given them on arrival, and that newer version goes back to the sender ([ADR 0184](adr/0184-a-recordings-audio-states-its-length-and-can-be-sought.md)); audio that cannot replace the copy held, as when Windows has it open, is sent again by the next sync. The relay forwards ciphertext and keeps nothing, but sees how much passes and when, so it can tell roughly how long a recording is.
-A device with `recordings.transcribe_here` off leaves transcription to a named paired device: the untranscribed recording travels, that device transcribes it when it arrives, and the newer version comes back ([ADR 0509](adr/0509-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)).
+A device with `recordings.transcribe_here` off leaves transcription to a named paired device: the untranscribed recording travels, that device transcribes it when it arrives, and the newer version comes back ([ADR 0511](adr/0511-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)).
 
 ### Skills and personas
 
@@ -186,7 +202,7 @@ A one-time session and snapshot files carry no Notes.
 
 ### Reminders
 
-Reminders, timers, scheduled jobs and questions ([ADR 0510](adr/0510-reminders-sync-between-paired-devices.md)) belong to no workspace, so every paired workspace's sync carries them as the extra dataset `reminders`.
+Reminders, timers, scheduled jobs and questions ([ADR 0512](adr/0512-reminders-sync-between-paired-devices.md)) belong to no workspace, so every paired workspace's sync carries them as the extra dataset `reminders`.
 Each entry is one record, and its newest change wins: an edit, a pause or a deletion on any device holds on all of them.
 Each occurrence's alert is one record, keyed by its entry and its time.
 Marking it done on any device marks it done everywhere, and a later snooze from a device that had not heard yet does not reopen it.
@@ -232,11 +248,13 @@ and the next attempt sends the rest. The sender prepares the next chunk while th
 progress and stops after 10 minutes without any. Both devices need a compatible
 delta protocol version. A peer without it gets and sends whole workspaces
 ([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
-A **satellite**, such as the Android app, says `satellite: true` in this handshake ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md), `sync.satellite`).
+A **satellite**, such as the Android app, says `satellite: true` in this handshake ([ADR 0508](adr/0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md), `sync.satellite`).
 It is sent no memories, facts, source snapshots or memories that wait for tagging, and sends none; it exchanges the Board, Notes, Artifacts, core memories, skills, personas and reminders, and recordings where both devices turn them on.
-Its manifest lists only those, so it reads no Qdrant and loads no embedding runtime.
+Its manifest lists only those, so it reads no Qdrant and loads no embedding runtime, and a device lists a satellite the same small manifest, so the phone sees no key of a memory, fact or snapshot.
+Pairing with a satellite skips the whole-workspace sync that follows a desktop's pairing: the session ends once paired, whichever side the satellite is on, and the paired exchange brings the rest. A satellite takes no one-time sync.
 Every device that can serve one says `satellites: true`; a satellite stops before any transfer with a device that does not, and says that device needs an update.
 A device records at every handshake whether its peer is a satellite, and its Dispatcher neither waits for a satellite nor sends it claims ([exchanging at once](#exchanging-at-once-for-the-dispatcher)).
+A satellite says so already in the first authenticated message of the handshake, which is stored with the time the pair was seen, so a handshake that ends early never makes it a device to wait for.
 Received records are redacted again before they are stored; with
 `redact.privacy_filter` on, that takes about a second a memory on a CPU, so a
 first sync of a large workspace can store for hours, unless the sending device
@@ -381,6 +399,34 @@ says so. The dashboard's paired devices list what the last sync deleted. The
 digest check scans local exported records, and imports can cause one extra
 deduplicating pass. See [ADR 0020](adr/0020-explicit-pairing-and-automatic-workspace-sync.md).
 
+### Encrypted Board notifications
+
+The device where a Question was asked, a Task entered Review for the person, or an agent or Istaryo addressed a comment to `user` sends the notification after the Board commits the change.
+Review follows Needs you and skips Tasks a Dispatcher will review here or on another device.
+Importing the same events by sync or live link sends nothing.
+The device that runs an agent waiting for the person's answer, a Claude Code permission prompt or question or a hosted session's request, sends one notification to every phone paired with it, if the prompt still waits 15 seconds after it was asked. It names only the client and whether it asks a question or for permission, never the command, the question or the folder. Cursor's ten-second offers send nothing.
+Run `istaryo config set sync.push false` on a sending device to silence it while keeping sync on.
+On a phone this also withdraws the request for notifications at its next exchange with each device.
+
+The phone supplies its current subscription to `sync_pairs.set_push_subscription` at startup and on rotation.
+The encrypted paired snapshot then includes `web_push` with an HTTPS `endpoint` and `keys` containing the uncompressed P-256 public key `p256dh` and 16-byte secret `auth`, both base64url.
+An absent field withdraws a previous subscription even when the workspace has no changes.
+Devices without push support omit it and sync as before.
+Only active, unpaused pairs that send this workspace to the phone can notify it.
+The subscription stays with the other pair credentials in the private pairing database and is omitted from the dashboard, CLI listings and snapshot exports.
+Exclude that database and the device's private VAPID signing key `data/vapid.pem` from portable backups.
+
+The [sender](../imprint/web_push.py) encrypts the kind, redacted Task title, Task id, stable Task uid and event id (for an agent, its prompt's id) with [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and authenticates the request with VAPID.
+It sends only visible notifications at high urgency, with a five-minute lifetime.
+Delivery runs in the background and can be missed if the service is unreachable, the queue fills or the sending process exits.
+The phone can still catch up by sync.
+
+The optional [relay gateway](docker.md#encrypted-web-push-on-your-relay) uses `--push-credentials FILE`, `--push-key FILE` and `--push-host HOST` and reports `"push": true` or `false` on `/health`.
+It opens the sealed FCM token and forwards ciphertext without retaining the registration or learning the title ([ADR 0510](adr/0510-a-phone-is-woken-by-encrypted-web-push-through-a-stateless-gateway-on-the-relay.md)).
+Only `push.quentistaryo.com` is trusted by default.
+For a private gateway or a UnifiedPush distributor, set `sync.push_hosts` on each sender to the exact trusted hosts, for example `istaryo config set sync.push_hosts push.example.org,ntfy.example.org`, then sync again.
+UnifiedPush receives the same encrypted POST directly and needs no Firebase gateway.
+
 ### Live link between paired devices
 
 While the dashboard server runs, it keeps a live link with each paired device it both sends to and receives from ([`live_link.py`](../imprint/live_link.py), [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md)).
@@ -400,8 +446,9 @@ The dashboard renews its watch for 15 seconds while the Agents page polls. A fai
 
 #### Requests from a satellite
 
-A device with `sync.satellite` on includes `satellite: true` in its live hello.
-A home device names the operations it offers in `serves` and answers them only for a peer whose hello said it was a satellite ([ADR 0507](adr/0507-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)).
+A device with `sync.satellite` on includes `satellite: true` and `claims: false` in its live hello. The other device writes that into its pairs with the satellite, carries it no claim and leaves it out of the devices its Dispatcher waits for; a satellite refuses a claim that reaches it anyway.
+The link keeps what the last hello said while the device sleeps, so a satellite stays left out even when writing it into the pairs failed.
+A home device names the operations it offers in `serves` and answers them only for a peer whose hello said it was a satellite ([ADR 0509](adr/0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)).
 An older device ignores the extra hello fields and refuses an unknown operation without dropping the link.
 
 The satellite asks one home device for each request.
@@ -631,7 +678,7 @@ Nothing besides the memories themselves travels, and nothing derived from a secr
 ## Exchanging at once for the Dispatcher
 
 A device's Dispatcher ([Dispatcher claims](dispatcher/sessions.md)) claims a Task before it starts an agent, and asks the sync worker to exchange with the paired devices of that workspace at once rather than at its next attempt. Each pair's record keeps when its last completed exchange began, so the Dispatcher can wait until an exchange that began after its claim has completed with every pair seen in the last 10 minutes, at most 2 minutes, before it starts the agent. A request to exchange at once is honoured for 150 seconds, so a device that does not answer is not asked again in a loop ([ADR 0224](adr/0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md)). A device with a live link answers the claim over that link instead, and no exchange is asked for ([ADR 0451](adr/0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md)).
-A satellite runs no agents and cannot hold a competing claim, so the Dispatcher leaves it out: it neither waits for one, nor holds claims because its exchange failed, nor sends it the claim ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
+A satellite runs no agents and cannot hold a competing claim, so the Dispatcher leaves it out: it neither waits for one, nor holds claims because its exchange failed, nor sends it the claim ([ADR 0508](adr/0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
 
 Only this device starts out of turn: the other one keeps its own minute between attempts.
 When this device joins the paired room (the higher device id), it waits 90 seconds for the other one to answer, longer than that minute, so the exchange meets the other device's next attempt.

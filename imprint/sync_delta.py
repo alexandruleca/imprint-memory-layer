@@ -38,9 +38,9 @@ DATASETS = ('memories', 'facts', 'sources', 'core', 'placements', 'organize', 'b
 # (ADR 0168), meeting recordings, offered only when sync.recordings is on
 # (ADR 0177), the workspace's Board of Tasks (ADR 0209), its Artifacts,
 # offered while artifacts.sync is on (ADR 0408), the person's Notes,
-# offered while sync.notes is on (ADR 0444), and reminders (ADR 0510).
+# offered while sync.notes is on (ADR 0444), and reminders (ADR 0512).
 EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks', 'artifacts', 'notes', 'reminders')
-# What a satellite (ADR 0506) offers and takes: the person's small datasets,
+# What a satellite (ADR 0508) offers and takes: the person's small datasets,
 # none that holds or places memories.
 SATELLITE_EXTRAS = ('core', 'registry', 'recordings', 'tasks', 'artifacts', 'notes', 'reminders')
 # Never sent to a satellite, nor taken from one: memories with their
@@ -69,7 +69,7 @@ def extras_offered() -> dict[str, bool]:
     tells guidelines from recorded core memories (ADR 0143). ``deletions``:
     it swaps deletions after the manifests (ADR 0176). ``fact_ends``: it can
     update the end of a fact it already holds. ``satellites``: it sends a
-    satellite only what a satellite takes (ADR 0506). ``satellite``, said only
+    satellite only what a satellite takes (ADR 0508). ``satellite``, said only
     by a satellite: it takes no memories, facts or source snapshots."""
     from . import person_notes_sync, recording_sync, satellite
     from .artifacts import sync as artifact_sync
@@ -87,7 +87,7 @@ def paired_datasets() -> frozenset:
     """The record datasets this device takes from a paired device: memories,
     facts and the extras its own handshake offers (``extras_offered``), and
     no others, whatever the other device sends. A satellite takes no
-    memories or facts (ADR 0506)."""
+    memories or facts (ADR 0508)."""
     offered = extras_offered()
     taken = frozenset() if offered.get('satellite') else frozenset(('memories', 'facts'))
     return taken | {dataset for dataset in EXTRAS if offered.get(dataset)}
@@ -102,6 +102,9 @@ def extras_of(snapshot: dict) -> frozenset:
     if snapshot.get('core_tiers') is not True:
         offered.discard('core')
     offered.update(feature for feature in ('deletions', 'fact_ends', 'satellites') if snapshot.get(feature) is True)
+    # Only the name, never the subscription, travels with dataset flags.
+    if isinstance(snapshot.get('web_push'), dict):
+        offered.add('web_push')
     if snapshot.get('satellite') is True:
         # A satellite is sent only the small datasets, whatever else it lists.
         offered = {name for name in offered if name not in EXTRAS or name in SATELLITE_EXTRAS} | {'satellite'}
@@ -123,10 +126,10 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
     time, or a fact's end time (zero while open). Fields the importer never
     overwrites are left out, so records that differ only in those are not
     sent again and again. Reads no vectors. A satellite lists only its
-    small datasets, and reads neither Qdrant nor the graph (ADR 0506)."""
+    small datasets, and reads neither Qdrant nor the graph (ADR 0508)."""
     from . import satellite
     if satellite.enabled():
-        return {**{dataset: {} for dataset in DATASETS}, **_small_manifest(workspace)}
+        return small_manifest(workspace)
     from . import source_snapshots
     from . import vectorstore as vs
 
@@ -155,6 +158,13 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
     from . import organize, placement_sync
     return {'memories': memories, 'facts': facts, 'sources': sources, 'placements': placement_sync.manifest(workspace),
             'organize': organize.manifest(workspace), 'backlog': backlog, **_small_manifest(workspace)}
+
+
+def small_manifest(workspace: str) -> dict[str, dict[str, float]]:
+    """The manifest of a satellite, and the one a device lists for a
+    satellite peer: its small datasets alone, so no key of a memory, fact or
+    source snapshot reaches the satellite (ADR 0508)."""
+    return {**{dataset: {} for dataset in DATASETS}, **_small_manifest(workspace)}
 
 
 def _small_manifest(workspace: str) -> dict[str, dict[str, float]]:
@@ -254,7 +264,7 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
     ``CHUNK_RECORDS``, each source snapshot on its own. ``stop`` set ends
     the Privacy Filter's pass over a chunk at the next slice, raising
     :class:`Stopped`. Each dataset imports what it reads only when it has
-    records to send, so a satellite never loads Qdrant's client (ADR 0506)."""
+    records to send, so a satellite never loads Qdrant's client (ADR 0508)."""
     # Rules first: the memories that follow are placed by them on arrival.
     for dataset in ('placements', 'organize'):
         if keys.get(dataset):
@@ -322,7 +332,7 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
         for start in range(0, len(records), CHUNK_RECORDS):
             yield _stream(core=records[start:start + CHUNK_RECORDS])
 
-    # Reminders belong to no workspace, like core memories (ADR 0510).
+    # Reminders belong to no workspace, like core memories (ADR 0512).
     if keys.get('reminders'):
         from . import schedule
         records = schedule.export(keys['reminders'])
@@ -384,6 +394,10 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         # A previous release imports new facts but cannot update an existing
         # fact's end. Keep its membership-only comparison on both sides.
         local = {**local, 'facts': dict.fromkeys(local.get('facts', {}), 0.0)}
+    if 'satellite' in extras:
+        # A satellite is not shown what it may not take either: a manifest's
+        # keys name facts and source snapshots (ADR 0508).
+        local = {dataset: records if dataset in SATELLITE_EXTRAS else {} for dataset, records in local.items()}
     if provider:
         await channel.send({'kind': 'manifest', 'data': await asyncio.to_thread(encode, local)})
         remote = await asyncio.to_thread(decode, (await channel.recv(timeout=WAIT)).get('data'))

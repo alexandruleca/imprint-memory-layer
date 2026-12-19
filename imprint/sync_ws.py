@@ -740,7 +740,7 @@ def process_import_buffer(
     profile must carry its vector (every release that streams memories
     sends them). Other profiles may omit it and let this device embed
     the memory (ADRs 0421, 0437). The vector store and the graph are loaded
-    only for memories and facts, which a satellite never takes (ADR 0506).
+    only for memories and facts, which a satellite never takes (ADR 0508).
     """
     datasets = ONE_SHOT_DATASETS if datasets is None else datasets
     stats = {
@@ -842,7 +842,7 @@ def process_import_buffer(
             if kind == "done":
                 break
             if kind == "source_snapshot":
-                # Snapshots go with memories: a satellite takes neither (ADR 0506).
+                # Snapshots go with memories: a satellite takes neither (ADR 0508).
                 if "memories" not in datasets:
                     refused = stats.setdefault("refused", {})
                     refused["sources"] = refused.get("sources", 0) + 1
@@ -1215,8 +1215,11 @@ async def serve_session(
 
             # Accept; the body tells the consumer which phases it may request
             # and who it is talking to, so it can decide what to send.
+            from . import satellite
             await channel.send({"status": 200, "body": {**policy.grant(), "device": get_device_identity(),
-                                                       "pairing_version": 1 if remember and not pairing else 0}})
+                                                       "pairing_version": 1 if remember and not pairing else 0,
+                                                       # ADR 0508: so a device pairing with it ends there
+                                                       **({"satellite": True} if satellite.enabled() else {})}})
             yield {"type": "peer_connected", **peer_info}
 
             # Request loop: each phase at most once per session.
@@ -1241,6 +1244,14 @@ async def serve_session(
                     yield {"type": "error", "message": "Peer repeated a request; session ended"}
                     return
                 served.add(path)
+
+                if path in ("/sync/pull", "/sync/push") and satellite.enabled():
+                    # A satellite moves only paired changes of its small
+                    # datasets, never a whole workspace (ADR 0508).
+                    await channel.send({"status": 403, "body": SATELLITE_ONLY_PAIRED})
+                    yield {"type": "error", "message": "The other device asked this satellite for a whole workspace, "
+                                                       "which a satellite neither sends nor takes"}
+                    return
 
                 if path == '/sync/pair':
                     if not remember or pairing:
@@ -1345,6 +1356,17 @@ async def serve_session(
 
 
 # ── Receive session (consumer) ───────────────────────────────────
+
+SATELLITE_ONLY_PAIRED = ("A satellite syncs only by pairing with a device whose release serves satellites, "
+                         "and then only its small datasets")
+
+
+def _satellite_session(grant: dict) -> bool:
+    """Whether a session has a satellite on either side (ADR 0508): this
+    device, or the one whose grant says it is one."""
+    from . import satellite
+    return satellite.enabled() or grant.get("satellite") is True
+
 
 async def receive_session(
     relay: Relay,
@@ -1452,13 +1474,26 @@ async def receive_session(
                 config.register_workspace(workspace)
                 yield {"type": "workspace_created", "workspace": workspace}
 
+            paired_now = False
             if remember and not pairing:
                 if body.get('pairing_version') != 1:
                     yield {'type': 'warning', 'message': 'The other device did not enable automatic pairing; this sync is one-time'}
                 else:
                     from .sync_pairs import request_pair
                     pair_id = await request_pair(channel, workspace, provider, plan, relay)
+                    paired_now = True
                     yield {'type': 'paired', 'pair_id': pair_id, **provider}
+
+            if _satellite_session(body) and not (pairing and pairing.get("_delta")):
+                # A satellite on either side moves only paired changes of its
+                # small datasets (ADR 0508), never the whole workspaces a
+                # desktop's first pairing sends: they hold memories, facts
+                # and sources. The paired worker brings the rest.
+                if not paired_now:
+                    yield {"type": "error", "message": SATELLITE_ONLY_PAIRED}
+                    return
+                yield {"type": "done", "pull_stats": None, "push_stats": None}
+                return
 
             pull_stats: dict | None = None
             push_stats: dict | None = None

@@ -267,7 +267,7 @@ func TestRelayWithoutPublicLinksIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := fields["public_links"]; ok || len(fields) != 5 {
+	if _, ok := fields["public_links"]; ok || len(fields) != 6 || string(fields["push"]) != "false" {
 		t.Errorf("/health without Public links: %v", fields)
 	}
 	// /_share is a room like any other path there, as it always was.

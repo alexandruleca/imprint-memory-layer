@@ -106,7 +106,7 @@ class BeforeStartingTests(DispatchCase):
         self.assertEqual(run['outcome'], 'review')
 
     def test_an_offline_satellite_is_not_waited_for_held_on_or_sent_the_claim(self):
-        # A phone seen a minute ago whose last exchange failed (ADR 0506).
+        # A phone seen a minute ago whose last exchange failed (ADR 0508).
         pair = _pair(seen=60)
         sync_pairs.update(pair['id'], peer_satellite=True, last_error="The other device hasn't answered")
         with patch.object(sync_pairs, 'request_exchange', side_effect=AssertionError('an exchange was asked')), \
@@ -431,7 +431,7 @@ class LinkedDeviceTests(DispatchCase):
     def test_a_device_whose_link_just_dropped_is_still_waited_for(self):
         sync_pairs.update('pair-30', last_seen=time.time() - 3600)
         self.assertEqual(claimcheck.peers('default'), [])
-        dropped = SimpleNamespace(online=False, claims=True, seen_at=time.time() - 60)
+        dropped = SimpleNamespace(online=False, claims=True, peer_satellite=False, seen_at=time.time() - 60)
         with patch.dict(live_link._links, {'device-b': dropped}):
             self.assertEqual([pair['id'] for pair in claimcheck.peers('default')], ['pair-30'])
 

@@ -2,10 +2,16 @@
 
 It refuses Qdrant's client, numpy and llama.cpp, as a phone without them
 would, makes a Task of its own, and runs a paired exchange with the test's
-desktop over a local socket (ADR 0506). It prints what it received, what it
-holds afterwards, and every refused import, as one line of JSON.
+desktop over a local socket (ADR 0508). It prints what it received, what it
+holds afterwards, what the desktop's manifest listed, and every refused
+import, as one line of JSON.
 
     python -I tests/satellite_peer.py <port> <repository folder>
+
+With ``pair`` it instead pairs through a relay as the Android app does,
+runs the first paired sync once it printed PAIRED, and prints the same.
+
+    python -I tests/satellite_peer.py pair <relay host:port> <room> <pin> <repository folder>
 """
 import asyncio
 import importlib.abc
@@ -29,7 +35,7 @@ class Refuse(importlib.abc.MetaPathFinder):
 
 
 sys.meta_path.insert(0, Refuse())
-sys.path.insert(0, sys.argv[2])
+sys.path.insert(0, sys.argv[-1])
 os.environ['IMPRINT_SYNC_SATELLITE'] = 'true'
 
 from imprint import person_notes, schedule, sync_delta, tasks  # noqa: E402
@@ -40,6 +46,7 @@ class End:
 
     def __init__(self, reader, writer):
         self.reader, self.writer = reader, writer
+        self.shown: dict = {}  # how many keys of each dataset the desktop's manifest listed
 
     async def send(self, frame):
         await self.send_line(json.dumps(frame))
@@ -52,7 +59,10 @@ class End:
         line = await asyncio.wait_for(self.reader.readline(), timeout)
         if not line:
             raise ConnectionResetError('the desktop closed the connection')
-        return json.loads(line)
+        frame = json.loads(line)
+        if isinstance(frame, dict) and frame.get('kind') == 'manifest':
+            self.shown = {dataset: len(keys) for dataset, keys in sync_delta.decode(frame['data']).items()}
+        return frame
 
 
 async def main():
@@ -75,9 +85,53 @@ async def main():
         'notes': sorted(person_notes.get(note['id'], 'default')['body'] for note in person_notes.list_notes('default')['notes']),
         'reminders': sorted(entry['title'] for entry in schedule.list_entries('upcoming', limit=100)['entries']),
         'held': {dataset: len(keys) for dataset, keys in held.items()},
+        'shown': end.shown,
         'attempted': attempted,
         'loaded': sorted(name for name in sys.modules if name.partition('.')[0] in BLOCKED),
     }))
 
 
-asyncio.run(main())
+async def pair(address, room, pin):
+    """Pair with the desktop that shows the code, then run the first paired sync."""
+    from imprint import sync_pairs, sync_ws
+    tasks.create(title='Made on the phone', project='istaryo', workspace='default')
+    shown = []  # every manifest the desktop listed, as counts by dataset
+    decode = sync_delta.decode
+
+    def spy(data):
+        value = decode(data)
+        if isinstance(value, dict) and 'tasks' in value:
+            shown.append({dataset: len(keys) for dataset, keys in value.items()})
+        return value
+    sync_delta.decode = spy
+    events, session = [], None
+    async for event in sync_ws.receive_session(sync_ws.Relay('ws', address), room, pin, 'default',
+                                               sync_ws.SyncPolicy.parse('both'), remember=True):
+        events.append(event)
+        if event['type'] == 'session':
+            session = event['session_id']
+        elif event['type'] == 'confirm_push':
+            sync_ws.submit_approval(session, 'accept')
+    print('PAIRED', flush=True)
+    paired = sync_pairs.pairs()
+    if paired:
+        await sync_pairs._attempt(paired[0])
+    after = sync_pairs.pairs()
+    print(json.dumps({
+        'session': [event['type'] if event['type'] != 'status' else event['status'] for event in events],
+        'errors': [event.get('message') for event in events if event['type'] == 'error'],
+        'pairs': len(after),
+        'synced': bool(after and after[0].get('last_sync')),
+        'last_error': after[0].get('last_error') if after else None,
+        'tasks': sorted(task['title'] for task in tasks.listing(workspace='default')),
+        'held': {dataset: len(keys) for dataset, keys in sync_delta.manifest('default').items()},
+        'shown': shown,
+        'attempted': attempted,
+        'loaded': sorted(name for name in sys.modules if name.partition('.')[0] in BLOCKED),
+    }))
+
+
+if sys.argv[1] == 'pair':
+    asyncio.run(pair(*sys.argv[2:5]))
+else:
+    asyncio.run(main())

@@ -15,7 +15,7 @@ With ``ingest.url_respect_robots`` every request first consults the site's
 robots.txt (RFC 9309), cached per origin for an hour (five minutes after a failure).
 
 Inside ``public_only()`` every request, redirects included, may reach only
-public addresses: another device asked for the fetch (ADR 0507).
+public addresses: another device asked for the fetch (ADR 0509).
 """
 
 from __future__ import annotations

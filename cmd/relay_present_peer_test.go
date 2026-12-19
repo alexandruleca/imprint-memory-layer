@@ -109,7 +109,7 @@ func TestPresentPeerStreamNeedsTheInstancesOwnMark(t *testing.T) {
 	}
 
 	// A forward drops every header of the peer port's own, the mark too.
-	c := newRelayCluster("unused", 0, testPeerSecret, newFakeLocal())
+	c := newRelayCluster("unused", 0, testPeerAuth(t, nil), newFakeLocal())
 	in := httptest.NewRequest(http.MethodGet, "http://x"+presentPeerPath, nil)
 	in.Header.Set(presentPeerHeader, "1")
 	in.Header.Set(relayOpHeader, "hello")
@@ -236,7 +236,7 @@ func peerStream(t *testing.T, from, home *shareInstance, id string) *websocket.C
 	header.Set(relayRouteHeader, relayRouteHome)
 	header.Set(relayPathHeader, from.instance)
 	header.Set(presentPeerHeader, "1")
-	conn, _, err := websocket.Dial(ctx, "ws://"+home.addr+presentPeerPath+"?link="+id,
+	conn, _, err := websocket.Dial(ctx, "wss://"+home.addr+presentPeerPath+"?link="+id,
 		&websocket.DialOptions{HTTPClient: &http.Client{Transport: from.transport}, HTTPHeader: header})
 	if err != nil {
 		t.Fatal(err)
