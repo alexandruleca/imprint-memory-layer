@@ -132,13 +132,32 @@ Review the release commit, attestation, checksums and staged browser smoke befor
 Use the previous trusted manifest checksum when retaining a release.
 No relay workflow needs these secrets.
 
+### First deployment and routes
+
+Provision the routes separately from routine script uploads.
+Cloudflare [requires Worker editing rights and Workers Routes Write for each affected zone](https://developers.cloudflare.com/workers/authorization/workers/).
+A successful script upload or route listing alone does not establish that the credential can bind a route.
+Give the administrator Zone Read to identify the correct zone and account.
+Keep route and DNS privileges out of the normal release jobs.
+
+Run `LIVE_VIEWER=1 node viewer/browser.mjs --hosts` with the default test port.
+Bind only those two names, each followed by `/*`, to `istaryo-viewer-staging`.
+Check that the two staging origins return the expected `X-Viewer-Release` before promoting.
+If either route is unavailable, keep production unchanged.
+After the staging smoke passes, deploy `istaryo-viewer`, configure exclusions before the wildcard and test the public gateway before enabling the relay API.
+Check a legacy viewer and page, the apex, Sync health and a malformed v2 address with synthetic data.
+Keep the staging routes more specific than the wildcard.
+
 Upload only manifest objects under an unused release prefix and verify anonymous reads at the regional bucket endpoint.
 Use a proxied wildcard with first-level TLS, HTTPS enforcement and fail-closed routing.
 Exclude the apex, sync and every other named service with more specific routes before binding `*.quentistaryo.com/*`.
 Keep the reverse proxy restricted to legacy labels.
 Disable analytics, Rocket Loader and script rewriting on viewer names.
 Do not log request URLs or headers.
-The gateway uses Cloudflare's per-location cache for unmodified release bytes by checksum.
+
+### Storage traffic
+
+The gateway uses [Cloudflare's per-location cache](https://developers.cloudflare.com/workers/reference/how-the-cache-works/) for unmodified release bytes by checksum.
 Check `X-Viewer-Release` and `X-Viewer-Cache` on a repeated synthetic GET.
 Expect a MISS on a cold edge and HIT after the background write at that location.
 A build uses the same cache entry for a file across link hosts, with no preview fields, cookies or relay locator in the cache key.
