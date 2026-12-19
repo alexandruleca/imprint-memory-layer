@@ -593,7 +593,7 @@ SETTINGS: list[Setting] = [
                 until="Recordings and audio files wait for it.")),
     Setting("audio.diarize", "IMPRINT_AUDIO_DIARIZE", True, bool,
             "Tell voices apart in meeting recordings: who said what within the microphone and within the computer's audio (ADR 0180)"),
-    # A satellite leaves transcription to a paired device (ADR 0511); off
+    # A satellite leaves transcription to a paired device (ADR 0512); off
     # takes effect only while sync.recordings is on (recordings.transcribe_here).
     Setting("recordings.transcribe_here", "IMPRINT_RECORDINGS_TRANSCRIBE_HERE", True, bool,
             "Transcribe this device's own meeting recordings; off, a paired device that syncs recordings transcribes them (needs sync.recordings on)"),
@@ -821,7 +821,7 @@ SETTINGS: list[Setting] = [
     Setting("sync.notes", "IMPRINT_SYNC_NOTES", True, bool,
             "Send your Notes, their exact words included, to paired devices that also sync them, and receive theirs"),
     # A satellite (the Android app) keeps only the small datasets and asks a
-    # linked device for search, chat and transcription (ADR 0508).
+    # linked device for search, chat and transcription (ADR 0509).
     Setting("sync.satellite", "IMPRINT_SYNC_SATELLITE", False, bool,
             "This device is a satellite: it takes no memories, facts or source snapshots from paired devices and asks a linked one for search and chat"),
     Setting("sync.home_device", "IMPRINT_SYNC_HOME_DEVICE", "", str,

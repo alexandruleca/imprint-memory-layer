@@ -1,11 +1,11 @@
 ---
-title: ADR 0508 — A satellite device pairs without memories, and the Dispatcher does not wait for it
+title: ADR 0509 — A satellite device pairs without memories, and the Dispatcher does not wait for it
 description: A phone pairs like any device but says in its paired handshake that it is a satellite; it is sent no memories, facts or source snapshots, keeps the small datasets it offers, builds its manifest without Qdrant, and a laptop's Dispatcher neither waits for it nor sends it claims.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (one sync implementation), [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) (a claim reaches the paired devices first), [ADR 0451](0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) (claims over the live link), [ADR 0486](0486-board-work-is-a-device-choice.md) (Board work is a device choice), [ADR 0509](0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md) (what a linked device does for a satellite), [sync](../sync.md#automatic-sync-between-paired-devices), [threat model](../threat-model.md#a-satellite-device)
+- Related: [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (one sync implementation), [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) (a claim reaches the paired devices first), [ADR 0451](0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md) (claims over the live link), [ADR 0486](0486-board-work-is-a-device-choice.md) (Board work is a device choice), [ADR 0510](0510-a-linked-device-searches-chats-and-ingests-for-a-satellite.md) (what a linked device does for a satellite), [sync](../sync.md#automatic-sync-between-paired-devices), [threat model](../threat-model.md#a-satellite-device)
 
 ## Context
 
@@ -45,9 +45,9 @@ The flag is learned again at every handshake and kept in the pair record.
 A device sends a satellite no memories, facts or source snapshots, and takes none from it.
 Nor does it show them: the manifest it lists for a satellite holds only the small datasets, so no fact's or snapshot's key reaches the phone, and the device reads no Qdrant for it.
 It exchanges the extras both devices offer, as today: Board (`tasks`), `notes`, `artifacts`, `core`, `registry`, and `recordings` when both turn `sync.recordings` on.
-Reminders become such a dataset in [ADR 0512](0512-reminders-sync-between-paired-devices.md).
+Reminders become such a dataset in [ADR 0513](0513-reminders-sync-between-paired-devices.md).
 A Note written on a satellite reaches a laptop as a Note, and the laptop makes its searchable copy as a receiving device already does.
-A capture shared to the phone goes to a laptop through the `ingest` op of [ADR 0509](0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md), not as a memory without a vector.
+A capture shared to the phone goes to a laptop through the `ingest` op of [ADR 0510](0510-a-linked-device-searches-chats-and-ingests-for-a-satellite.md), not as a memory without a vector.
 
 **No Qdrant on a satellite.**
 A satellite runs this repository's Python sync code, so there is still one implementation ([ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md)).
@@ -86,12 +86,12 @@ A desktop's pairing session goes on to send each device's whole workspace once. 
 ## Consequences
 
 - A phone's first sync moves about 100 MB instead of about 8 GB, and the phone holds no memories, facts or snapshots to lose.
-- Search, chat, transcription and captures need a paired laptop online ([ADR 0509](0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md), [ADR 0511](0511-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)). Offline, the phone has its local datasets and an exact search over them.
+- Search, chat, transcription and captures need a paired laptop online ([ADR 0510](0510-a-linked-device-searches-chats-and-ingests-for-a-satellite.md), [ADR 0512](0512-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)). Offline, the phone has its local datasets and an exact search over them.
 - Two shapes of pair exist, and every new dataset has to say whether a satellite takes it.
 - Dispatched runs no longer wait for, or stop on, a sleeping phone.
 - A paired device that falsely says it is a satellite only gives up the memories it would have received and the claims it would have been told about. It is a paired device, trusted as the person's own (T3).
 - A desktop's handshake digest covers its memories, so a memory change there starts a handshake with the phone that then transfers nothing. It costs a few frames and no data.
-- Older desktops cannot pair with a satellite until they update, and the APK ships with the desktop's version ([ADR 0513](0513-the-android-app-ships-as-a-signed-apk-in-each-github-release.md)).
+- Older desktops cannot pair with a satellite until they update, and the APK ships with the desktop's version ([ADR 0514](0514-the-android-app-ships-as-a-signed-apk-in-each-github-release.md)).
 
 ## Invalidation conditions
 

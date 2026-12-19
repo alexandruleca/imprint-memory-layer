@@ -2,7 +2,7 @@
 # Run the Android app's JVM unit tests and build its unsigned arm64 release APK,
 # inside the pinned Android image, from the repository's root (android-apk.yml,
 # docs/building.md#android-app). No signing key comes in here:
-# scripts/android-sign-apk.sh signs the APK in a container of its own (ADR 0514).
+# scripts/android-sign-apk.sh signs the APK in a container of its own (ADR 0515).
 #
 #   VERSION_NAME=0.81.0-dev.3 VERSION_CODE=8100003 bash scripts/android-build-apk.sh
 #

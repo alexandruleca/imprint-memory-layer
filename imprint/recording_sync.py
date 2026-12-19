@@ -148,7 +148,7 @@ def _details(meta) -> dict:
 
 def _peer_fields(meta) -> dict:
     """The device a recording names to transcribe it, and the name of the
-    workspace there, when they can be kept (ADR 0511). The recording's own
+    workspace there, when they can be kept (ADR 0512). The recording's own
     workspace stays on its device: names differ between paired devices."""
     kept = {}
     named = meta.get('transcribe_on')
@@ -267,7 +267,7 @@ def import_records(records: list[dict]) -> dict[str, int]:
             recordings.index_audio(rid)
         stats['completed'] += 1
     # A recording that arrived naming this device is transcribed here, once
-    # (ADR 0511). Catch-up after a restart runs from the same path.
+    # (ADR 0512). Catch-up after a restart runs from the same path.
     recordings.queue_named_here()
     return stats
 

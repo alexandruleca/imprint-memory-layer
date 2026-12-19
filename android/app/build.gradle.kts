@@ -117,7 +117,7 @@ android {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // The release job builds it unsigned and signs it with apksigner outside
-            // Gradle, so the release key never reaches the build (ADR 0514). A local
+            // Gradle, so the release key never reaches the build (ADR 0515). A local
             // release build keeps the debug key, so it installs on a test phone.
             signingConfig = if (findProperty("istaryoUnsignedRelease") == "true") null else signingConfigs.getByName("debug")
         }

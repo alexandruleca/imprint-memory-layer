@@ -1,15 +1,15 @@
 ---
-title: ADR 0509 — A linked device searches, chats and ingests for a satellite
+title: ADR 0510 — A linked device searches, chats and ingests for a satellite
 description: Over the live link, a paired laptop answers a satellite's search, recall, chat, ingest and note-assist requests from the workspaces their pair covers; chat streams under its own timeout, one home device answers each request, and a phone may also chat through its own model connection.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (answering agents by permission), [ADR 0138](0138-memories-that-wait-for-llm-tagging-travel-to-a-paired-device-that-tags.md) (work sent to a paired device), [ADR 0145](0145-a-request-runs-until-it-is-answered-or-explicitly-stopped.md) (a reply runs until answered or stopped), [ADR 0502](0502-the-person-adds-model-connections-with-their-own-address-and-key.md) (model connections), [ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [sync](../sync.md#live-link-between-paired-devices)
+- Related: [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (answering agents by permission), [ADR 0138](0138-memories-that-wait-for-llm-tagging-travel-to-a-paired-device-that-tags.md) (work sent to a paired device), [ADR 0145](0145-a-request-runs-until-it-is-answered-or-explicitly-stopped.md) (a reply runs until answered or stopped), [ADR 0502](0502-the-person-adds-model-connections-with-their-own-address-and-key.md) (model connections), [ADR 0509](0509-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [sync](../sync.md#live-link-between-paired-devices)
 
 ## Context
 
-A satellite holds no memories, facts or models ([ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)), but the person wants to search their memory, talk to Chat and Echo, and send captures from the phone.
+A satellite holds no memories, facts or models ([ADR 0509](0509-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)), but the person wants to search their memory, talk to Chat and Echo, and send captures from the phone.
 The dashboard API answers only loopback (`api.py:2932-2933`), so a phone cannot open a laptop's dashboard.
 
 The live link between two paired devices that send both ways is already a request channel ([`live_link.py`](../../imprint/live_link.py)).
@@ -57,7 +57,7 @@ Such a chat still searches memory through the home device's `search`; with no ho
 ## Rejected alternatives
 
 - **Open the laptop's dashboard to the network for the phone.** The dashboard refuses every host but loopback, and an authenticated remote mode does not exist. It would expose the whole API beyond the pair's encrypted channel.
-- **Sync the memories so the phone searches them itself.** It is the full replica [ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) rejects: about 8 GB, Qdrant and an embedding model on the phone.
+- **Sync the memories so the phone searches them itself.** It is the full replica [ADR 0509](0509-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) rejects: about 8 GB, Qdrant and an embedding model on the phone.
 - **Send a capture as a memory without a vector, embedded by the receiving device.** The store allows it (`vectorstore.py:1103-1111`), but it would bring the memories dataset back to a satellite and would skip the fetch a URL needs.
 - **Fit a chat reply into one 10 s request.** Replies take longer than 10 s, and Echo needs the first words early.
 - **Ask every linked device and take the first answer.** A capture would be stored on each of them, and every chat turn would run on each laptop.

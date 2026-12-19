@@ -110,7 +110,7 @@ def this_device() -> dict | None:
         return None
     record = {'os': facts['os'], 'arch': facts['arch'], 'name': one_line(facts['device'])[:NAME_CHARS] or 'device'}
     from .. import board_device, satellite
-    # A satellite shows the Board but runs no agents (ADR 0508).
+    # A satellite shows the Board but runs no agents (ADR 0509).
     if not board_device.enabled() or satellite.enabled():
         record['board'] = False
     if facts['os'] == 'windows':

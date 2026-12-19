@@ -2,7 +2,7 @@
 """The Android app's release version, and the checks on its signed APK.
 
 The android job of a release (``.github/workflows/android-apk.yml``) runs both;
-docs/building.md#android-app describes them, and ADRs 0513 and 0514 decide them.
+docs/building.md#android-app describes them, and ADRs 0514 and 0515 decide them.
 
     python scripts/android_release.py version v0.81.0-dev.3
     python scripts/android_release.py check APK --version v0.81.0-dev.3 \\
@@ -51,7 +51,7 @@ def version_code(version: str) -> tuple[str, int]:
     slot = STABLE if match[4] is None else int(match[4])
     if match[4] is not None and slot > MAX_DEV:
         raise ValueError(f'{version}: the version code holds dev builds 1 to {MAX_DEV}; '
-                         'a higher one needs ADR 0513 amended')
+                         'a higher one needs ADR 0514 amended')
     code = ((major * 1000 + minor) * 1000 + patch) * 100 + slot
     if code > MAX_CODE:
         raise ValueError(f'{version}: version code {code} is above Google Play\'s {MAX_CODE:,}')

@@ -1,4 +1,4 @@
-"""A satellite device keeps only the person's small datasets (ADR 0508).
+"""A satellite device keeps only the person's small datasets (ADR 0509).
 
 The Android app is one: it pairs and syncs like any device, but takes no
 memories, facts or source snapshots, runs no agents and no Qdrant, and asks a

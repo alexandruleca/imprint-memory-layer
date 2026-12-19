@@ -1,4 +1,4 @@
-"""Work a linked device does for a satellite (ADR 0509).
+"""Work a linked device does for a satellite (ADR 0510).
 
 Only the serving device imports the stores and the model. A request always
 arrives here with a workspace chosen through the live pair.

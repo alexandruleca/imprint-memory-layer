@@ -180,9 +180,9 @@ Version injection uses `main.version`; override with `VERSION=vX.Y.Z`. Avoid com
 
 ## Android app
 
-Every release carries `istaryo-android-arm64.apk`, the [Android app](../android/README.md) with the release's version ([ADR 0513](adr/0513-the-android-app-ships-as-a-signed-apk-in-each-github-release.md)).
+Every release carries `istaryo-android-arm64.apk`, the [Android app](../android/README.md) with the release's version ([ADR 0514](adr/0514-the-android-app-ships-as-a-signed-apk-in-each-github-release.md)).
 `build-release.yml` builds it in its `android` job, which calls the reusable workflow [`android-apk.yml`](../.github/workflows/android-apk.yml) on the self-hosted Linux runner.
-How the job signs, and why a release waits for the APK, is [ADR 0514](adr/0514-only-a-publishing-run-signs-the-apk-with-the-release-key-outside-gradle.md).
+How the job signs, and why a release waits for the APK, is [ADR 0515](adr/0515-only-a-publishing-run-signs-the-apk-with-the-release-key-outside-gradle.md).
 
 ### The job
 

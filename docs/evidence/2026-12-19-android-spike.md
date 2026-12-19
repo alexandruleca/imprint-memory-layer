@@ -25,7 +25,7 @@ A battery figure from a physical phone is still missing.
 | Throwaway satellite switch on both devices | `imprint/sync_delta.py`, `imprint/sync_ws.py`, commit `f1a92108` | never merged |
 | Gradle project, Kotlin screen, Python bridge | `android/` | Android 09 |
 
-Android 03 (Task T-wxh90, commit `fc3f0ce3` on the Feature branch, ADR 0508) landed while the spike ran.
+Android 03 (Task T-wxh90, commit `fc3f0ce3` on the Feature branch, ADR 0509) landed while the spike ran.
 It makes the same two imports lazy and turns the satellite into a real handshake capability (`sync.satellite`, `IMPRINT_SYNC_SATELLITE`), with a test that runs a real exchange in an interpreter that refuses `qdrant_client`, numpy and `llama_cpp`.
 So `1db75c6c` and `f1a92108` both conflict with the Feature branch in `imprint/sync_delta.py` and `imprint/sync_ws.py`, and neither should be merged: the Feature branch's side is the one to keep.
 The bridge sets both switches, so the same app pairs with a laptop on the spike branch or on the Feature branch.
@@ -55,7 +55,7 @@ The spike's switch, `IMPRINT_SATELLITE=1`, changes those four places on the phon
 
 The stream header's `"vectors": true` needed no change: the paired chunks always carry it, and a stream without memories passes the check.
 Deletions needed none either, since they only name memories and recordings the other device holds, and the satellite's manifest has none.
-Android 03 carries the same choice in the handshake as a real capability (ADR 0508), and also stops a laptop that cannot serve a satellite before any transfer.
+Android 03 carries the same choice in the handshake as a real capability (ADR 0509), and also stops a laptop that cannot serve a satellite before any transfer.
 
 ## Import seams
 
@@ -199,7 +199,7 @@ The same worker in a phone-like Python on the laptop used 1.46 s of CPU in 10 mi
 A sampling profiler inside the app's Python found no long stalls and no garbage collection over 10 ms.
 So about 10 s of the 65 s is accounted for, and the rest, from ART, Chaquopy, the screen or the emulator, needs `simpleperf` on a physical phone to place.
 
-A phone in the person's pocket would not run this way: Android stops a background app's network in Doze, so the app MVP exchanges when it is opened or woken by Web Push (ADR 0510 on the Feature branch), not once a minute.
+A phone in the person's pocket would not run this way: Android stops a background app's network in Doze, so the app MVP exchanges when it is opened or woken by Web Push (ADR 0511 on the Feature branch), not once a minute.
 
 ### The arm64 build
 
@@ -249,7 +249,7 @@ Plan B would make sense if a physical phone shows the battery or start-up cost t
 ## Left open
 
 - A battery figure from a physical arm64 phone, cold start times on one, and the 55 s of CPU an hour that the emulator run could not place.
-- Running the app against the Feature branch's real satellite handshake (ADR 0508): the bridge already sets `IMPRINT_SYNC_SATELLITE`, but the spike measured only its own switch.
+- Running the app against the Feature branch's real satellite handshake (ADR 0509): the bridge already sets `IMPRINT_SYNC_SATELLITE`, but the spike measured only its own switch.
 - The device's name in the handshake instead of Android's `localhost`.
 - Trimming the bundled `imprint` modules to those the phone imports, if size matters.
-- Search and chat through a linked device (ADR 0509), and release signing with the GitHub release workflow (ADR 0513), in Android 09 and later.
+- Search and chat through a linked device (ADR 0510), and release signing with the GitHub release workflow (ADR 0514), in Android 09 and later.

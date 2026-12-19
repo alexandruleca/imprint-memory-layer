@@ -4,7 +4,7 @@ The dashboard server keeps one encrypted relay room open with each paired
 device it both sends to and receives from. Over it a device pushes its Live
 report every 3 seconds while the other one watches, and answers requests
 (``live``, ``watch``, ``trail`` for an agent's conversation, ``claim`` for a
-Dispatched session's claim, and the work of a satellite in ADR 0509).
+Dispatched session's claim, and the work of a satellite in ADR 0510).
 Nothing of a report is stored: links, reports and their state live in this process.
 
 The room and the key come from the pair: the room id is an HMAC of the
@@ -265,7 +265,7 @@ def _remember_satellite(fingerprint: str, is_satellite: bool) -> None:
     """Write what a live hello said, satellite or not, into this device's
     records of every pair with that device, as a paired handshake would, so
     the Dispatcher in any process leaves a satellite out before its first
-    sync completes (ADR 0508)."""
+    sync completes (ADR 0509)."""
     from . import sync_pairs
     try:
         for record in sync_pairs.pairs():
@@ -279,7 +279,7 @@ def _remember_satellite(fingerprint: str, is_satellite: bool) -> None:
 def _take_claim(link: 'Link', body: dict) -> dict:
     from . import config
     from .tasks import travel
-    if satellite.enabled():  # it runs no agents, so it holds no claim to weigh (ADR 0508)
+    if satellite.enabled():  # it runs no agents, so it holds no claim to weigh (ADR 0509)
         raise LinkError('A satellite takes no claims')
     record = _claim_pair(link, body.get('pair'))
     if record is None:
@@ -1224,7 +1224,7 @@ def seen_at(fingerprint: str) -> float | None:
 
 def peer_is_satellite(fingerprint: str) -> bool:
     """Whether that device said in its last live hello that it is a
-    satellite, up or not (ADR 0508)."""
+    satellite, up or not (ADR 0509)."""
     link = _links.get(fingerprint)
     return link is not None and link.peer_satellite
 

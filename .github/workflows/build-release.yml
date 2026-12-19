@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        # The Android app's version code needs vX.Y.Z or vX.Y.Z-dev.N (ADR 0513).
+        # The Android app's version code needs vX.Y.Z or vX.Y.Z-dev.N (ADR 0514).
         description: Version to embed, vX.Y.Z or vX.Y.Z-dev.N (build only; does not publish)
         default: v0.0.0-dev.1
         required: true
@@ -116,7 +116,7 @@ jobs:
           path: dist/imprint-firefox-extension-unsigned.xpi
           if-no-files-found: error
 
-  # The Android app's APK (ADRs 0513, 0514). Only a publishing run passes the
+  # The Android app's APK (ADRs 0514, 0515). Only a publishing run passes the
   # signing secrets and signs with the release key; a build-only run gets a
   # test build signed with a throwaway key.
   android:

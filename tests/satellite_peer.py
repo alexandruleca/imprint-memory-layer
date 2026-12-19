@@ -2,7 +2,7 @@
 
 It refuses Qdrant's client, numpy and llama.cpp, as a phone without them
 would, makes a Task of its own, and runs a paired exchange with the test's
-desktop over a local socket (ADR 0508). It prints what it received, what it
+desktop over a local socket (ADR 0509). It prints what it received, what it
 holds afterwards, what the desktop's manifest listed, and every refused
 import, as one line of JSON.
 

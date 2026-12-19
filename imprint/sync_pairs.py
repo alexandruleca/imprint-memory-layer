@@ -20,7 +20,7 @@ from . import config, private_store
 
 
 # The phone supplies this from its own registration at startup and on
-# rotation. It belongs only in the authenticated paired exchange (ADR 0510).
+# rotation. It belongs only in the authenticated paired exchange (ADR 0511).
 _local_push = None
 
 # Installed by the Android host before any store is opened. Keep wrapping
@@ -338,7 +338,7 @@ async def exchange(channel, pair, peer, *, provider):
     from . import satellite
     if satellite.enabled():
         # Said before anything else, so the other device never takes it for
-        # a laptop to wait for, even when this handshake ends early (ADR 0508).
+        # a laptop to wait for, even when this handshake ends early (ADR 0509).
         local['satellite'] = True
     if provider:
         await channel.send(local)
@@ -382,7 +382,7 @@ async def exchange(channel, pair, peer, *, provider):
     # The manifest reads no vectors, so even a large workspace lists quickly;
     # the other device may still take a while, so wait as long as for data.
     # A satellite is listed only what it takes, and its digest then stays
-    # the same while those datasets do (ADR 0508).
+    # the same while those datasets do (ADR 0509).
     manifest = await asyncio.to_thread(sync_delta.small_manifest if peer_satellite else sync_delta.manifest,
                                        pair['workspace'])
     from . import tag_backlog
@@ -424,14 +424,14 @@ async def exchange(channel, pair, peer, *, provider):
     if pair.get('peer_tags') is not peer_tags:
         update(pair['id'], peer_tags=peer_tags)
         pair['peer_tags'] = peer_tags
-    # A satellite (ADR 0508): said again in the capabilities, for the
+    # A satellite (ADR 0509): said again in the capabilities, for the
     # Dispatcher, which neither waits for one nor sends it claims.
     peer_satellite = peer_satellite or 'satellite' in pair['_extras']
     if pair.get('peer_satellite') is not peer_satellite:
         update(pair['id'], peer_satellite=peer_satellite)
         pair['peer_satellite'] = peer_satellite
     # Whether the peer syncs recordings, so a device that leaves transcription
-    # to it can name it (ADR 0511).
+    # to it can name it (ADR 0512).
     peer_recordings = 'recordings' in pair['_extras']
     if pair.get('peer_recordings') is not peer_recordings:
         update(pair['id'], peer_recordings=peer_recordings)
@@ -452,7 +452,7 @@ async def exchange(channel, pair, peer, *, provider):
 def _name_waiting_recordings() -> None:
     """A recording stopped before this pair's first handshake named no
     paired device to transcribe it; now one takes recordings, name it, and
-    the next exchange carries it there (ADR 0511). A failure leaves it for
+    the next exchange carries it there (ADR 0512). A failure leaves it for
     the next start, as before, and never fails the sync."""
     from . import recordings
     try:

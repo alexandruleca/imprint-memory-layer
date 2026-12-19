@@ -740,7 +740,7 @@ def process_import_buffer(
     profile must carry its vector (every release that streams memories
     sends them). Other profiles may omit it and let this device embed
     the memory (ADRs 0421, 0437). The vector store and the graph are loaded
-    only for memories and facts, which a satellite never takes (ADR 0508).
+    only for memories and facts, which a satellite never takes (ADR 0509).
     """
     datasets = ONE_SHOT_DATASETS if datasets is None else datasets
     stats = {
@@ -842,7 +842,7 @@ def process_import_buffer(
             if kind == "done":
                 break
             if kind == "source_snapshot":
-                # Snapshots go with memories: a satellite takes neither (ADR 0508).
+                # Snapshots go with memories: a satellite takes neither (ADR 0509).
                 if "memories" not in datasets:
                     refused = stats.setdefault("refused", {})
                     refused["sources"] = refused.get("sources", 0) + 1
@@ -1219,7 +1219,7 @@ async def serve_session(
             from . import satellite
             await channel.send({"status": 200, "body": {**policy.grant(), "device": get_device_identity(),
                                                        "pairing_version": 1 if remember and not pairing else 0,
-                                                       # ADR 0508: so a device pairing with it ends there
+                                                       # ADR 0509: so a device pairing with it ends there
                                                        **({"satellite": True} if satellite.enabled() else {})}})
             yield {"type": "peer_connected", **peer_info}
 
@@ -1248,7 +1248,7 @@ async def serve_session(
 
                 if path in ("/sync/pull", "/sync/push") and satellite.enabled():
                     # A satellite moves only paired changes of its small
-                    # datasets, never a whole workspace (ADR 0508).
+                    # datasets, never a whole workspace (ADR 0509).
                     await channel.send({"status": 403, "body": SATELLITE_ONLY_PAIRED})
                     yield {"type": "error", "message": "The other device asked this satellite for a whole workspace, "
                                                        "which a satellite neither sends nor takes"}
@@ -1363,7 +1363,7 @@ SATELLITE_ONLY_PAIRED = ("A satellite syncs only by pairing with a device whose 
 
 
 def _satellite_session(grant: dict) -> bool:
-    """Whether a session has a satellite on either side (ADR 0508): this
+    """Whether a session has a satellite on either side (ADR 0509): this
     device, or the one whose grant says it is one."""
     from . import satellite
     return satellite.enabled() or grant.get("satellite") is True
@@ -1487,7 +1487,7 @@ async def receive_session(
 
             if _satellite_session(body) and not (pairing and pairing.get("_delta")):
                 # A satellite on either side moves only paired changes of its
-                # small datasets (ADR 0508), never the whole workspaces a
+                # small datasets (ADR 0509), never the whole workspaces a
                 # desktop's first pairing sends: they hold memories, facts
                 # and sources. The paired worker brings the rest.
                 if not paired_now:

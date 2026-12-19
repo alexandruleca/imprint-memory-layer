@@ -154,7 +154,7 @@ class PairedSyncTests(unittest.TestCase):
         self.scenario(scenario)
 
     def satellite_side(self, side):
-        """Device ``side`` as a satellite (ADR 0508), for the rest of the test."""
+        """Device ``side`` as a satellite (ADR 0509), for the rest of the test."""
         item = patch.object(satellite, 'enabled', side_effect=lambda: self.side.get() == side)
         item.start()
         self.addCleanup(item.stop)

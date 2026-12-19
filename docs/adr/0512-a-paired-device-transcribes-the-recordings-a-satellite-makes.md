@@ -1,11 +1,11 @@
 ---
-title: ADR 0511 — A paired device transcribes the recordings a satellite makes
+title: ADR 0512 — A paired device transcribes the recordings a satellite makes
 description: A device can be set not to transcribe its own recordings; it names a paired device that does, which transcribes the recording when it arrives untranscribed and sends the transcript back as the recording's newer version.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0138](0138-memories-that-wait-for-llm-tagging-travel-to-a-paired-device-that-tags.md) (tagging left to a paired device), [ADR 0177](0177-recordings-travel-between-devices-that-both-turned-it-on.md) (recordings travel between devices), [ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [audio ingestion](../audio-ingestion.md)
+- Related: [ADR 0138](0138-memories-that-wait-for-llm-tagging-travel-to-a-paired-device-that-tags.md) (tagging left to a paired device), [ADR 0177](0177-recordings-travel-between-devices-that-both-turned-it-on.md) (recordings travel between devices), [ADR 0509](0509-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [audio ingestion](../audio-ingestion.md)
 
 ## Context
 
@@ -22,14 +22,14 @@ LLM tagging already works this way between devices: with `tagger.llm` off and `t
 
 **A device may leave transcription to another.**
 A device-local setting says whether this device transcribes its own recordings. It is on by default, and off by default on a satellite.
-With it off, stopping a recording queues nothing. The recording keeps the status `stopped` and names the paired device that will transcribe it: the person's home device ([ADR 0509](0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)) at the time it stopped.
+With it off, stopping a recording queues nothing. The recording keeps the status `stopped` and names the paired device that will transcribe it: the person's home device ([ADR 0510](0510-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)) at the time it stopped.
 The person can name another paired device for a recording that waits.
 
 **The named device transcribes what arrives.**
 When a recording arrives untranscribed and names this device, it queues the transcription as if it had stopped the recording itself, in the recording's workspace on this device.
 Any other device that receives it leaves it alone, so one recording is transcribed once.
 The transcript and its segments travel back as the recording's newer version, as recordings already do.
-The transcript's memories stay on the devices that take memories; a satellite shows the transcript but takes no memories ([ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
+The transcript's memories stay on the devices that take memories; a satellite shows the transcript but takes no memories ([ADR 0509](0509-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
 
 **Both ends must sync recordings.**
 Turning off transcription on a device requires `sync.recordings` on there, and the named device must have it on too.

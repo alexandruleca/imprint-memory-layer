@@ -1,4 +1,4 @@
-"""Reminders, timers and scheduled jobs (ADRs 0158, 0512).
+"""Reminders, timers and scheduled jobs (ADRs 0158, 0513).
 
 The user asks for them by chat, by voice (Echo) or on the dashboard's
 Reminders page. They live in ``data/schedule.sqlite3``, outside every
@@ -444,7 +444,7 @@ CREATE INDEX IF NOT EXISTS alerts_state ON alerts(state, snoozed_until);
 _ID = re.compile(r"[0-9a-f]{32}")
 _ALERT_STATES = ("pending", "snoozed", "done")
 # A done alert outranks any later snooze in the manifest, so done still
-# travels to a device whose snooze stamp is newer (ADR 0512).
+# travels to a device whose snooze stamp is newer (ADR 0513).
 _DONE_RANK = 1e12
 _ENTRY_FIELDS = ("id", "kind", "title", "message", "due_at", "timezone", "recurrence", "workspace", "payload",
                  "status", "created_by", "created_at", "updated_at", "last_fired_at", "snoozed_until", "ended_at",
@@ -514,7 +514,7 @@ def owns(entry: dict) -> bool:
 
 def runs_here(entry: dict) -> bool:
     """A reminder or timer alerts everywhere. A job or prompt runs only on
-    the device that created it (ADR 0512)."""
+    the device that created it (ADR 0513)."""
     return entry.get("kind") not in ("job", "prompt") or owns(entry)
 
 
@@ -1158,7 +1158,7 @@ def stop() -> None:
         _scheduler = None
 
 
-# ── Sync (ADR 0512): entries and alerts, newest change wins ───
+# ── Sync (ADR 0513): entries and alerts, newest change wins ───
 
 def manifest() -> dict[str, float]:
     """Every entry and alert, by key, with the stamp the importer compares."""
@@ -1317,7 +1317,7 @@ def _import_alert(conn, record: dict, stats: dict) -> None:
     incoming_done = record["state"] == "done"
     if held is not None:
         # Done anywhere stays done: a later snooze from a device that had
-        # not heard yet must not reopen it (ADR 0512).
+        # not heard yet must not reopen it (ADR 0513).
         if held["state"] == "done" and not incoming_done:
             stats["skipped"] += 1
             return
@@ -1374,7 +1374,7 @@ def import_records(records: list[dict]) -> dict[str, int]:
 def _settle(conn) -> None:
     """A one-time entry whose alert is done is done, even when a later
     snooze from another device left a newer entry stamp, or a newer edit
-    from a device that had not fired it put it back at that time (ADR 0512)."""
+    from a device that had not fired it put it back at that time (ADR 0513)."""
     rows = conn.execute("SELECT id FROM entries e WHERE recurrence IS NULL AND (status='fired' OR "
                         "(status='scheduled' AND EXISTS (SELECT 1 FROM alerts a WHERE a.entry_id=e.id "
                         "AND a.occurrence_at=e.due_at AND a.state='done')))").fetchall()

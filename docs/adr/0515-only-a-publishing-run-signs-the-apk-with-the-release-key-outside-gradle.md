@@ -1,15 +1,15 @@
 ---
-title: ADR 0514 — Only a publishing run signs the APK with the release key, outside Gradle
+title: ADR 0515 — Only a publishing run signs the APK with the release key, outside Gradle
 description: Gradle builds the Android app's release APK unsigned and without secrets; a networkless container signs it with apksigner and the job checks the signer against the certificate pinned in the repository; only a publishing run gets the release key, every other run signs with a throwaway key, and a release is not published without the release-signed APK.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0513](0513-the-android-app-ships-as-a-signed-apk-in-each-github-release.md) (the APK in each release, its version code and key custody), [ADR 0112](0112-ci-runs-on-the-owners-machines.md) (the trusted runner drives the host's Docker), [ADR 0202](0202-stable-releases-submit-the-extension-to-the-chrome-web-store.md) (store jobs warn and skip without their secrets), [building](../building.md#android-app)
+- Related: [ADR 0514](0514-the-android-app-ships-as-a-signed-apk-in-each-github-release.md) (the APK in each release, its version code and key custody), [ADR 0112](0112-ci-runs-on-the-owners-machines.md) (the trusted runner drives the host's Docker), [ADR 0202](0202-stable-releases-submit-the-extension-to-the-chrome-web-store.md) (store jobs warn and skip without their secrets), [building](../building.md#android-app)
 
 ## Context
 
-[ADR 0513](0513-the-android-app-ships-as-a-signed-apk-in-each-github-release.md) proposes an `android` job in `build-release.yml` that signs the APK with `apksigner`, checks its certificate against one pinned in the repository, signs test runs with a debug key, and, without the signing secrets, signs nothing and leaves the APK out of the release.
+[ADR 0514](0514-the-android-app-ships-as-a-signed-apk-in-each-github-release.md) proposes an `android` job in `build-release.yml` that signs the APK with `apksigner`, checks its certificate against one pinned in the repository, signs test runs with a debug key, and, without the signing secrets, signs nothing and leaves the APK out of the release.
 Task T-dfp0m, which builds that job, asks instead that the `publish` job fail when the APK is missing, that no secret appear in logs or the repository, and that a manual test build pass without publishing.
 
 The release key exists as the repository secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
@@ -28,7 +28,7 @@ Gradle builds the arm64 release APK unsigned (`-PistaryoUnsignedRelease=true`) i
 
 **A container without network signs.**
 A second container from the same image, started with `--network none`, gets the unsigned APK and a key.
-It aligns native libraries to 16 KB with `zipalign`, signs with `apksigner` (schemes v2 and v3; v1 is left out because Android 11, the app's minimum ([ADR 0515](0515-android-hosts-the-satellite-dashboard-only-while-unlocked.md)), reads v2, and so is v4's separate file; for an APK that needs Android 9 or later `apksigner verify` reports only v3, which those versions read, so the check asks for v2 only below that), and writes what `apksigner verify --print-certs` and `aapt2 dump badging` report.
+It aligns native libraries to 16 KB with `zipalign`, signs with `apksigner` (schemes v2 and v3; v1 is left out because Android 11, the app's minimum ([ADR 0516](0516-android-hosts-the-satellite-dashboard-only-while-unlocked.md)), reads v2, and so is v4's separate file; for an APK that needs Android 9 or later `apksigner verify` reports only v3, which those versions read, so the check asks for v2 only below that), and writes what `apksigner verify --print-certs` and `aapt2 dump badging` report.
 Passwords reach `apksigner` as `file:` arguments, never on a command line.
 On the runner, `scripts/android_release.py check` then requires one signer whose certificate's SHA-256 is the expected one, the release's version name and code, and a size within the budget; otherwise the job fails.
 
@@ -45,12 +45,12 @@ No step that reads a signing secret runs.
 **No release without the release-signed APK.**
 A publishing run without all four secrets warns and signs nothing, as the store jobs do without theirs.
 `publish` requires `istaryo-android-arm64.apk` and lists it in `SHA256SUMS`, so it then fails and no release goes out.
-This replaces ADR 0513's "`publish` then leaves the APK out".
+This replaces ADR 0514's "`publish` then leaves the APK out".
 
 ## Rejected alternatives
 
 - **Signing in Gradle with a `signingConfig` fed by the secrets.** Every plugin and build-time download in that process could read the key, and the build needs network.
-- **Leaving the APK out of a release that has no signing secrets**, as ADR 0513 proposed. T-dfp0m requires `publish` to fail without the APK, and a release without it breaks ADR 0513's one release with one version for the phone and the desktop.
+- **Leaving the APK out of a release that has no signing secrets**, as ADR 0514 proposed. T-dfp0m requires `publish` to fail without the APK, and a release without it breaks ADR 0514's one release with one version for the phone and the desktop.
 - **Failing the `android` job itself when a publishing run has no secrets.** The outcome is the same, no release; warning and skipping keeps the build and tests running, as the store jobs do ([ADR 0202](0202-stable-releases-submit-the-extension-to-the-chrome-web-store.md)), and the required-asset check in `publish` stays the one place that decides what a release holds.
 - **Signing test builds with the release key.** A manual run from any branch would then read the secrets, and a test build could install over a release.
 - **The Android job inline in `build-release.yml`.** A test build would then build every platform and run only from `main` or `dev`; as its own reusable workflow, like `voice-engine.yml`, it runs alone once it is on `main`.

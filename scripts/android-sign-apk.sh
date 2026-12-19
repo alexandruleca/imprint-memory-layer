@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sign the Android app's APK inside the pinned Android image, in a container
-# started without a network (android-apk.yml, docs/building.md#android-app, ADR 0514).
+# started without a network (android-apk.yml, docs/building.md#android-app, ADR 0515).
 #
 #   KIND=release|test bash android-sign-apk.sh [folder, /sign by default]
 #

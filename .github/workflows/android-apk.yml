@@ -1,6 +1,6 @@
 name: Build the Android app
 
-# The Android app's APK for a release (ADRs 0513, 0514, docs/building.md#android-app).
+# The Android app's APK for a release (ADRs 0514, 0515, docs/building.md#android-app).
 # build-release.yml calls it as its `android` job, with release-signing on only
 # in a publishing run; publish then requires the release-signed APK.
 # Any other run is a test build: it signs with a throwaway key, touches no
@@ -65,7 +65,7 @@ jobs:
           python-version: '3.12'
       - if: steps.baked.outputs.venv != 'true'
         run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
-      # The release checks, and the sync core the app bundles in satellite mode (ADR 0508).
+      # The release checks, and the sync core the app bundles in satellite mode (ADR 0509).
       - run: python scripts/run-tests.py -j 1 test_android_release test_satellite test_satellite_sync
 
       - name: Version name and code
@@ -91,7 +91,7 @@ jobs:
           docker cp "$cid:/work/android/app/build/outputs/apk/arm64/release/app-arm64-release-unsigned.apk" build/android/unsigned.apk
 
       # Only a publishing run brings the release key. Without it this run signs
-      # nothing, and publish refuses a release without the APK (ADR 0514).
+      # nothing, and publish refuses a release without the APK (ADR 0515).
       - name: Release key
         id: release-key
         if: inputs.release-signing

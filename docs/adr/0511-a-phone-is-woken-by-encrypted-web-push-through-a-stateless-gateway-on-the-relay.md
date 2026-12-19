@@ -1,11 +1,11 @@
 ---
-title: ADR 0510 — A phone is woken by encrypted Web Push through a stateless gateway on the relay
+title: ADR 0511 — A phone is woken by encrypted Web Push through a stateless gateway on the relay
 description: When something waits for the person, the device where it happened sends an end-to-end encrypted Web Push message to an endpoint the phone handed over the pair; the default endpoint is a gateway on the relay that opens a sealed Firebase token and forwards the ciphertext, storing nothing, and UnifiedPush and polling remain as alternatives.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (answering agents from another device), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (several relay instances), [threat model](../threat-model.md#a-satellite-device)
+- Related: [ADR 0509](0509-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (answering agents from another device), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (several relay instances), [threat model](../threat-model.md#a-satellite-device)
 
 ## Context
 
@@ -54,7 +54,7 @@ It then runs a short sync or opens the live link to bring the details.
 A phone without Google services hands over an endpoint from a UnifiedPush distributor instead, and the laptops send the same encrypted request to it.
 Whoever runs their own relay can run the gateway with their own Firebase project, use the public gateway, which sees only ciphertext, or use UnifiedPush.
 WorkManager polling stays as the safety net when no push arrives.
-Reminders need no push: the phone schedules them itself ([ADR 0512](0512-reminders-sync-between-paired-devices.md)).
+Reminders need no push: the phone schedules them itself ([ADR 0513](0513-reminders-sync-between-paired-devices.md)).
 
 ## Rejected alternatives
 
