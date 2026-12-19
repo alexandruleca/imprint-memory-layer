@@ -1357,7 +1357,8 @@ export type LiveActivity = {
 };
 /**
  * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
- * a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277), or the
+ * a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277), a Codex
+ * approval request about to be asked in its terminal, Allow or Deny only (`client: "codex"`, ADR 0506), or the
  * request or question of a session this device hosts (`hosted`, ADR 0281).
  */
 export type AgentPrompt = {
@@ -1368,8 +1369,9 @@ export type AgentPrompt = {
   /** When it stops waiting; none for a hosted session's, which waits as long as its turn. */
   expires_at: number | null; answered?: boolean;
   session?: string; cwd?: string | null;
-  /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
-  client?: "cursor" | "grok" | "opencode" | null; terminal_allow?: boolean | null; answered_from?: string | null;
+  /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`).
+   * Codex's: Allow or Deny here until it closes, then its terminal asks. */
+  client?: "codex" | "cursor" | "grok" | "opencode" | null; terminal_allow?: boolean | null; answered_from?: string | null;
   /** The hosted session it belongs to (ADR 0281): answered with its client's own choices, a question with Skip. */
   hosted?: string | null; project?: string | null;
   /** The entries Cursor adds to its allowlist when Allow always is chosen, as it names them (`Shell(echo)`). */

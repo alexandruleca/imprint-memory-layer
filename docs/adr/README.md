@@ -573,6 +573,7 @@ Under consideration; not current behavior.
 - [ADR 0009](0009-model-profiles-and-embedding-identity.md) **Model profiles and embedding identity.** Evaluate local model profiles with explicit embedding identity and safe re-embedding.
 - [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) **Paired devices show each other's agents over a live link.** One encrypted relay room per paired device that sends both ways, keyed by the pair's secret, with a versioned hello and bounded frames; a device pushes its Live report every 3 s while the other watches and serves an agent's conversation on request, for the agents whose workspace a pair both devices have on covers; the Agents page shows each online device's agents as its own.
 - [ADR 0277](0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md) **The dashboard denies a Cursor CLI call before Cursor asks in its terminal.** Cursor's beforeShellExecution and beforeMCPExecution hooks run before its prompt and can refuse but not approve; for a call Cursor will ask about in an attended session, the hook offers it to the dashboard for 10 s, where Deny refuses it with a reason the agent sees and Allow stays in the terminal; Dispatched, print, Run Everything, sandboxed and allowlisted calls go on at once. Amends ADR 0249.
+- [ADR 0506](0506-the-dashboard-allows-or-denies-a-codex-request-before-codex-asks-in-its-terminal.md) **The dashboard allows or denies a Codex request before Codex asks in its terminal.** Codex runs its PermissionRequest hook before its own approval prompt, which waits for it, and takes allow or deny from it; for a request in a Codex terminal session the person reviews, the hook offers it to the dashboard and allowed paired devices for 15 s, where Allow or Deny with a reason settles it, then steps aside so Codex asks in its terminal, Allow always included; Dispatched runs, `codex exec`, the editor, subagents and automatic review decide as before. Would amend ADR 0249 once accepted.
 
 ## Decision log
 
@@ -1085,6 +1086,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0503](0503-the-model-on-this-computer-stands-in-for-a-connection-that-is-away.md) | 2026-12-17 | Accepted | The model on this computer stands in for a connection that is away |
 | [0504](0504-atlas-and-iris-share-a-graph-design-setting.md) | 2026-12-17 | Accepted | Atlas and Iris share a graph design setting |
 | [0505](0505-linux-arm64-nightlies-run-the-full-python-suite-on-native-linux.md) | 2026-12-18 | Accepted | Linux arm64 nightlies run the full Python suite on native Linux |
+| [0506](0506-the-dashboard-allows-or-denies-a-codex-request-before-codex-asks-in-its-terminal.md) | 2026-12-19 | Proposed | The dashboard allows or denies a Codex request before Codex asks in its terminal |
 
 ## How to write and maintain ADRs
 
