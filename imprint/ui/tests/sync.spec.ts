@@ -279,6 +279,24 @@ test('the share code is one string, with the relay address on a custom relay', a
   await expect(panel.getByText('wss://sync.example.com/a1b2c3d4-Ab3xY9Kq', { exact: true })).toBeVisible();
   await expect(panel.getByText('istaryo sync wss://sync.example.com/a1b2c3d4-Ab3xY9Kq')).toBeVisible();
   await expect(panel.getByText('PIN', { exact: true })).toHaveCount(0);
+  await expect(panel.locator('svg:has(title)')).toHaveCount(0);
+});
+
+test('a two-way automatic offer renders a QR for the exact custom relay target', async ({ page }) => {
+  const target = 'wss://sync.example.com/a1b2c3d4-Ab3xY9Kq';
+  await page.route('**/api/sync/serve', route => route.fulfill(stream([
+    { type: 'room', target, session_id: 'pair', workspace: 'default', pull: true, push: true },
+    { type: 'status', status: 'waiting' },
+  ])));
+  await page.goto('/sync/#live');
+  const panel = page.getByRole('tabpanel', { name: /^(Serve|Receive)$/ });
+  await panel.getByRole('radio', { name: /^Two-way/ }).check();
+  await panel.getByText('Enable automatic sync with this device').click();
+  await panel.getByRole('button', { name: 'Start Serving' }).click();
+  const qr = panel.locator('svg:has(title)');
+  await expect(qr).toBeVisible();
+  await expect(qr.locator('title')).toHaveText('Pair with Istaryo for Android');
+  await expect(panel.getByText(target, { exact: true })).toBeVisible();
 });
 
 test('receive one way into a new workspace and show the negotiated plan', async ({ page }) => {

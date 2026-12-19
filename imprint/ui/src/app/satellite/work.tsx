@@ -7,7 +7,7 @@ import { PromptAnswer } from "@/components/agents/prompt-answer";
 import { Back, change, hint, panel, Row, Save, useLocal } from "./local";
 
 type Task = Omit<BoardTask, "comments"> & { comments: string[]; question?: TaskQuestion };
-const decide = (status: string) => status.replace("_", " ");
+const statusLabel = (status: string) => status.replace("_", " ");
 
 function Detail({ id, close }: { id: string; close: () => void }) {
   const { data: task, notice, reload } = useLocal<Task>("task", { id });
@@ -24,7 +24,7 @@ function Detail({ id, close }: { id: string; close: () => void }) {
         {task.blocked && !question && <p>Blocked · {task.blocked.reason}</p>}
         {task.kind !== "feature" && <Save label="Move Task" submit={fields => change("move", { id, ...fields })} done={reload}>
           <select key={task.status} className="h-11 rounded-lg border bg-background px-2" name="status" aria-label="Status" defaultValue={task.status}>
-            {TASK_STATUSES.map(s => <option value={s} key={s}>{decide(s)}</option>)}
+            {TASK_STATUSES.map(s => <option value={s} key={s}>{statusLabel(s)}</option>)}
           </select>
         </Save>}
       </article>
@@ -50,7 +50,7 @@ function Detail({ id, close }: { id: string; close: () => void }) {
 export function Board() {
   const [open, setOpen] = useState("");
   const [query, setQuery] = useState("");
-  const { data, notice, reload } = useLocal<BoardTask[]>("board", {}, 12000);
+  const { data, notice, reload } = useLocal<BoardTask[]>("board", {}, "sync");
   const close = () => { setOpen(""); reload(); };
   if (open === "new") return <>
     <Back close={close} />
@@ -71,7 +71,7 @@ export function Board() {
     {TASK_STATUSES.map(status => {
       const tasks = data?.filter(t => t.status === status && [t.project, t.id, t.title].join(" ").toLowerCase().includes(query.toLowerCase()));
       return tasks?.length ? <section key={status} className="grid gap-2">
-        <h2 className="mt-2 text-sm font-medium capitalize">{decide(status)} · {tasks.length}</h2>
+        <h2 className="mt-2 text-sm font-medium capitalize">{statusLabel(status)} · {tasks.length}</h2>
         {tasks.map(t => <Row key={t.id} title={t.title} meta={[t.priority, t.id, t.project].join(" · ")} open={() => setOpen(t.id)} />)}
       </section> : null;
     })}
@@ -92,7 +92,7 @@ async function confirmed(device: Peer, agent: LiveAgent, op: string, body: objec
 function Agent({ peer, agent, refresh }: { peer: Peer; agent: LiveAgent; refresh: () => void }) {
   const allowed = peer.answer_workspaces?.includes(agent.workspace ?? "");
   return <article className={panel}>
-    <p className={hint}>{peer.name} · {agent.project} · {decide(agent.state)}</p>
+    <p className={hint}>{peer.name} · {agent.project} · {statusLabel(agent.state)}</p>
     <h2 className="font-semibold">{agent.name || agent.client}</h2>
     <p>{agent.task?.title || agent.question || agent.activity?.label}</p>
     {!allowed && <p>On {peer.name}, allow this phone to answer agents in Devices and sync.</p>}
@@ -123,7 +123,7 @@ export function Live({ waiting = false }: { waiting?: boolean }) {
 
 export function Needs() {
   const [open, setOpen] = useState("");
-  const { data, notice, reload } = useLocal<NeedsYouRow[]>("needs", {}, 12000);
+  const { data, notice, reload } = useLocal<NeedsYouRow[]>("needs", {}, "sync");
   if (open) return <Detail id={open} close={() => { setOpen(""); reload(); }} />;
   return <>
     <Live waiting />

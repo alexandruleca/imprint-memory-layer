@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { personHeaders } from "@/lib/api";
@@ -17,8 +17,15 @@ export function change(action: string, fields: object = {}) {
   return request("change/" + action, JSON.stringify(fields));
 }
 
+// Only status and live reports have timers. Refresh the visible list after
+// a completed exchange, leaving any editor and its original revision intact.
+export const LastExchange = createContext("");
+
 /** Polls never overlap and a late response from a previous view is ignored. */
-export function useLocal<T>(view: string, fields: object = {}, every = 0) {
+export function useLocal<T>(view: string, fields: object = {}, refresh: number | "sync" = 0) {
+  const last = useContext(LastExchange);
+  const exchange = refresh === "sync" ? last : "";
+  const every = refresh === "sync" ? 0 : refresh;
   const body = JSON.stringify(fields);
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ body: string; data?: T; error?: string }>();
@@ -35,7 +42,7 @@ export function useLocal<T>(view: string, fields: object = {}, every = 0) {
     }
     void read();
     return () => { closed = true; clearTimeout(timer); };
-  }, [body, view, every, revision]);
+  }, [body, view, every, revision, exchange]);
   const reload = () => setRevision(n => n + 1);
   const data = result?.body === body ? result.data : undefined;
   const notice = result?.error

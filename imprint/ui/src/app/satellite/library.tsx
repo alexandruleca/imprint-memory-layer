@@ -32,7 +32,7 @@ export function Notes() {
   const [id, setId] = useState("");
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
-  const { data, notice, reload } = useLocal<{ notes: NoteRow[]; total: number }>("notes", { offset, query }, 15000);
+  const { data, notice, reload } = useLocal<{ notes: NoteRow[]; total: number }>("notes", { offset, query }, "sync");
   const close = () => { setId(""); reload(); };
   if (id === "new") return <><Back close={close} /><NoteFields close={close} /></>;
   if (id) return <NoteEditor id={id} close={close} />;
@@ -83,7 +83,7 @@ function Viewer({ id, close }: Editor) {
 
 export function Artifacts() {
   const [id, setId] = useState("");
-  const { data, notice } = useLocal<Artifact[]>("artifacts", {}, 20000);
+  const { data, notice } = useLocal<Artifact[]>("artifacts", {}, "sync");
   if (id) return <Viewer id={id} close={() => setId("")} />;
   return <>
     {notice}
@@ -93,7 +93,7 @@ export function Artifacts() {
 }
 
 export function Core() {
-  const { data, notice, reload } = useLocal<CoreMemory[]>("core", {}, 20000);
+  const { data, notice, reload } = useLocal<CoreMemory[]>("core", {}, "sync");
   const [item, setItem] = useState<CoreMemory | "new">();
   const close = () => { setItem(undefined); reload(); };
   if (item) {
@@ -132,7 +132,7 @@ function Instructions({ id, close }: Editor) {
 }
 
 export function Skills() {
-  const { data, notice, reload } = useLocal<SkillItem[]>("skills", {}, 20000);
+  const { data, notice, reload } = useLocal<SkillItem[]>("skills", {}, "sync");
   const [id, setId] = useState("");
   const close = () => { setId(""); reload(); };
   if (id === "new") return <>

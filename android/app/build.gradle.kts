@@ -1,19 +1,35 @@
+import com.github.gradle.node.npm.task.NpmTask
+
 // The Android app: a Kotlin shell around Istaryo's own Python sync core,
 // embedded with Chaquopy (decision 2 of Feature T-qyb18, settled by the
 // spike T-cx0ya; see docs/evidence/2026-12-19-android-spike.md).
 plugins {
     id("com.android.application")
     id("com.chaquo.python")
+    id("com.github.node-gradle.node") version "7.1.0"
 }
 
-// Include Python and the built-in skills, never the dashboard's Node modules.
+// A clean APK checkout has no dashboard export. The release container
+// needs no global Node installation, and no signing credentials enter npm.
 val repoRoot = rootDir.parentFile
-val istaryoPython = tasks.register<Sync>("syncIstaryoPython") {
-    from(repoRoot.resolve("imprint")) {
-        include("**/*.py", "builtin_skills/**/*.md")
-        exclude("ui/**", "**/__pycache__/**")
-    }
-    into(layout.buildDirectory.dir("generated/istaryo-python/imprint"))
+val ui = repoRoot.resolve("imprint/ui")
+node {
+    version.set("22.23.5")
+    download.set(true)
+    distBaseUrl.set(null as String?) // The distribution repository lives in settings.gradle.kts.
+    nodeProjectDir.set(ui)
+    npmInstallCommand.set("ci")
+}
+
+val exportDashboard = tasks.register<NpmTask>("exportDashboard") {
+    dependsOn("npmInstall")
+    args.set(listOf("run", "build"))
+    environment.putAll(mapOf("NEXT_TELEMETRY_DISABLED" to "1", "CIRCLE_NODE_TOTAL" to "3"))
+    inputs.files(fileTree(ui) {
+        include("src/**", "public/**", "*.json", "*.ts", "*.mjs")
+        exclude("next-env.d.ts")
+    })
+    outputs.dir(ui.resolve("out"))
 }
 
 // Expose only the phone route and its immutable bundles. Declare the output
@@ -37,7 +53,8 @@ abstract class DashboardAssetsTask : DefaultTask() {
 
 androidComponents.onVariants { variant ->
     val dashboard = tasks.register<DashboardAssetsTask>("syncDashboardFor${variant.name.replaceFirstChar { it.uppercase() }}") {
-        export.set(repoRoot.resolve("imprint/ui/out"))
+        dependsOn(exportDashboard)
+        export.set(ui.resolve("out"))
     }
     variant.sources.assets?.addGeneratedSourceDirectory(dashboard, DashboardAssetsTask::output)
 }
@@ -49,6 +66,27 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
+// Include Python and the built-in skills, never the dashboard's Node modules.
+val istaryoPython = tasks.register<Sync>("syncIstaryoPython") {
+    from(repoRoot.resolve("imprint")) {
+        include("**/*.py", "builtin_skills/**/*.md")
+        exclude("ui/**", "**/__pycache__/**")
+    }
+    into(layout.buildDirectory.dir("generated/istaryo-python/imprint"))
+}
+
+// A release's version, which the release job passes; scripts/android_release.py
+// computes the code (docs/building.md#android-app). A local build without them
+// is 0.0.0-local with code 1, below every release.
+val releaseVersionName = findProperty("istaryoVersionName") as String?
+val releaseVersionCode = (findProperty("istaryoVersionCode") as String?)?.let {
+    it.toIntOrNull()?.takeIf { code -> code in 1..2_100_000_000 }
+        ?: throw GradleException("istaryoVersionCode must be a whole number from 1 to 2100000000, not '$it'")
+}
+if ((releaseVersionName == null) != (releaseVersionCode == null)) {
+    throw GradleException("Pass istaryoVersionName and istaryoVersionCode together")
+}
+
 android {
     namespace = "com.istaryo.satellite"
     compileSdk = 36
@@ -57,8 +95,8 @@ android {
         applicationId = "com.istaryo.satellite"
         minSdk = 30  // BiometricPrompt with BIOMETRIC_STRONG or DEVICE_CREDENTIAL
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1-dev"
+        versionCode = releaseVersionCode ?: 1
+        versionName = releaseVersionName ?: "0.0.0-local"
     }
 
     // One APK per ABI: x86_64 runs on the emulator, arm64-v8a is the target.
@@ -78,6 +116,10 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // The release job builds it unsigned and signs it with apksigner outside
+            // Gradle, so the release key never reaches the build (ADR 0514). A local
+            // release build keeps the debug key, so it installs on a test phone.
+            signingConfig = if (findProperty("istaryoUnsignedRelease") == "true") null else signingConfigs.getByName("debug")
         }
     }
 

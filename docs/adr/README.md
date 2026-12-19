@@ -470,6 +470,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0199](0199-topics-form-a-map-of-their-own.md) **Topics form a map of their own.** `lens=topics` draws the root as topics alone, linked by normalized co-occurrence and grouped by label propagation around hub topics, with projects as an overlay; hiding Projects in the dashboard switches to it, and a topic scope links its related topics.
 - [ADR 0158](0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md) **Reminders, timers and scheduled jobs fire from the API process.** Entries live in device-local `data/schedule.sqlite3`; a scheduler thread in the dashboard API fires each occurrence once across restarts (missed ones once, late), submits allow-listed queue jobs or runs a question as a chat reply; the dashboard shows each firing as a toast and desktop notification until done or snoozed; chat and voice set them through `personal` tools. Amended by [ADR 0161](0161-chat-keeps-its-instructions-a-reusable-prompt-prefix.md) (the time follows the question) and [ADR 0443](0443-echo-may-take-a-new-note-by-voice-and-nothing-more.md) (voice may take a new Note).
 - [ADR 0159](0159-a-reply-can-ask-the-user-and-wait-for-the-answer.md) **A reply can ask the user and wait for the answer.** Chat and Echo offer an `ask_user` tool; the reply pauses on a question that is one of its events in the API, waits outside its research time for an answer from any window (`POST /api/chat/sessions/{sid}/answer`), a tapped choice or the next thing said, stores the exchange as an `ask_user` tool call, and goes on with the model's stated assumption after 30 minutes.
+- [ADR 0514](0514-android-hosts-the-satellite-dashboard-only-while-unlocked.md) **Android hosts the satellite dashboard only while unlocked.** An authenticated Activity owns the loopback dashboard and confirms each agent action while background sync can use the Keystore-wrapped pair secret.
 
 ### Voice and Echo
 
@@ -1102,6 +1103,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0511](0511-a-paired-device-transcribes-the-recordings-a-satellite-makes.md) | 2026-12-19 | Proposed | A paired device transcribes the recordings a satellite makes |
 | [0512](0512-reminders-sync-between-paired-devices.md) | 2026-12-19 | Proposed | Reminders sync between paired devices |
 | [0513](0513-the-android-app-ships-as-a-signed-apk-in-each-github-release.md) | 2026-12-19 | Proposed | The Android app ships as a signed APK in each GitHub release |
+| [0514](0514-android-hosts-the-satellite-dashboard-only-while-unlocked.md) | 2026-12-19 | Accepted | Android hosts the satellite dashboard only while unlocked |
 
 ## How to write and maintain ADRs
 

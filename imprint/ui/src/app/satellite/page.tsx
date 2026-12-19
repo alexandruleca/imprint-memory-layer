@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
 import { Board, Live, Needs } from "./work";
 import { Artifacts, Core, Notes, Skills } from "./library";
-import { change, hint, panel, Row, Save, useLocal } from "./local";
+import { change, hint, LastExchange, panel, Row, Save, useLocal } from "./local";
 
 type Pair = { name: string; workspace: string; last: number | null; error: string; active: boolean };
 type Pairing = { stage?: string; session?: string; name?: string; fingerprint?: string; error?: string };
@@ -82,14 +82,16 @@ export default function Satellite() {
         {notice}
         {data && <PairProgress pairing={data.pairing} refresh={reload} />}
         {page === "Devices" && data && <Connect pairs={pairs} refresh={reload} />}
-        {page === "Board" && <Board />}
-        {page === "Needs you" && <Needs />}
-        {page === "Live" && <Live />}
-        {page === "Notes" && <Notes />}
-        {page === "More" && library.map(name => <Row key={name} title={name} open={() => select(name)} />)}
-        {page === "Artifacts" && <Artifacts />}
-        {page === "Core memories" && <Core />}
-        {page === "Skills and personas" && <Skills />}
+        <LastExchange.Provider value={pairs.map(pair => pair.last).join(",")}>
+          {page === "Board" && <Board />}
+          {page === "Needs you" && <Needs />}
+          {page === "Live" && <Live />}
+          {page === "Notes" && <Notes />}
+          {page === "More" && library.map(name => <Row key={name} title={name} open={() => select(name)} />)}
+          {page === "Artifacts" && <Artifacts />}
+          {page === "Core memories" && <Core />}
+          {page === "Skills and personas" && <Skills />}
+        </LastExchange.Provider>
       </div>
     </div>
     <nav aria-label="Satellite" className="grid grid-cols-5 border-t bg-card py-1">

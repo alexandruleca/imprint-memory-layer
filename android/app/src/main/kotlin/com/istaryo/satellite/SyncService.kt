@@ -46,6 +46,9 @@ internal object Satellite {
 }
 
 class SyncService : Service() {
+    // Both lifecycle operations run on Satellite.executor.
+    private var active: PyObject? = null
+
     override fun onBind(intent: Intent?) = null
 
     override fun onCreate() {
@@ -59,7 +62,9 @@ class SyncService : Service() {
             .build())
         Satellite.executor.execute {
             try {
-                Satellite.python(this).callAttr("foreground", true)
+                val module = Satellite.python(this)
+                module.callAttr("foreground", true)
+                active = module
             } catch (error: Exception) {
                 Log.e("Istaryo", "Sync could not start (${error.javaClass.simpleName})")
                 stopSelf()
@@ -74,7 +79,7 @@ class SyncService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
 
     override fun onDestroy() {
-        Satellite.executor.execute { Satellite.python(this).callAttr("foreground", false) }
+        Satellite.executor.execute { active?.callAttr("foreground", false) }
         super.onDestroy()
     }
 }

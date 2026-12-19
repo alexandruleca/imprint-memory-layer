@@ -1,16 +1,20 @@
 # Istaryo for Android
 
-The Android app of Feature T-qyb18: a satellite device that pairs through device sync like a laptop and keeps only the small datasets.
+Istaryo for Android is a satellite that keeps the Board, Notes, Artifacts, core memories, skills and personas on the phone for use offline.
 It began as the spike T-cx0ya, whose measurements and recommendation are in [the spike's report](../docs/evidence/2026-12-19-android-spike.md).
 
 The app is a Kotlin shell around Istaryo's own Python sync core, embedded with [Chaquopy](https://chaquo.com/chaquopy/) 17.2 and Python 3.13.
-Gradle copies the repository's `imprint/` package (Python files only, without `imprint/ui`) into the app, so the phone runs the same `sync_ws`, `sync_pairs` and `sync_delta` code as a laptop.
+Gradle copies the Python files and built-in skills from `imprint/`, so the phone runs the same `sync_ws`, `sync_pairs` and `sync_delta` code as a laptop.
+It downloads Node, installs the dashboard dependencies from the lock file and builds the static export.
+Only the satellite page and static bundles go into the APK.
 `app/src/main/python/istaryo_satellite.py` is the bridge Kotlin calls.
 
 ## Build
 
-You need JDK 17, the Android SDK (platform 36) and a `python3.13` on `PATH`: Chaquopy installs the Python requirements and compiles the bytecode with a build Python of the app's minor version.
-Pass `-PbuildPython=/path/to/python3.13` when it is elsewhere; `uv python install 3.13` provides one.
+You need JDK 17, the Android SDK (platform 36) and a `python3.13` on `PATH`.
+Chaquopy installs the Python requirements and compiles the bytecode with a build Python of the app's minor version.
+Pass `-PbuildPython=/path/to/python3.13` when it is elsewhere.
+`uv python install 3.13` provides one.
 
 ```bash
 cd android
@@ -22,22 +26,40 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 Each ABI is a product flavor with its own APK under `app/build/outputs/apk/<abi>/<type>/`.
 Native libraries are stored uncompressed and 16 KB aligned.
 
-## Pair with a laptop (spike)
+## Pair with a laptop
 
-The laptop runs this branch's code, which learns from the paired handshake that the phone is a satellite ([ADR 0508](../docs/adr/0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
-The spike measured the app against its own throwaway switch; a run against that handshake is still open.
-Only a debug build takes the `adb` extras below: the Activity is exported, so a release build ignores them.
+Use an Android 11 or newer device with a screen lock and a laptop running a [satellite-capable build](../docs/sync.md#automatic-sync-between-paired-devices).
+Use a fresh install for testing if you previously ran the development spike, which stored unprotected test pairings.
 
-```bash
-# Laptop: a relay and a pairing offer
-istaryo relay --port 8430
-istaryo sync serve --workspace default --remember --relay ws://127.0.0.1:8430
-# Emulator: 10.0.2.2 is the host's loopback
-adb shell am start -n com.istaryo.satellite/.MainActivity --es code ws://10.0.2.2:8430/<room>-<pin>
-# Laptop: keep the paired worker running
-istaryo sync watch
-# Phone: make a Task; the laptop's Board shows it after the next exchange
-adb shell am start -n com.istaryo.satellite/.MainActivity --es task "A Task made on the phone"
-```
+1. On the laptop, open **Devices and sync** and choose the workspace to serve.
+   Choose **Two-way**, enable automatic sync and start serving.
+   Keep the code private.
+2. Unlock Istaryo with a strong biometric or your screen lock.
+   In **Devices**, tap **Scan QR code** and allow camera access, or enter the share code manually.
+   The scanner returns to the lock screen.
+3. Check each device before approving the other one.
+   The phone asks before sharing its local data.
+   All laptops paired here share the phone's single local workspace, including changes made before pairing.
+   Only pair workspaces you intend to combine.
+4. Keep both apps open through the first exchange.
+   Use the device name to check the last sync and the refresh button to request another.
+   A new Task, comment or Note saved without a connection stays on the phone and syncs when both devices reconnect.
+5. For agent actions, allow the phone to answer agents on the laptop in **Devices and sync**.
+   Open **Live** for agents or **Needs you** for pending prompts and Board requests.
+   Each answer, message and request to stop a Dispatched run needs a fresh biometric or screen-lock confirmation.
+   These actions need a live connection.
 
-The app logs every step as an `ISTARYO <unix time> <event> <json>` line under the `python.stdout` tag: `adb logcat -s python.stdout:*`.
+**More** holds Artifacts, core memories, skills and personas, and Devices.
+Artifact previews show static files and accept comments on the version being read.
+Scripts in an HTML preview do not run.
+Skills and personas sync as registry entries and are never installed into client folders on the phone.
+
+## Check the app
+
+Run `./gradlew testArm64DebugUnitTest lintArm64Debug` here and `python scripts/run-tests.py -j 2 test_android_satellite test_satellite_sync` from the repository root.
+Run `npm run test:e2e -- --workers=2 tests/satellite.spec.ts tests/sync.spec.ts` in `imprint/ui` after the dashboard build with Playwright Chromium installed.
+On a test device, background and reopen the app, cancel an agent answer, verify it is still pending on the laptop, then retry and confirm.
+Check a change from each side with the relay disconnected and reconnected.
+The foreground service stops when the app leaves the screen.
+Android schedules periodic sync with a network constraint and a minimum interval of 15 minutes, so delivery while closed can take longer.
+See [the Android host decision](../docs/adr/0514-android-hosts-the-satellite-dashboard-only-while-unlocked.md) for what the lock protects.
