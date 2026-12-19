@@ -191,6 +191,7 @@ The connections themselves are in `connections.json` in the data directory, with
 | `audio.enabled` | `true` | Include audio files in ingestion/refresh; the selected model downloads only on first uncached use |
 | `audio.model` | `large-v3` | Local CPU transcription with `large-v3` (~2.88 GiB), `large-v3-turbo` (~1.51 GiB), `small` (~464 MiB) or [`whisper-turbo-ro-en` for Romanian and English](audio-ingestion.md#models-and-languages) (~787 MiB, gated trial). |
 | `audio.diarize` | `true` | Tell voices apart in meeting recordings: who said what within the microphone and within the computer's audio. The two models (about 32 MB) download on the first transcription; adds about 0.07–0.11× each channel's duration ([ADR 0180](adr/0180-a-recordings-transcript-tells-voices-apart-within-each-channel.md)) |
+| `recordings.transcribe_here` | `true` | Transcribe this device's own meeting recordings. Off, stopping a recording queues nothing here and names a paired device that will transcribe it; both devices need `sync.recordings` on, and off takes effect only while it is. A satellite treats an unset value as off. Env `IMPRINT_RECORDINGS_TRANSCRIBE_HERE` ([ADR 0509](adr/0509-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)) |
 | `audio.language` | `auto` | Detect each window's language, or pin `ro` / `en`; output is transcribed, not translated |
 | `audio.max_file_size_mb` | `1024` | Positive per-audio-file size limit in MiB, independent of document limits |
 | `audio.max_duration_minutes` | `120` | Positive decoded-audio duration limit in minutes |

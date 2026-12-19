@@ -588,6 +588,10 @@ SETTINGS: list[Setting] = [
                 until="Recordings and audio files wait for it.")),
     Setting("audio.diarize", "IMPRINT_AUDIO_DIARIZE", True, bool,
             "Tell voices apart in meeting recordings: who said what within the microphone and within the computer's audio (ADR 0180)"),
+    # A satellite leaves transcription to a paired device (ADR 0509); off
+    # takes effect only while sync.recordings is on (recordings.transcribe_here).
+    Setting("recordings.transcribe_here", "IMPRINT_RECORDINGS_TRANSCRIBE_HERE", True, bool,
+            "Transcribe this device's own meeting recordings; off, a paired device that syncs recordings transcribes them (needs sync.recordings on)"),
     Setting("audio.language", "IMPRINT_AUDIO_LANGUAGE", "auto", str, "Transcription language; Auto detects each audio window and preserves the spoken language",
             choices=(Choice("auto", "Auto"), Choice("ro", "Romanian"), Choice("en", "English"))),
     Setting("audio.max_file_size_mb", "IMPRINT_AUDIO_MAX_FILE_MB", 1024, int, "Maximum audio file size in MiB"),

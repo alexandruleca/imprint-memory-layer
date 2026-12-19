@@ -360,6 +360,12 @@ async def exchange(channel, pair, peer, *, provider):
     if pair.get('peer_tags') is not peer_tags:
         update(pair['id'], peer_tags=peer_tags)
         pair['peer_tags'] = peer_tags
+    # Whether the peer syncs recordings, so a device that leaves transcription
+    # to it can name it (ADR 0509).
+    peer_recordings = 'recordings' in pair['_extras']
+    if pair.get('peer_recordings') is not peer_recordings:
+        update(pair['id'], peer_recordings=peer_recordings)
+        pair['peer_recordings'] = peer_recordings
     # Both endpoints must make the SAME decision. One side may have failed to
     # store/acknowledge an earlier transfer even though the other checkpointed.
     changed = (local_digest != pair.get('local_digest') or remote_digest != pair.get('remote_digest')
