@@ -132,7 +132,7 @@ Run `gh workflow run arm64-nightly.yml -f tag=vX.Y.Z` to build one release now.
 
 Analysis reads every commit since the last stable tag with Git's NUL record delimiter. A later fix or documentation commit cannot hide an earlier feature/breaking change. `scripts/test-release-versioning.py` exercises the actual workflow script against disposable Git histories: precedence, a forced bump, the first release, dev prerelease numbering, the dev skip rules, and the branch policy that admits only `main` and `dev` to packaging.
 
-The reusable workflow builds the dashboard and platform shells, creates validated archives, builds native `.pkg`/`.exe` installers, provisions/exercises native runtimes, and only then publishes a release and `SHA256SUMS` covering all archives and installers, with GitHub-generated notes; dev builds are marked as prereleases. macOS app bundles travel between runners as tar archives to preserve symlinks. The website redeploys after every successful release. Container images are built only after a stable release from main. Native build failures leave no newly published release from this pipeline.
+The reusable workflow builds the dashboard and platform shells, creates validated archives, builds native `.pkg`/`.exe` installers, provisions/exercises native runtimes, builds and signs the [Android app](#android-app), and only then publishes a release and `SHA256SUMS` covering all archives, installers and the APK, with GitHub-generated notes; dev builds are marked as prereleases. macOS app bundles travel between runners as tar archives to preserve symlinks. The website redeploys after every successful release. Container images are built only after a stable release from main. Native build failures leave no newly published release from this pipeline.
 
 The same release workflow builds `imprint-chrome-extension.zip`, validates its
 contents and loads that exact ZIP after extraction in disposable Chromium. This
@@ -177,6 +177,87 @@ Browser tests still launch Chromium and fail if required runtime libraries are m
 The separate [nightly Trivy security scan](security-scanning.md) checks source, dependency locks, configuration and secrets daily at 01:23 UTC, publishes reports and fails on high/critical findings. It also has a manual trigger.
 
 Version injection uses `main.version`; override with `VERSION=vX.Y.Z`. Avoid committing local regenerated binary/static-export output as an incidental change.
+
+## Android app
+
+Every release carries `istaryo-android-arm64.apk`, the [Android app](../android/README.md) with the release's version ([ADR 0513](adr/0513-the-android-app-ships-as-a-signed-apk-in-each-github-release.md)).
+`build-release.yml` builds it in its `android` job, which calls the reusable workflow [`android-apk.yml`](../.github/workflows/android-apk.yml) on the self-hosted Linux runner.
+How the job signs, and why a release waits for the APK, is [ADR 0514](adr/0514-only-a-publishing-run-signs-the-apk-with-the-release-key-outside-gradle.md).
+
+### The job
+
+1. It runs `tests/test_android_release.py` and the sync core's satellite tests (`test_satellite`, `test_satellite_sync`), the code the app bundles.
+2. `scripts/android_release.py version` turns the release's version into the APK's version name and code, and fails on a version it cannot encode.
+3. In the image `cimg/android:2026.12.1`, pinned by digest in the workflow (Ubuntu 24.04, OpenJDK 17, Android platform 36, build-tools 36.0.0), `scripts/android-build-apk.sh` builds from a checkout that keeps no token, without any secret.
+   uv 0.13.6, checked against `requirements/runtime-manifest.json`, installs the Python 3.13 that Chaquopy compiles with.
+   The Gradle 9.4.1 wrapper runs the app's JVM unit tests (`testArm64DebugUnitTest`; the app has none yet) and `assembleArm64Release` with `-PistaryoUnsignedRelease=true` and the version.
+   Gradle, its plugins and Chaquopy download what they need, so the runner needs network; nothing is cached between runs.
+4. A second container from the same image, without network, runs `scripts/android-sign-apk.sh`, and `scripts/android_release.py check` checks what it reports (below).
+5. A publishing run uploads the APK as the artifact `android-apk`, which `publish` requires.
+
+The runner drives the host's Docker, so both containers get the files through `docker cp`, as the voice-engine build does ([CI runners](ci-runners.md)).
+
+### Version code
+
+The version name is the release's version without its `v`.
+The version code is `((MAJOR × 1000 + MINOR) × 1000 + PATCH) × 100 + slot`, where the slot is N for the prerelease `vX.Y.Z-dev.N` and 99 for the stable `vX.Y.Z`.
+
+| Release | Version code |
+| --- | --- |
+| v0.81.0-dev.1 | 8100001 |
+| v0.81.0-dev.3 | 8100003 |
+| v0.81.0 | 8100099 |
+| v0.81.1-dev.1 | 8100101 |
+| v0.82.0-dev.1 | 8200001 |
+
+Every dev build of a version is below its stable release, so a phone on dev builds updates to the stable release, and the stable release updates to the next version's dev builds.
+The job refuses any other form of version, a dev number of 0 or above 98, a minor or patch number above 999, and a code above Google Play's 2,100,000,000 (from major version 21).
+A local build without the version properties is `0.0.0-local` with code 1.
+
+### Signing and checks
+
+The signing container aligns native libraries to 16 KB with `zipalign -P 16` and signs with `apksigner` with schemes v2 and v3, keeping that alignment.
+v1 (JAR signing) is off, because Android 7.0, the app's minimum, reads v2, and v4 is off so no `.idsig` file comes out.
+Passwords reach `apksigner` and `keytool` as `file:` arguments, never on a command line.
+`zipalign -c -P 16` then checks the alignment, and the container writes what `apksigner verify --verbose --print-certs` and `aapt2 dump badging` report.
+
+`scripts/android_release.py check` fails the job unless:
+
+- `apksigner` verified the APK with schemes v2 and v3 and lists exactly one signer;
+- that signer's certificate SHA-256 is the expected one: for a release, the fingerprint committed in [`android/release-signing-cert.sha256`](../android/release-signing-cert.sha256);
+- the package is `com.istaryo.satellite` with the release's version name and code;
+- the APK is at most 40 MiB; the spike's release APK was 25.3 MiB ([report](evidence/2026-12-19-android-spike.md)).
+
+### The release key
+
+Only a publishing run, `release.yml` calling `build-release.yml` with `publish`, passes the repository secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` to `android-apk.yml`.
+The keystore is PKCS12 with the alias `istaryo` and one password for the store and the key.
+The job writes the decoded keystore and the passwords to files in its temporary directory that only its user can read, copies them into the signing container, and removes them in a step that always runs.
+No secret is printed or committed; GitHub masks them in logs too.
+
+GitHub secrets cannot be read back, so the maintainer keeps a recoverable copy of the keystore and its password outside GitHub.
+An APK signed by any other key cannot update an installed app: losing every copy means no update can be signed for the phones that have it, and each must uninstall and reinstall, its data returning by sync.
+Changing the key is a key rotation: it needs `apksigner`'s v3 lineage and a new `release-signing-cert.sha256`, and so a new decision.
+
+A publishing run without all four secrets warns, signs nothing and uploads no APK.
+`publish` requires `istaryo-android-arm64.apk`, so it then fails and nothing is released: no release goes out without the release-signed APK.
+
+### Test builds
+
+Any run that does not publish is a test build.
+The signing container makes a throwaway key, the check expects that key's certificate, and the APK is uploaded as `istaryo-android-arm64-test.apk` in the artifact `android-apk-test`, which `publish` never downloads.
+A test build reads no signing secret and publishes nothing.
+Its key differs from the release's, so it cannot update a release installation or be updated by one.
+
+GitHub starts a workflow by hand only once the workflow is on the default branch.
+Once `android-apk.yml` is on `main`, run a test build from any branch:
+
+```bash
+gh workflow run android-apk.yml --ref <branch> -f version=v0.0.0-dev.1
+```
+
+The version must be `vX.Y.Z` or `vX.Y.Z-dev.N`.
+Until then, a **Build release artifacts** build-only run on `dev` or `main` (`gh workflow run build-release.yml --ref dev`) includes the same test build beside every platform; its version input defaults to `v0.0.0-dev.1`.
 
 ## Docker relay
 

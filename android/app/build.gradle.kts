@@ -17,6 +17,18 @@ val istaryoPython = tasks.register<Sync>("syncIstaryoPython") {
     into(layout.buildDirectory.dir("generated/istaryo-python/imprint"))
 }
 
+// A release's version, which the release job passes; scripts/android_release.py
+// computes the code (docs/building.md#android-app). A local build without them
+// is 0.0.0-local with code 1, below every release.
+val releaseVersionName = findProperty("istaryoVersionName") as String?
+val releaseVersionCode = (findProperty("istaryoVersionCode") as String?)?.let {
+    it.toIntOrNull()?.takeIf { code -> code in 1..2_100_000_000 }
+        ?: throw GradleException("istaryoVersionCode must be a whole number from 1 to 2100000000, not '$it'")
+}
+if ((releaseVersionName == null) != (releaseVersionCode == null)) {
+    throw GradleException("Pass istaryoVersionName and istaryoVersionCode together")
+}
+
 android {
     namespace = "com.istaryo.satellite"
     compileSdk = 36
@@ -25,8 +37,8 @@ android {
         applicationId = "com.istaryo.satellite"
         minSdk = 24  // Chaquopy's floor
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1-spike"
+        versionCode = releaseVersionCode ?: 1
+        versionName = releaseVersionName ?: "0.0.0-local"
     }
 
     // One APK per ABI: x86_64 runs on the emulator, arm64-v8a is the target.
@@ -46,8 +58,10 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // The spike installs its release build with the debug key; Android 09 adds real signing.
-            signingConfig = signingConfigs.getByName("debug")
+            // The release job builds it unsigned and signs it with apksigner outside
+            // Gradle, so the release key never reaches the build (ADR 0514). A local
+            // release build keeps the debug key, so it installs on a test phone.
+            signingConfig = if (findProperty("istaryoUnsignedRelease") == "true") null else signingConfigs.getByName("debug")
         }
     }
 
