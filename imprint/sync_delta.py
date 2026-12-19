@@ -44,6 +44,19 @@ EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings',
 REGISTRY_CHUNK_BYTES = 4 * 1024 * 1024
 
 
+# SPIKE (T-cx0ya, throwaway): a satellite device (the Android spike) keeps no
+# vector store, knowledge graph or source snapshots. It lists and takes none
+# of them, offers only the small extras, and says so in its handshake, so the
+# laptop it pairs with leaves memories, facts and sources out of what it sends.
+SATELLITE_KEEPS = ('core', 'registry', 'tasks', 'artifacts', 'notes')
+SATELLITE_SKIPS = ('memories', 'facts', 'sources', 'backlog')
+
+
+def satellite() -> bool:
+    """Whether this device is a satellite (``IMPRINT_SATELLITE=1``)."""
+    return os.environ.get('IMPRINT_SATELLITE') == '1'
+
+
 def offered() -> int | None:
     """The version this device offers in the paired exchange."""
     return VERSION
@@ -65,6 +78,10 @@ def extras_offered() -> dict[str, bool]:
     update the end of a fact it already holds."""
     from . import person_notes_sync, recording_sync
     from .artifacts import sync as artifact_sync
+    if satellite():
+        return {**{dataset: dataset in SATELLITE_KEEPS for dataset in EXTRAS},
+                'artifacts': artifact_sync.enabled(), 'notes': person_notes_sync.enabled(),
+                'core_tiers': True, 'deletions': True, 'fact_ends': True, 'satellite': True}
     return {**{dataset: True for dataset in EXTRAS}, 'recordings': recording_sync.enabled(),
             'artifacts': artifact_sync.enabled(), 'notes': person_notes_sync.enabled(),
             'core_tiers': True, 'deletions': True, 'fact_ends': True}
@@ -75,6 +92,8 @@ def paired_datasets() -> frozenset:
     facts and the extras its own handshake offers (``extras_offered``), and
     no others, whatever the other device sends."""
     offered = extras_offered()
+    if satellite():
+        return frozenset(dataset for dataset in EXTRAS if offered.get(dataset))
     return frozenset(('memories', 'facts')) | {dataset for dataset in EXTRAS if offered.get(dataset)}
 
 
@@ -86,7 +105,7 @@ def extras_of(snapshot: dict) -> frozenset:
     offered = {dataset for dataset in EXTRAS if snapshot.get(dataset) is True}
     if snapshot.get('core_tiers') is not True:
         offered.discard('core')
-    offered.update(feature for feature in ('deletions', 'fact_ends') if snapshot.get(feature) is True)
+    offered.update(feature for feature in ('deletions', 'fact_ends', 'satellite') if snapshot.get(feature) is True)
     return frozenset(offered)
 MANIFEST_BYTES = 256 * 1024 * 1024
 
@@ -105,6 +124,8 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
     time, or a fact's end time (zero while open). Fields the importer never
     overwrites are left out, so records that differ only in those are not
     sent again and again. Reads no vectors."""
+    if satellite():
+        return _satellite_manifest(workspace)
     from . import source_snapshots
     from . import vectorstore as vs
 
@@ -137,6 +158,16 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
     return {'memories': memories, 'facts': facts, 'sources': sources, 'core': core_memories.manifest(),
             'placements': placement_sync.manifest(workspace), 'organize': organize.manifest(workspace),
             'backlog': backlog, 'registry': registry.manifest(), 'recordings': recording_sync.manifest(),
+            'tasks': tasks.sync_manifest(workspace), 'artifacts': artifact_sync.manifest(workspace),
+            'notes': person_notes_sync.manifest(workspace)}
+
+
+def _satellite_manifest(workspace: str) -> dict[str, dict[str, float]]:
+    """SPIKE (throwaway): what a satellite lists, without Qdrant or the graph."""
+    from . import core_memories, person_notes_sync, registry, tasks
+    from .artifacts import sync as artifact_sync
+    empty = {dataset: {} for dataset in DATASETS}
+    return {**empty, 'core': core_memories.manifest(), 'registry': registry.manifest(),
             'tasks': tasks.sync_manifest(workspace), 'artifacts': artifact_sync.manifest(workspace),
             'notes': person_notes_sync.manifest(workspace)}
 
@@ -443,6 +474,10 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
             keys = withhold(await asyncio.to_thread(wanted, local, remote), withheld)
             for dataset in EXTRAS:
                 if dataset not in extras:
+                    keys[dataset] = []
+            if 'satellite' in extras:
+                # SPIKE (throwaway): a satellite keeps none of these.
+                for dataset in SATELLITE_SKIPS:
                     keys[dataset] = []
             if keys.get('recordings'):
                 # From where each recording's audio goes, by what the other device holds.

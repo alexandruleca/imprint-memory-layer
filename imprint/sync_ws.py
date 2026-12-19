@@ -1455,6 +1455,13 @@ async def receive_session(
                     from .sync_pairs import request_pair
                     pair_id = await request_pair(channel, workspace, provider, plan, relay)
                     yield {'type': 'paired', 'pair_id': pair_id, **provider}
+                    from . import sync_delta
+                    if sync_delta.satellite():
+                        # SPIKE (throwaway): a satellite cannot take or send a
+                        # whole workspace of memories; the paired worker brings
+                        # the Board and Notes from here on.
+                        yield {"type": "done", "pull_stats": None, "push_stats": None}
+                        return
 
             pull_stats: dict | None = None
             push_stats: dict | None = None
