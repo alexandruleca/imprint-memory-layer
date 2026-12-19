@@ -395,6 +395,134 @@ class SatelliteExchangeTests(unittest.TestCase):
                          ['Made on the laptop', 'Made on the phone'])
 
 
+class SatellitePairingTests(unittest.TestCase):
+    """The Android app pairing through a real relay, in a fresh interpreter
+    that refuses Qdrant's client, numpy and llama.cpp, then its first paired
+    sync with this process as the desktop (ADR 0508)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.desktop, self.phone = Path(directory.name, 'desktop'), Path(directory.name, 'phone')
+        self.desktop.mkdir()
+        self.phone.mkdir()
+        # What a desktop with memories would list, were it to list them to the phone.
+        fact = json.dumps(['Istaryo', 'keeps', 'the laptop fact', 1.0])
+        whole = {**{dataset: {} for dataset in sync_delta.DATASETS}, 'memories': {'m1': 1.0}, 'facts': {fact: 0.0},
+                 'sources': {json.dumps(['istaryo', 'README.md']): 1.0}, 'backlog': {'m1': 0.0}}
+        for item in (patch.object(config, 'get_data_dir', return_value=self.desktop),
+                     patch.object(person_notes, '_unindex'),
+                     patch.object(sync_ws, 'get_device_identity',
+                                  return_value={'fingerprint': 'desktop1', 'hostname': 'laptop', 'user': 'alex', 'os': 'linux'}),
+                     patch.object(sync_delta, 'manifest',
+                                  side_effect=lambda workspace: {**whole, **sync_delta._small_manifest(workspace)}),
+                     patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
+            item.start()
+            self.addCleanup(item.stop)
+        os.environ.pop('IMPRINT_SYNC_SATELLITE', None)
+
+    def test_pairing_moves_no_workspace_and_the_first_paired_sync_brings_only_the_small_datasets(self):
+        from test_sync_live import Relay
+        from websockets.asyncio.server import serve
+        tasks.create(title='Made on the laptop', project='istaryo', workspace='default')
+
+        async def run():
+            relay = Relay()
+            async with serve(relay.handler, '127.0.0.1', 0) as server:
+                address = f'127.0.0.1:{server.sockets[0].getsockname()[1]}'
+                env = {**os.environ, 'IMPRINT_DATA_DIR': str(self.phone), 'PYTHONDONTWRITEBYTECODE': '1'}
+                events, room, phone = [], None, None
+                try:
+                    async with asyncio.timeout(120):
+                        async for event in sync_ws.serve_session('default', relay=sync_ws.Relay('ws', address),
+                                                                 remember=True):
+                            events.append(event)
+                            if event['type'] == 'room':
+                                room = event
+                            elif event.get('status') == 'waiting' and phone is None:
+                                phone = await asyncio.create_subprocess_exec(
+                                    sys.executable, '-I', str(ROOT / 'tests' / 'satellite_peer.py'), 'pair', address,
+                                    room['room_id'], room['pin'], str(ROOT), env=env,
+                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                            elif event['type'] == 'approval_required':
+                                sync_ws.submit_approval(room['session_id'], 'accept')
+                        line = await phone.stdout.readline()
+                        if line.strip() == b'PAIRED':  # the phone runs the first paired sync now, and so does this
+                            await sync_pairs._attempt(sync_pairs.pairs()[0])
+                        out, err = await phone.communicate()
+                finally:
+                    if phone is not None and phone.returncode is None:
+                        phone.kill()
+                        await phone.wait()
+                self.assertEqual((line.strip(), phone.returncode), (b'PAIRED', 0), err.decode('utf-8', 'replace')[-3000:])
+                return events, json.loads(out.decode('utf-8').strip().splitlines()[-1])
+
+        desktop, phone = asyncio.run(run())
+        self.assertEqual([event for event in desktop if event['type'] == 'error'], [])
+        self.assertIn('paired', phone['session'])
+        self.assertEqual(phone['session'][-1], 'done')
+        self.assertFalse({'pulling', 'pushing', 'storing'} & set(phone['session']), phone['session'])
+        self.assertEqual(phone['errors'], [])
+        self.assertEqual((phone['attempted'], phone['loaded']), ([], []))
+        # The first paired sync: the Board both ways, nothing of the memories, not even their keys.
+        self.assertEqual((phone['pairs'], phone['synced'], phone['last_error']), (1, True, ''))
+        self.assertEqual(phone['tasks'], ['Made on the laptop', 'Made on the phone'])
+        self.assertEqual(sorted(task['title'] for task in tasks.listing(workspace='default')),
+                         ['Made on the laptop', 'Made on the phone'])
+        self.assertTrue(phone['shown'])
+        for listed in phone['shown']:
+            for dataset in sync_delta.MEMORY_DATASETS:
+                self.assertEqual(listed[dataset], 0, dataset)
+        for dataset in sync_delta.MEMORY_DATASETS:
+            self.assertEqual(phone['held'][dataset], 0, dataset)
+        self.assertIs(sync_pairs.pairs()[0]['peer_satellite'], True)
+
+
+class ManifestFrameTests(unittest.TestCase):
+    """The manifest frame itself, which reaches the other device before any
+    record does (ADR 0508)."""
+    FACT = json.dumps(['Istaryo', 'keeps', 'the laptop fact', 1.0])
+
+    def shown(self, extras, provider):
+        """What the other device decodes from this device's manifest frame."""
+        local = {**{dataset: {} for dataset in sync_delta.DATASETS}, 'memories': {'m1': 1.0}, 'facts': {self.FACT: 0.0},
+                 'sources': {json.dumps(['istaryo', 'README.md']): 1.0}, 'backlog': {'m1': 0.0}, 'tasks': {'t1': 1.0}}
+        sent = []
+
+        class Stop(Exception):
+            pass
+
+        class Channel:
+            async def send(self, frame):
+                sent.append(frame)
+                raise Stop()  # nothing after the manifest matters here
+
+            async def recv(self, timeout=None):
+                return {'kind': 'manifest', 'data': sync_delta.encode({dataset: {} for dataset in sync_delta.DATASETS})}
+
+        async def run():
+            async for _ in sync_delta.reconcile(Channel(), 'default', local, provider=provider, provider_sends=True,
+                                                consumer_sends=True, cancel=asyncio.Event(), result={},
+                                                extras=extras, pair='pair-1'):
+                pass
+        with self.assertRaises(Stop):
+            asyncio.run(run())
+        return sync_delta.decode(sent[0]['data'])
+
+    def test_a_satellite_is_shown_no_key_of_the_memories_in_either_role_and_a_desktop_is(self):
+        satellite = sync_delta.extras_of(SATELLITE)
+        desktop = sync_delta.extras_of({**OLDER, 'satellites': True})
+        for provider in (True, False):
+            with self.subTest(provider=provider):
+                to_desktop = self.shown(desktop, provider)
+                self.assertIn(self.FACT, to_desktop['facts'])
+                self.assertIn('m1', to_desktop['memories'])
+                to_phone = self.shown(satellite, provider)
+                self.assertEqual({dataset: to_phone[dataset] for dataset in sync_delta.MEMORY_DATASETS},
+                                 {dataset: {} for dataset in sync_delta.MEMORY_DATASETS})
+                self.assertEqual(to_phone['tasks'], {'t1': 1.0})
+
+
 class End:
     """One end of the paired channel, as JSON lines over a socket."""
 
