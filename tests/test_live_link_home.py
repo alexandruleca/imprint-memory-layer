@@ -1,4 +1,4 @@
-"""A satellite and its home device over the loopback relay (ADR 0507)."""
+"""A satellite and its home device over the loopback relay (ADR 0509)."""
 import asyncio
 import base64
 import contextlib

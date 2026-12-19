@@ -20,7 +20,7 @@ from . import config, private_store
 
 
 # The phone supplies this from its own registration at startup and on
-# rotation. It belongs only in the authenticated paired exchange (ADR 0508).
+# rotation. It belongs only in the authenticated paired exchange (ADR 0510).
 _local_push = None
 
 
@@ -314,7 +314,7 @@ async def exchange(channel, pair, peer, *, provider):
     from . import satellite
     if satellite.enabled():
         # Said before anything else, so the other device never takes it for
-        # a laptop to wait for, even when this handshake ends early (ADR 0506).
+        # a laptop to wait for, even when this handshake ends early (ADR 0508).
         local['satellite'] = True
     if provider:
         await channel.send(local)
@@ -397,14 +397,14 @@ async def exchange(channel, pair, peer, *, provider):
     if pair.get('peer_tags') is not peer_tags:
         update(pair['id'], peer_tags=peer_tags)
         pair['peer_tags'] = peer_tags
-    # A satellite (ADR 0506): said again in the capabilities, for the
+    # A satellite (ADR 0508): said again in the capabilities, for the
     # Dispatcher, which neither waits for one nor sends it claims.
     peer_satellite = peer_satellite or 'satellite' in pair['_extras']
     if pair.get('peer_satellite') is not peer_satellite:
         update(pair['id'], peer_satellite=peer_satellite)
         pair['peer_satellite'] = peer_satellite
     # Whether the peer syncs recordings, so a device that leaves transcription
-    # to it can name it (ADR 0509).
+    # to it can name it (ADR 0511).
     peer_recordings = 'recordings' in pair['_extras']
     if pair.get('peer_recordings') is not peer_recordings:
         update(pair['id'], peer_recordings=peer_recordings)

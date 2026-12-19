@@ -1,11 +1,11 @@
 ---
-title: ADR 0510 — Reminders sync between paired devices
+title: ADR 0512 — Reminders sync between paired devices
 description: Reminders, timers and scheduled entries become a dataset paired devices exchange like core memories; an alert marked done on one device is done on all, reminders and timers alert on every device, and jobs and questions fire only on the device that made them.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0158](0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md) (reminders, device-local today; accepting this record amends it), [ADR 0384](0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) (times a paired device sends), [ADR 0506](0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [ADR 0508](0508-a-phone-is-woken-by-encrypted-web-push-through-a-stateless-gateway-on-the-relay.md) (push), [dashboard](../dashboard.md)
+- Related: [ADR 0158](0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md) (reminders, device-local today; accepting this record amends it), [ADR 0384](0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) (times a paired device sends), [ADR 0508](0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) (the satellite), [ADR 0510](0510-a-phone-is-woken-by-encrypted-web-push-through-a-stateless-gateway-on-the-relay.md) (push), [dashboard](../dashboard.md)
 
 ## Context
 
@@ -34,7 +34,7 @@ A snooze changes the alert's next time on every device.
 
 - A `reminder` or `timer` alerts on every device that holds it: a notification on the phone, and the dashboard's toast and desktop notification on a laptop.
 - A `job` fires only on the device that created it, because its queue command acts on that device's data. The other devices show it as belonging to that device.
-- A `prompt` is answered once, by the device that created it. On a satellite, that device asks its home device's chat ([ADR 0507](0507-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)). The other devices show the alert and say where the answer is, because chats do not sync.
+- A `prompt` is answered once, by the device that created it. On a satellite, that device asks its home device's chat ([ADR 0509](0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)). The other devices show the alert and say where the answer is, because chats do not sync.
 
 The phone schedules alerts with exact alarms, which work offline and need no push.
 The APK is installed directly, so it is not subject to Google Play's limits on exact alarms.

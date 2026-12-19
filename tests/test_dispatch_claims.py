@@ -106,7 +106,7 @@ class BeforeStartingTests(DispatchCase):
         self.assertEqual(run['outcome'], 'review')
 
     def test_an_offline_satellite_is_not_waited_for_held_on_or_sent_the_claim(self):
-        # A phone seen a minute ago whose last exchange failed (ADR 0506).
+        # A phone seen a minute ago whose last exchange failed (ADR 0508).
         pair = _pair(seen=60)
         sync_pairs.update(pair['id'], peer_satellite=True, last_error="The other device hasn't answered")
         with patch.object(sync_pairs, 'request_exchange', side_effect=AssertionError('an exchange was asked')), \

@@ -38,7 +38,7 @@ def peers(workspace: str, now: float | None = None) -> list[dict]:
     """The paired devices that sync ``workspace`` and are there to wait for:
     linked with this one now, or seen recently enough by a sync or the link.
     A satellite runs no agents and cannot hold a competing claim, so it is
-    never waited for, held on or sent a claim (ADR 0506)."""
+    never waited for, held on or sent a claim (ADR 0508)."""
     from .. import live_link, satellite, sync_pairs
     now = time.time() if now is None else now
 

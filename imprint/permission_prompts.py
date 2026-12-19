@@ -1244,7 +1244,7 @@ def hold(data_dir, record: dict) -> Path:
 
 def _notify(path: Path, record: dict) -> None:
     """Tell the paired phones when the prompt still waits a little later
-    (ADR 0508). Cursor's ten-second offers are not announced: their record
+    (ADR 0510). Cursor's ten-second offers are not announced: their record
     is gone before a phone could answer."""
     try:
         from .tasks import push

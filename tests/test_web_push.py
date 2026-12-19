@@ -1,4 +1,4 @@
-"""Encrypted Board notifications through a paired phone (ADR 0508)."""
+"""Encrypted Board notifications through a paired phone (ADR 0510)."""
 import asyncio
 import base64
 import hashlib
@@ -325,7 +325,7 @@ class BoardTests(PushCase):
 
 
 class AgentTests(PushCase):
-    """An agent on this device waits for the person's answer (ADR 0508)."""
+    """An agent on this device waits for the person's answer (ADR 0510)."""
 
     def setUp(self):
         super().setUp()
