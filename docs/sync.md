@@ -183,6 +183,7 @@ A core memory without an origin, or that names `user` without that stamp, is kep
 
 Recordings stay on the device that made them unless **Settings → Device sync → Sync recordings** (`sync.recordings`, off by default) is on at both ends ([ADR 0177](adr/0177-recordings-travel-between-devices-that-both-turned-it-on.md)). Then each finished recording, its audio, details, transcript and speakers' names, reaches the other device by itself, end-to-end encrypted like the rest of sync; the transcript's memories sync either way, as memories. The audio goes in 1 MiB pieces, each stored and acknowledged before the next, into a partial file that becomes the recording only once its size and SHA-256 match, so an interrupted transfer resumes where it stopped, and audio the other device already holds is not sent again. Deleting a recording, or only its audio, on one device does the same on the other. A recording larger than `audio.max_file_size_mb` is not received. Audio from a release that did not yet give it its length and seek index is given them on arrival, and that newer version goes back to the sender ([ADR 0184](adr/0184-a-recordings-audio-states-its-length-and-can-be-sought.md)); audio that cannot replace the copy held, as when Windows has it open, is sent again by the next sync. The relay forwards ciphertext and keeps nothing, but sees how much passes and when, so it can tell roughly how long a recording is.
 A device with `recordings.transcribe_here` off leaves transcription to a named paired device: the untranscribed recording travels, that device transcribes it when it arrives, and the newer version comes back ([ADR 0512](adr/0512-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)).
+A satellite, such as the Android app, turns recordings sync on for itself and is sent back only the recordings it made, with their transcripts, never the laptop's own meetings ([ADR 0517](adr/0517-a-satellite-is-sent-only-the-recordings-it-holds.md)).
 
 ### Skills and personas
 
@@ -209,6 +210,7 @@ Marking it done on any device marks it done everywhere, and a later snooze from 
 A snooze changes the alert's next time on every device.
 A device sends them only to a peer whose handshake offers them; a release before that is sent none and is not broken by them.
 A reminder or timer alerts on every device that holds it.
+The Android app rings it with an exact alarm and a notification with Done and Snooze, and done or snoozed there travels at the next exchange ([ADR 0519](adr/0519-the-android-app-rings-synced-reminders-with-one-exact-alarm.md)).
 A job fires only on the device that created it, and a prompt is answered once, by that device.
 The change stamps a paired device sends are held to a day past this device's clock ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
 An entry's due time is kept as sent.

@@ -1,7 +1,8 @@
 """Chaquopy entry points. Only the unlocked Activity opens a dashboard.
 
 The foreground service and periodic worker share one sync owner. Neither
-needs a WebView, a dashboard credential or an agent-action endpoint.
+needs a WebView, a dashboard credential or an agent-action endpoint. The
+recorder service and the alarm receivers call in here too (ADRs 0518, 0519).
 """
 from __future__ import annotations
 
@@ -13,12 +14,22 @@ import threading
 import time
 
 
-def setup(files_dir, keys):
-    # Set these before importing even the config module.
+def setup(files_dir, keys, host=None, zone=''):
+    # Set these before importing even the config module. The phone cannot
+    # transcribe: its recordings travel to a paired device that does (ADR 0512).
     os.environ.update(IMPRINT_DATA_DIR=os.path.join(files_dir, 'istaryo'),
-                      IMPRINT_SYNC_SATELLITE='1', USER='android', HOME=files_dir)
+                      IMPRINT_SYNC_SATELLITE='1', IMPRINT_SYNC_RECORDINGS='1', USER='android', HOME=files_dir)
+    if zone:
+        # Reminders are described, and repeat, in the phone's own time zone.
+        os.environ['TZ'] = str(zone)
+        if hasattr(time, 'tzset'):
+            time.tzset()
     from imprint import sync_pairs
     sync_pairs.set_secret_store(keys)
+    if host is not None:
+        from imprint import schedule
+        schedule.attach(_Alarms(host))
+    finish_orphans()
 
 
 class Sync:
@@ -72,19 +83,155 @@ def foreground(active):
         _sync.release('service')
 
 
-def periodic():
-    """Give the laptop time to join its room, even if it just checked."""
+def periodic(seconds=120):
+    """Give the laptop time to join its room, even if it just checked.
+    Whether every active pair finished an exchange that began after the
+    call: the worker that sends a stopped recording or a reminder marked
+    done tries again later when one did not, say while the network was down."""
     from imprint import sync_pairs
+    owner = object()  # A retry may start while an earlier run still waits.
     try:
-        start = _sync.acquire('periodic')
-        until = time.monotonic() + 120
+        start = _sync.acquire(owner)
+        until = time.monotonic() + float(seconds)
         while time.monotonic() < until:
             if all((pair.get('last_exchange_began') or 0) >= start
                    for pair in sync_pairs.pairs() if pair['enabled'] and pair['state'] == 'active'):
-                return
+                return True
             time.sleep(2)
+        return False
     finally:
-        _sync.release('periodic')
+        _sync.release(owner)
+
+
+# ── Recordings (ADRs 0512, 0518) ─────────────────────────────
+
+def begin_recording(title, consent):
+    """A new recording, whose audio the native recorder writes straight into
+    its folder: JSON with its id, the audio's path and the size limit."""
+    from imprint import recordings
+    from imprint.config_schema import resolve
+    meta = recordings.start(str(title or ''), others=False, consent=consent is True)
+    return json.dumps({'id': meta['id'], 'path': str(recordings.root() / meta['id'] / 'audio.webm'),
+                       'limit': int(resolve('audio.max_file_size_mb')[0]) * 1024 * 1024})
+
+
+def end_recording(recording_id, seconds):
+    """Stop a recording the native recorder finished: it names the paired
+    device that transcribes it and waits for sync to carry it there. A
+    recording that holds no audio is removed."""
+    from imprint import recordings, sync_pairs
+    meta = recordings.get(str(recording_id))
+    if not meta['audio_bytes']:
+        _discard(meta['id'])
+        return json.dumps({'error': 'Nothing was recorded. Check that Istaryo may use the microphone.'})
+    meta = recordings.stop(meta['id'], float(seconds))
+    sync_pairs.request_exchange()
+    return json.dumps({'id': meta['id'], 'status': meta['status'], 'transcribe_on': meta.get('transcribe_on')})
+
+
+def _discard(recording_id):
+    """Remove a recording that never held audio. It was never listed to a
+    paired device, so no deletion needs to travel, and the phone holds none
+    of the memories ``recordings.delete`` would remove."""
+    import shutil
+    from imprint import recordings
+    shutil.rmtree(recordings.root() / recording_id, ignore_errors=True)
+
+
+def finish_orphans():
+    """Stop recordings whose recorder ended with the app's process, keeping
+    the audio written until then. Called once when the process starts, so no
+    recorder of this process is running yet."""
+    from imprint import recordings
+    for meta in recordings.list_all():
+        if meta['status'] != 'recording':
+            continue
+        audio = recordings.root() / meta['id'] / 'audio.webm'
+        if not meta['audio_bytes']:
+            _discard(meta['id'])
+            continue
+        recordings.stop(meta['id'], max(0.0, audio.stat().st_mtime - meta['started_at']))
+
+
+# ── Reminders (ADRs 0513, 0519) ──────────────────────────────
+
+class _Alarms:
+    """Android's exact alarm stands in for the API process's scheduler
+    thread: any change, a synced one included, asks the host to read the
+    schedule again, on a thread of its own."""
+
+    def __init__(self, host):
+        self.host = host
+
+    def poke(self):
+        self.host.changed()
+
+    def stop(self):
+        pass
+
+
+# Alerts the phone notifies: a job alerts only where it runs (ADR 0513).
+_NOTIFIED_KINDS = ('reminder', 'timer', 'prompt')
+_shown_lock = threading.Lock()
+
+
+def _shown_path():
+    from imprint import config
+    return config.get_data_dir() / 'phone-alerts.json'
+
+
+def alarms(fire=False):
+    """What the phone shows and when it wakes next, as JSON (ADR 0519).
+
+    With ``fire``, what is due fires first, as the scheduler thread fires it
+    on a laptop. ``next`` is the time in milliseconds for the one exact alarm,
+    or null. ``alerts`` are those waiting for the person; ``new`` is true for
+    one not yet notified at its current ring, which is then counted as shown."""
+    from imprint import schedule
+    if fire:
+        schedule.run_due(schedule.default_act())
+    with _shown_lock:
+        path = _shown_path()
+        try:
+            shown = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            shown = {}
+        listed, kept = [], {}
+        for alert in schedule.alerts():
+            if alert['kind'] not in _NOTIFIED_KINDS:
+                continue
+            new = int(shown.get(alert['id']) or 0) < int(alert['ring'])
+            kept[alert['id']] = int(alert['ring'])
+            if alert['kind'] == 'prompt' and not schedule.owns(alert):
+                text = 'Answered in chat on the device that asked'
+            else:
+                text = alert['message'] or ('Was due ' if alert['late'] else 'Due ') + alert['when']
+            listed.append({'id': alert['id'], 'entry': alert['entry_id'], 'kind': alert['kind'],
+                           'title': alert['title'], 'text': text, 'snooze': alert['kind'] in ('reminder', 'timer'),
+                           'new': new})
+        if kept != shown:
+            staged = path.with_suffix('.tmp')
+            staged.write_text(json.dumps(kept), encoding='utf-8')
+            staged.replace(path)
+    upcoming = schedule.next_wake()
+    return json.dumps({'next': None if upcoming is None else int(upcoming * 1000), 'alerts': listed})
+
+
+def alert_action(entry_id, action):
+    """Done or snoozed from a notification; the change reaches the other
+    devices at the next exchange. An alert already done elsewhere is left."""
+    from imprint import schedule, sync_pairs
+    try:
+        if action == 'done':
+            schedule.done(str(entry_id))
+        elif action == 'snooze':
+            schedule.snooze(str(entry_id), 10)
+        else:
+            raise ValueError('Unknown alert action')
+    except (schedule.ScheduleError, schedule.NotFound):
+        pass
+    sync_pairs.request_exchange()
+    return alarms()
 
 
 class Pairing:

@@ -198,6 +198,14 @@ def wanted(local: dict, remote: dict) -> dict[str, list[str]]:
             for dataset in DATASETS}
 
 
+def satellite_recordings(keys: list[str], remote: dict[str, float]) -> list[str]:
+    """The recording keys a satellite is sent: newer versions of the
+    recordings it lists, such as the transcript of one it made, and never
+    the audio of this device's own meetings (ADR 0517)."""
+    held = {key.split('#', 1)[0] for key in remote}
+    return [key for key in keys if key.split('#', 1)[0] in held]
+
+
 def withhold(keys: dict[str, list[str]], withheld: dict) -> dict[str, list[str]]:
     """The keys to send without what the other device refused
     (``sync_deletions.withheld``, ADR 0365): a memory, and its wait for
@@ -489,6 +497,7 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
             if 'satellite' in extras:
                 for dataset in MEMORY_DATASETS:
                     keys[dataset] = []
+                keys['recordings'] = satellite_recordings(keys.get('recordings', []), remote.get('recordings', {}))
             if keys.get('recordings'):
                 # From where each recording's audio goes, by what the other device holds.
                 from . import recording_sync

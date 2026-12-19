@@ -414,7 +414,10 @@ def split_channels(audio: Path, folder: Path) -> list[tuple[str, Path]]:
     with av.open(str(audio), mode='r', options=options) as container:
         if not container.streams.audio:
             raise ValueError('The recording has no audio')
-        resampler = av.AudioResampler(format='fltp', layout='stereo', rate=_RATE)
+        # A phone records the room on one channel (ADR 0512): mixed up to
+        # stereo, the copy on the right would pass for the computer's audio.
+        mono = len(container.streams.audio[0].layout.channels) == 1
+        resampler = av.AudioResampler(format='fltp', layout='mono' if mono else 'stereo', rate=_RATE)
         for frame in [*container.decode(audio=0), None]:
             if frame is not None:
                 frame.pts = None

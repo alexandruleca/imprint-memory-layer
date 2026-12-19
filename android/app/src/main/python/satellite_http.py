@@ -15,8 +15,48 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from imprint import artifacts, core_memories, live_link, needs_you, person_notes, registry, sync_pairs, tasks
+from imprint import (artifacts, core_memories, live_link, needs_you, person_notes, recordings, registry, schedule,
+                     sync_pairs, tasks)
 from imprint.page_reading import page_reading
+
+# What the phone shows of a recording (ADR 0512); the audio stays a file.
+RECORDING = ('id', 'title', 'status', 'started_at', 'duration', 'error', 'audio_bytes', 'transcript')
+
+
+def devices():
+    """Active paired devices by fingerprint, from the public pair fields:
+    their name and whether they take recordings."""
+    found = {}
+    for pair in sync_pairs.pairs(public=True):
+        peer = pair.get('peer') or {}
+        if not (pair['enabled'] and pair['state'] == 'active' and peer.get('fingerprint')):
+            continue
+        device = found.setdefault(peer['fingerprint'], {'fingerprint': peer['fingerprint'],
+                                                        'name': peer.get('hostname') or 'Paired device',
+                                                        'recordings': False})
+        device['recordings'] = device['recordings'] or pair.get('peer_recordings') is True
+    return found
+
+
+def recording_row(meta, known):
+    """A recording with the device that transcribes it, and whether that
+    device takes recordings, so the phone can say when it never will."""
+    device = known.get(meta.get('transcribe_on') or '')
+    return {**{key: meta.get(key) for key in RECORDING}, 'speakers': sorted((meta.get('speakers') or {}).values()),
+            'transcriber': device['name'] if device else '', 'takes_recordings': bool(device and device['recordings'])}
+
+
+def recording(recording_id):
+    meta = recordings.get(recording_id)
+    folder = recordings.root() / meta['id']
+    names = meta.get('speakers') or {}
+    parts = []
+    if (folder / 'segments.json').exists():
+        saved = json.loads((folder / 'segments.json').read_text(encoding='utf-8'))
+        parts = [{'speaker': names.get(part['speaker'], part['speaker']), 'start': part['start'], 'text': part['text']}
+                 for part in saved.get('entries', [])[:5000]]
+    text = (folder / 'transcript.md').read_text(encoding='utf-8') if meta['transcript'] and not parts else ''
+    return {**recording_row(meta, devices()), 'parts': parts, 'text': text}
 
 
 def read(view, body, pairing):
@@ -59,6 +99,18 @@ def read(view, body, pairing):
         return registry.list_all()
     if view == 'skill':
         return registry.get(body['id'])
+    if view == 'recordings':
+        known = devices()
+        return {'recordings': [recording_row(meta, known) for meta in recordings.list_all()[:100]],
+                'devices': [device for device in known.values() if device['recordings']]}
+    if view == 'recording':
+        return recording(body['id'])
+    if view == 'reminders':
+        alerts = [{'entry': a['entry_id'], 'kind': a['kind'], 'title': a['title'], 'message': a['message'],
+                   'when': a['when'], 'late': a['late']} for a in schedule.alerts()]
+        upcoming = [{key: e[key] for key in ('id', 'kind', 'title', 'message', 'when', 'repeat')}
+                    for e in schedule.list_entries('upcoming', 50)['entries']]
+        return {'alerts': alerts, 'upcoming': upcoming}
     raise LookupError('Unknown view')
 
 
@@ -105,6 +157,15 @@ def change(action, body, pairing):
         else:
             kind = body['kind']
             registry.create(kind, registry.compose(kind, body['name'], body['description'], body['text']))
+    elif action == 'transcriber':
+        recordings.leave_waiting(body['id'], body['fingerprint'])
+    elif action == 'reminder':
+        if body.get('action') == 'done':
+            schedule.done(body['id'])
+        elif body.get('action') == 'snooze':
+            schedule.snooze(body['id'], 10)
+        else:
+            raise LookupError('Unknown reminder action')
     elif action != 'sync':
         raise LookupError('Unknown action')
     sync_pairs.request_exchange()

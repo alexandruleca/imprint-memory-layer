@@ -585,6 +585,9 @@ Under consideration; not current behavior.
 - [ADR 0514](0514-the-android-app-ships-as-a-signed-apk-in-each-github-release.md) **The Android app ships as a signed APK in each GitHub release.** An `android` job builds, tests and signs the APK with the desktop's version for the same release; version code orders dev builds before stable, the key lives in GitHub secrets with a copy outside GitHub, the app updates on its update channel, Google Play later.
 - [ADR 0515](0515-only-a-publishing-run-signs-the-apk-with-the-release-key-outside-gradle.md) **Only a publishing run signs the APK with the release key, outside Gradle.** Gradle builds the APK unsigned without secrets; a container without network signs it with `apksigner` and the job checks the signer against `android/release-signing-cert.sha256`; any other run signs with a throwaway key and publishes nothing; a release is not published without the release-signed APK.
 - [ADR 0516](0516-android-hosts-the-satellite-dashboard-only-while-unlocked.md) **Android hosts the satellite dashboard only while unlocked.** An authenticated Activity owns the loopback dashboard and confirms each agent action while background sync can use the Keystore-wrapped pair secret.
+- [ADR 0517](0517-a-satellite-is-sent-only-the-recordings-it-holds.md) **A satellite is sent only the recordings it holds.** With recordings sync on at both ends, a laptop sends a satellite newer versions of the recordings it lists, such as the transcript of a meeting the phone recorded, and never its own meetings or their audio.
+- [ADR 0518](0518-the-android-app-records-a-meeting-in-a-microphone-foreground-service.md) **The Android app records a meeting in a microphone foreground service.** MediaRecorder writes mono WebM/Opus straight into the recording's folder, also with the screen off; stopping hands the upload to a one-time job that needs the network and retries until the exchange completes; call audio from other apps is not recorded.
+- [ADR 0519](0519-the-android-app-rings-synced-reminders-with-one-exact-alarm.md) **The Android app rings synced reminders with one exact alarm.** The schedule's own firing runs in Python at one exact alarm set at its next wake; each new alert is a notification with Done and Snooze, every change sets the alarm again, and done or snoozed there travels at the next exchange.
 
 ## Decision log
 
@@ -1108,6 +1111,9 @@ Every record in number order. *Date* is when the decision was made.
 | [0514](0514-the-android-app-ships-as-a-signed-apk-in-each-github-release.md) | 2026-12-19 | Proposed | The Android app ships as a signed APK in each GitHub release |
 | [0515](0515-only-a-publishing-run-signs-the-apk-with-the-release-key-outside-gradle.md) | 2026-12-19 | Proposed | Only a publishing run signs the APK with the release key, outside Gradle |
 | [0516](0516-android-hosts-the-satellite-dashboard-only-while-unlocked.md) | 2026-12-19 | Proposed | Android hosts the satellite dashboard only while unlocked |
+| [0517](0517-a-satellite-is-sent-only-the-recordings-it-holds.md) | 2026-12-19 | Proposed | A satellite is sent only the recordings it holds |
+| [0518](0518-the-android-app-records-a-meeting-in-a-microphone-foreground-service.md) | 2026-12-19 | Proposed | The Android app records a meeting in a microphone foreground service |
+| [0519](0519-the-android-app-rings-synced-reminders-with-one-exact-alarm.md) | 2026-12-19 | Proposed | The Android app rings synced reminders with one exact alarm |
 
 ## How to write and maintain ADRs
 

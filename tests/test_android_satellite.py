@@ -7,7 +7,9 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -213,3 +215,224 @@ class PairTests(unittest.IsolatedAsyncioTestCase):
             pairing.confirm('session')
             await asyncio.wait_for(job, 5)
             exchange.assert_called_once_with(['pair'])
+
+
+class PhoneRecordingTests(unittest.TestCase):
+    """The recorder's Python side and the upload of its audio to the laptop
+    that transcribes it (ADRs 0512, 0518). ``phone`` and ``laptop`` are two
+    data folders; the native recorder is replaced by writing to its path."""
+
+    LAPTOP = 'laptopfingerprint1'
+
+    def setUp(self):
+        import contextvars
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.side = contextvars.ContextVar('device', default='phone')
+        self.dirs = {side: Path(directory.name) / side for side in ('phone', 'laptop')}
+        for patcher in (patch.object(config, 'get_data_dir', side_effect=lambda: self.dirs[self.side.get()]),
+                        patch.dict(os.environ, IMPRINT_WORKSPACE='default', IMPRINT_SYNC_RECORDINGS='1'),
+                        patch.object(sync_pairs, 'request_exchange', return_value=1.0)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.satellite = patch.dict(os.environ, IMPRINT_SYNC_SATELLITE='true')
+        self.satellite.start()
+        self.addCleanup(self.satellite.stop)
+
+    def on_laptop(self, fn, *args):
+        token = self.side.set('laptop')
+        self.satellite.stop()
+        try:
+            return fn(*args)
+        finally:
+            self.satellite.start()
+            self.side.reset(token)
+
+    def pair(self, takes_recordings=True):
+        sync_pairs.save({'id': 'pair-1', 'peer': {'fingerprint': self.LAPTOP, 'hostname': 'Laptop'},
+                         'workspace': 'default', 'remote_workspace': 'team', 'state': 'active', 'enabled': True,
+                         'last_seen': time.time(), 'peer_recordings': takes_recordings, 'direction': 'both',
+                         'relay': 'wss://example.org', 'room': 'room', 'secret': 'secret', 'created_at': time.time()})
+
+    def record(self, audio, title='Standup'):
+        from imprint import recordings
+        begun = json.loads(app.begin_recording(title, True))
+        Path(begun['path']).write_bytes(audio)  # what MediaRecorder writes
+        recordings.update(begun['id'], started_at=time.time() - 120)  # begun two minutes ago
+        return begun
+
+    def test_a_meeting_waits_for_the_laptop_and_its_audio_arrives_whole_after_the_network_drops(self):
+        import hashlib
+        from imprint import recording_sync, recordings
+        self.pair()
+        audio = os.urandom(5 * 1024 * 1024 + 123)
+        begun = self.record(audio)
+        self.assertEqual(recordings.get(begun['id'])['status'], 'recording')
+        self.assertEqual(begun['limit'], 1024 * 1024 * 1024)
+        # Nothing travels while it records.
+        self.assertEqual(recording_sync.manifest(), {})
+        ended = json.loads(app.end_recording(begun['id'], 61.5))
+        self.assertEqual((ended['status'], ended['transcribe_on']), ('stopped', self.LAPTOP))
+        sync_pairs.request_exchange.assert_called()
+        rid = begun['id']
+
+        def send(remote):
+            planned = recording_sync.plan([rid, rid + '#audio'], remote)
+            return planned, list(recording_sync.export(planned))
+
+        planned, pieces = send({})
+        self.assertEqual((planned, len(pieces)), ([f'{rid}@0'], 6))
+        with patch.object(recordings, 'own_fingerprint', return_value=self.LAPTOP), \
+                patch.object(recordings, '_transcription_queued', return_value=False), \
+                patch('imprint.queue.submit', return_value={'job_id': 'j1', 'merged': False}) as submit:
+            # The connection drops after two pieces: the laptop keeps them.
+            self.assertEqual(self.on_laptop(recording_sync.import_records, pieces[:2]), {'completed': 0, 'skipped': 0})
+            held = self.on_laptop(recording_sync.manifest)
+            self.assertEqual(held, {rid + '#part': float(2 * recording_sync.PIECE)})
+            planned, pieces = send(held)
+            self.assertEqual((planned, len(pieces)), ([f'{rid}@{2 * recording_sync.PIECE}'], 4))
+            self.assertEqual(self.on_laptop(recording_sync.import_records, pieces), {'completed': 1, 'skipped': 0})
+        arrived = self.dirs['laptop'] / 'recordings' / rid / 'audio.webm'
+        self.assertEqual(arrived.stat().st_size, len(audio))
+        self.assertEqual(hashlib.sha256(arrived.read_bytes()).hexdigest(), hashlib.sha256(audio).hexdigest())
+        # Named here, so the laptop transcribes it, in the workspace its pair calls it.
+        submit.assert_called_once_with('transcribe-recording', {'id': rid})
+        meta = self.on_laptop(recordings.get, rid)
+        self.assertEqual((meta['status'], meta['transcribe_on'], meta['duration']), ('stopped', self.LAPTOP, 61.5))
+
+    def test_a_recording_needs_consent_and_one_without_audio_is_removed(self):
+        from imprint import recordings
+        with self.assertRaises(ValueError):
+            app.begin_recording('Standup', False)
+        begun = self.record(b'')
+        self.assertIn('Nothing was recorded', json.loads(app.end_recording(begun['id'], 3))['error'])
+        self.assertEqual(recordings.list_all(), [])
+
+    def test_recordings_left_by_a_stopped_process_keep_their_audio(self):
+        from imprint import recordings
+        self.pair()
+        kept, empty = self.record(b'opus' * 100), self.record(b'')
+        os.utime(kept['path'], (time.time(), recordings.get(kept['id'])['started_at'] + 42))
+        app.finish_orphans()
+        meta = recordings.get(kept['id'])
+        self.assertEqual((meta['status'], meta['duration'], meta['transcribe_on']), ('stopped', 42.0, self.LAPTOP))
+        self.assertEqual([m['id'] for m in recordings.list_all()], [kept['id']])
+
+    def test_the_phone_says_who_transcribes_and_shows_the_transcript_by_speaker(self):
+        from imprint import recordings
+        self.pair(takes_recordings=False)
+        begun = self.record(b'opus')
+        app.end_recording(begun['id'], 3)
+        server = app.open_dashboard(Assets())
+        self.addCleanup(server.close)
+        body = {'recordings': [], 'devices': []}
+        body.update(satellite_http.read('recordings', {}, server.pairing))
+        row = body['recordings'][0]
+        # Named, but the laptop does not take recordings: the page says so.
+        self.assertEqual((row['transcriber'], row['takes_recordings'], body['devices']), ('', False, []))
+        recordings.leave_waiting(begun['id'], self.LAPTOP)
+        self.pair()
+        row = satellite_http.read('recordings', {}, server.pairing)['recordings'][0]
+        self.assertEqual((row['transcriber'], row['takes_recordings']), ('Laptop', True))
+        folder = recordings.root() / begun['id']
+        (folder / 'segments.json').write_text(json.dumps({'entries': [
+            {'speaker': 'mic-1', 'start': 0.5, 'end': 2.0, 'text': 'Morning.'},
+            {'speaker': 'mic-2', 'start': 2.5, 'end': 4.0, 'text': 'Ship it today?'}]}), encoding='utf-8')
+        (folder / 'transcript.md').write_text('# Standup\n', encoding='utf-8')
+        recordings.update(begun['id'], status='ready', speakers={'mic-1': 'You', 'mic-2': 'Speaker 2'})
+        detail = satellite_http.read('recording', {'id': begun['id']}, server.pairing)
+        self.assertEqual(detail['speakers'], ['Speaker 2', 'You'])
+        self.assertEqual([(p['speaker'], p['text']) for p in detail['parts']],
+                         [('You', 'Morning.'), ('Speaker 2', 'Ship it today?')])
+        with self.assertRaises(KeyError):
+            satellite_http.read('recording', {'id': '../x'}, server.pairing)
+
+
+class PhoneAlarmTests(unittest.TestCase):
+    """Reminders from the laptop ring on the phone, and done or snoozed there
+    reaches the other devices (ADRs 0513, 0519)."""
+
+    def setUp(self):
+        from imprint import schedule
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.now = 1_900_000_000.0
+        for setting in (patch.object(config, 'get_data_dir', return_value=self.root),
+                        patch.dict(os.environ, IMPRINT_WORKSPACE='default', IMPRINT_SYNC_SATELLITE='true'),
+                        patch.object(schedule, '_now', lambda: self.now),
+                        patch.object(schedule, '_device', return_value='phonefingerprint'),
+                        patch.object(sync_pairs, 'request_exchange', return_value=1.0)):
+            setting.start()
+            self.addCleanup(setting.stop)
+        self.addCleanup(schedule.attach, None)
+
+    def from_laptop(self, kind='reminder', due=None, **fields):
+        """An entry the laptop created, as its sync sends it."""
+        import uuid
+        from imprint import schedule
+        entry = {'id': uuid.uuid4().hex, 'kind': kind, 'title': 'Call the bank', 'message': '',
+                 'due_at': due or self.now + 600, 'timezone': 'UTC', 'recurrence': None, 'workspace': '',
+                 'payload': {'command': 'refresh-urls'} if kind == 'job' else {}, 'status': 'scheduled',
+                 'created_by': 'dashboard', 'created_at': self.now - 60, 'updated_at': self.now - 60,
+                 'last_fired_at': None, 'snoozed_until': None, 'ended_at': None, 'changed_at': self.now - 60,
+                 'created_on': 'laptopfingerprint', **fields}
+        self.assertEqual(schedule.import_records([entry])['inserted'], 1)
+        return entry
+
+    def test_a_reminder_from_the_laptop_rings_once_and_done_on_the_phone_travels_as_done(self):
+        from imprint import schedule
+        host = unittest.mock.Mock()
+        schedule.attach(app._Alarms(host))
+        entry = self.from_laptop()
+        host.changed.assert_called()  # the synced entry sets the alarm
+        state = json.loads(app.alarms())
+        self.assertEqual((state['next'], state['alerts']), (int((self.now + 600) * 1000), []))
+        self.now += 601
+        state = json.loads(app.alarms(fire=True))
+        self.assertEqual([(a['entry'], a['title'], a['snooze'], a['new']) for a in state['alerts']],
+                         [(entry['id'], 'Call the bank', True, True)])
+        self.assertIsNone(state['next'])
+        # Read again, say after the next exchange: it is not notified twice.
+        self.assertFalse(json.loads(app.alarms(fire=True))['alerts'][0]['new'])
+        state = json.loads(app.alert_action(entry['id'], 'done'))
+        self.assertEqual(state['alerts'], [])
+        sync_pairs.request_exchange.assert_called()
+        done = [r for r in schedule.export(schedule.manifest()) if r.get('entry_id') == entry['id']]
+        self.assertEqual([r['state'] for r in done], ['done'])
+        self.assertEqual(schedule.get(entry['id'])['status'], 'done')
+        # A second tap, or a laptop that marked it done first, changes nothing.
+        self.assertEqual(json.loads(app.alert_action(entry['id'], 'done'))['alerts'], [])
+
+    def test_a_snoozed_alert_sets_the_alarm_and_rings_again(self):
+        entry = self.from_laptop(due=self.now - 5)
+        state = json.loads(app.alarms(fire=True))
+        self.assertTrue(state['alerts'][0]['new'])
+        state = json.loads(app.alert_action(entry['id'], 'snooze'))
+        self.assertEqual((state['alerts'], state['next']), ([], int((self.now + 600) * 1000)))
+        self.now += 600
+        state = json.loads(app.alarms(fire=True))
+        self.assertEqual([(a['entry'], a['new']) for a in state['alerts']], [(entry['id'], True)])
+
+    def test_a_reminder_that_came_due_while_the_phone_was_off_rings_late(self):
+        self.from_laptop(due=self.now - 3600)
+        state = json.loads(app.alarms())
+        self.assertLessEqual(state['next'], self.now * 1000)  # the alarm fires at once
+        self.assertTrue(json.loads(app.alarms(fire=True))['alerts'][0]['text'].startswith('Was due '))
+
+    def test_a_job_another_device_runs_never_rings_here(self):
+        self.from_laptop(kind='job', due=self.now - 5)
+        self.assertIsNone(json.loads(app.alarms())['next'])
+        self.assertEqual(json.loads(app.alarms(fire=True))['alerts'], [])
+
+    def test_the_reminders_page_lists_alerts_and_marks_them_done(self):
+        server = app.open_dashboard(Assets())
+        self.addCleanup(server.close)
+        entry = self.from_laptop(due=self.now - 5)
+        app.alarms(fire=True)
+        listed = satellite_http.read('reminders', {}, server.pairing)
+        self.assertEqual([a['entry'] for a in listed['alerts']], [entry['id']])
+        satellite_http.change('reminder', {'id': entry['id'], 'action': 'done'}, server.pairing)
+        self.assertEqual(satellite_http.read('reminders', {}, server.pairing)['alerts'], [])
+        with self.assertRaises(LookupError):
+            satellite_http.change('reminder', {'id': entry['id'], 'action': 'later'}, server.pairing)

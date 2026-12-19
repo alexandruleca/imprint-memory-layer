@@ -103,6 +103,39 @@ class HandshakeTests(unittest.TestCase):
         to_older = asyncio.run(run(sync_delta.extras_of(OLDER)))
         self.assertEqual((to_older['memories'], to_older['facts'], to_older['sources']), (['m1'], ['f1'], ['s1']))
 
+    def test_a_satellite_is_sent_back_only_the_recordings_it_made(self):
+        own, phones = 'a' * 32, 'b' * 32
+        # The laptop holds its own meeting and, transcribed, the one the phone made.
+        local = {**{dataset: {} for dataset in sync_delta.DATASETS},
+                 'recordings': {own: 5.0, own + '#audio': 9e6, phones: 7.0, phones + '#audio': 2e5}}
+        remote = {'recordings': {phones: 3.0, phones + '#audio': 2e5}}
+
+        async def run(extras):
+            sent = []
+
+            class Channel:
+                async def send(self, frame):
+                    pass
+
+                async def recv(self, timeout=None):
+                    return {'kind': 'manifest', 'data': sync_delta.encode(remote)}
+
+            async def capture(channel, workspace, keys, cancel, peer_identity=None):
+                sent.append(keys)
+                if False:
+                    yield
+            from imprint import recording_sync
+            with patch.object(sync_delta, '_send', capture), \
+                    patch.object(recording_sync, 'plan', lambda keys, held: sorted({k.split('#')[0] for k in keys})):
+                async for _ in sync_delta.reconcile(Channel(), 'default', local, provider=True, provider_sends=True,
+                                                    consumer_sends=False, cancel=asyncio.Event(), result={},
+                                                    extras=extras):
+                    pass
+            return sent[0]
+        self.assertEqual(asyncio.run(run(sync_delta.extras_of(SATELLITE)))['recordings'], [phones])
+        self.assertEqual(asyncio.run(run(sync_delta.extras_of({**OLDER, 'recordings': True})))['recordings'],
+                         [own, phones])
+
 
 class StoringTests(unittest.TestCase):
     def setUp(self):

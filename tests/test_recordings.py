@@ -179,6 +179,23 @@ class RecordingTests(unittest.TestCase):
         webm(audio, tone(1.0), np.zeros(48000, dtype=np.float32))
         self.assertEqual([name for name, _ in recordings.split_channels(audio, self.data)], ['You'])
 
+    def test_a_phones_mono_recording_is_the_room_alone(self):
+        # Android's recorder writes mono WebM/Opus (ADR 0512): mixed up to
+        # stereo, the room would be transcribed a second time as the call.
+        import av
+        audio = self.data / 'phone.webm'
+        with av.open(str(audio), 'w', format='webm') as container:
+            stream = container.add_stream('libopus', rate=48000, layout='mono')
+            frame = av.AudioFrame.from_ndarray(tone(1.0)[None, :], format='fltp', layout='mono')
+            frame.sample_rate = 48000
+            for packet in [*stream.encode(frame), *stream.encode(None)]:
+                container.mux(packet)
+        channels = recordings.split_channels(audio, self.data)
+        self.assertEqual([name for name, _ in channels], ['You'])
+        import wave
+        with wave.open(str(channels[0][1])) as room:
+            self.assertAlmostEqual(room.getnframes() / 16000, 1.0, delta=0.1)
+
     def test_the_transcript_names_speakers_in_time_order(self):
         meta = {'title': 'Planning', 'started_at': 0, 'duration': 95}
         spoken = [('Others', {'start': 5.0, 'end': 7.0, 'text': 'Can you take the booking bug?'}),

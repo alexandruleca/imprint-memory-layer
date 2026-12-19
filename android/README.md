@@ -54,10 +54,40 @@ Use a fresh install for testing if you previously ran the development spike, whi
    Each answer, message and request to stop a Dispatched run needs a fresh biometric or screen-lock confirmation.
    These actions need a live connection.
 
-**More** holds Artifacts, core memories, skills and personas, and Devices.
+**More** holds Recordings, Reminders, Artifacts, core memories, skills and personas, and Devices.
 Artifact previews show static files and accept comments on the version being read.
 Scripts in an HTML preview do not run.
 Skills and personas sync as registry entries and are never installed into client folders on the phone.
+
+## Record a meeting
+
+The phone records a meeting in the room, and a paired laptop transcribes it and tells the voices apart ([ADR 0512](../docs/adr/0512-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)).
+The laptop needs **Sync recordings** on in **Devices and sync**; the phone turns it on for itself.
+
+1. In **More → Recordings**, give the meeting a title and confirm that everyone in the room knows it is being recorded.
+2. Tap **Record** and allow the microphone the first time.
+   A notification shows that the microphone is in use, with a **Stop** button.
+   The recording continues with the screen off, the phone locked or the app closed ([ADR 0518](../docs/adr/0518-the-android-app-records-a-meeting-in-a-microphone-foreground-service.md)).
+3. Stop it on the page or in the notification.
+   The phone sends the audio to the paired laptop that syncs recordings and was seen last, as soon as a network is there, and resumes after a dropped connection.
+4. The laptop transcribes and diarizes it by itself.
+   The transcript, by speaker, appears on the phone after the next exchange: at once while the app is open, otherwise with the periodic sync.
+
+The recording's page says which laptop transcribes it, and warns when that laptop does not take recordings.
+While it waits, another paired laptop that syncs recordings can be chosen.
+The audio is mono WebM/Opus, about 14 MB an hour, and stays on the phone.
+Android does not let apps record the audio of calls held in other apps, such as the phone app, Meet, Zoom or Teams: record those calls on the laptop.
+The laptop's own meetings are not sent to the phone ([ADR 0517](../docs/adr/0517-a-satellite-is-sent-only-the-recordings-it-holds.md)).
+
+## Reminders
+
+Reminders and timers set on any paired device ring on the phone at their time, offline too, once an exchange has brought them ([ADR 0513](../docs/adr/0513-reminders-sync-between-paired-devices.md), [ADR 0519](../docs/adr/0519-the-android-app-rings-synced-reminders-with-one-exact-alarm.md)).
+Allow notifications when the app asks after unlocking.
+Each alert is a notification with **Done** and **Snooze** (ten minutes); its text shows only while the phone is unlocked.
+Done or snoozed on the phone reaches the other devices at the next exchange, and done on a laptop clears the phone's notification at the next exchange.
+**More → Reminders** lists the alerts waiting and the reminders to come.
+The app uses exact alarms through `USE_EXACT_ALARM`, which an APK installed directly may use, and sets them again after the phone restarts.
+Scheduled jobs run only on the device that made them and never ring on the phone.
 
 ## Check the app
 

@@ -114,6 +114,11 @@ The named device, when it receives a recording that is still untranscribed and n
 Any other device that receives the recording leaves it alone.
 A recording that already has a transcript, is transcribing, or was already queued is not queued again.
 The transcript, the speakers' names and the transcript's memories travel back by sync, as recordings and memories already do.
+A satellite takes no memories, and a laptop sends it back only the recordings it made, never the laptop's own meetings ([ADR 0517](adr/0517-a-satellite-is-sent-only-the-recordings-it-holds.md)).
+
+The Android app records a meeting in the room with the phone's microphone, as mono WebM/Opus, also with the screen off ([ADR 0518](adr/0518-the-android-app-records-a-meeting-in-a-microphone-foreground-service.md), [the app's README](../android/README.md#record-a-meeting)).
+A recording with one channel is the room alone: it is transcribed and diarized as the microphone, with no computer's audio to tell apart.
+Android does not let an app capture another app's call audio, so a call held on the phone is recorded from the laptop instead.
 
 The pipeline redacts transcript text before indexing and stores the canonical
 transcript in the existing source snapshots. That completed snapshot is also

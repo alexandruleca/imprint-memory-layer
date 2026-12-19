@@ -1143,6 +1143,14 @@ def changed() -> None:
         _scheduler.poke()
 
 
+def attach(scheduler) -> None:
+    """Let ``scheduler``, any object with ``poke()`` and ``stop()``, stand in
+    for the API process's thread: a host that sets its own alarms, as the
+    Android app does, hears of every change, a synced one included (ADR 0519)."""
+    global _scheduler
+    _scheduler = scheduler
+
+
 def start(run_prompt: Callable[[dict], dict] | None = None) -> Scheduler:
     global _scheduler
     if _scheduler is None:
