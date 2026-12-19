@@ -1,5 +1,6 @@
 """A Dispatched session's claim across paired devices (ADR 0224, Dispatcher 9)."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -305,6 +306,9 @@ class LinkedDeviceTests(DispatchCase):
         super().setUp()
         _pair(seen=30)
         sync_pairs.update('pair-30', last_error='The sync made no progress for 10 minutes')
+        server = patch.object(live_link, 'runs_here', return_value=True)  # the dashboard server, which holds the links
+        server.start()
+        self.addCleanup(server.stop)
 
     def linked(self, answer):
         """bedrock's answer to a claim: its records of the Task, given those sent."""
@@ -432,6 +436,159 @@ class LinkedDeviceTests(DispatchCase):
         for running, held in ((True, False), (False, True)):
             with self.subTest(server=running), patch.object(loop, 'server_running', return_value=running):
                 self.assertEqual(status.status('default', projects=False)['claim_hold'] is not None, held)
+
+
+class ServerCarryTests(DispatchCase):
+    """``istaryo tasks dispatch run`` claims in a terminal, which holds no live
+    link; the dashboard server has one with bedrock, whose syncs fail (ADR 0508)."""
+
+    def setUp(self):
+        super().setUp()
+        _pair(seen=30)
+        sync_pairs.update('pair-30', last_error='The sync made no progress for 10 minutes')
+        store.claims_linked(['pair-30'])  # as the server's last pass reported its links
+        self.asked = []
+        self.carried = True
+
+    def serve(self):
+        """A dashboard server registered for this data directory, under a live process other than this one."""
+        import http.server
+        case = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                case.asked.append((self.path, json.loads(body)))
+                answer = json.dumps({'carried': case.carried}).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, *args):
+                pass
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        (config.get_data_dir() / 'imprint_ui.json').write_text(
+            json.dumps({'pid': os.getppid(), 'port': server.server_address[1]}), encoding='utf-8')
+
+    def synced(self):
+        """A sync that begins once asked: what a start fell back to."""
+        requested = []
+
+        def request(ids):
+            requested.append(sorted(ids))
+            sync_pairs.update('pair-30', last_error='', last_board_exchange_began=time.time() + 1)
+        patcher = patch.object(sync_pairs, 'request_exchange', request)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return requested
+
+    def test_a_claim_made_in_a_terminal_goes_over_the_servers_link_without_a_sync(self):
+        self.serve()
+        requested = self.synced()
+        self.assertFalse(live_link.runs_here())
+        self.assertIsNone(claimcheck.hold_reason('default'))  # the failing sync holds nothing the link carries
+        self.assertIsNone(claimcheck.exchange('default', time.time(), task=self.task, wait=5))
+        self.assertEqual(self.asked, [(claimcheck.CARRY_PATH, {'workspace': 'default', 'task': self.task,
+                                                               'pair': 'pair-30'})])
+        self.assertEqual(requested, [])
+
+    def test_a_claim_the_server_could_not_carry_goes_by_sync(self):
+        self.serve()
+        self.carried = False
+        requested = self.synced()
+        self.assertIsNone(claimcheck.exchange('default', time.time(), task=self.task, wait=5))
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(requested, [['pair-30']])
+
+    def test_without_a_running_server_the_claim_goes_by_sync(self):
+        requested = self.synced()
+        for registered in (None, {'pid': os.getpid(), 'port': 8420}, {'pid': 'x', 'port': 8420}):
+            with self.subTest(registered=registered):
+                path = config.get_data_dir() / 'imprint_ui.json'
+                if registered is None:
+                    path.unlink(missing_ok=True)
+                else:  # this process itself, or a record that says nothing
+                    path.write_text(json.dumps(registered), encoding='utf-8')
+                sync_pairs.update('pair-30', last_error='The sync made no progress for 10 minutes')
+                self.assertIsNone(claimcheck._server_port())
+                self.assertIn('keeps failing', claimcheck.hold_reason('default'))
+                requested.clear()
+                self.assertIsNone(claimcheck.exchange('default', time.time(), task=self.task, wait=5))
+                self.assertEqual(requested, [['pair-30']])
+
+    def test_a_cancelled_wait_ends_while_the_server_is_still_asked(self):
+        import http.server
+        held = threading.Event()
+        self.addCleanup(held.set)
+
+        class Silent(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                held.wait(10)
+
+            def log_message(self, *args):
+                pass
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Silent)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        (config.get_data_dir() / 'imprint_ui.json').write_text(
+            json.dumps({'pid': os.getppid(), 'port': server.server_address[1]}), encoding='utf-8')
+        waits = []
+
+        def on_wait():
+            waits.append(1)
+            raise dispatched.Cancelled('the person stopped it')
+        started = time.monotonic()
+        with self.assertRaises(dispatched.Cancelled):
+            claimcheck.exchange('default', time.time(), task=self.task, on_wait=on_wait, wait=5)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(waits, [1])
+
+    def test_the_server_carries_only_for_a_pair_of_the_workspace_that_takes_claims_now(self):
+        uid = travel.uid(self.task)
+        sent = []
+
+        def call(fingerprint, op, body, timeout, on_wait=None):
+            sent.append((fingerprint, op, body['pair'], body['task']))
+            return {'records': []}
+        _pair(seen=31, workspace='other')
+        with patch.object(live_link, 'runs_here', return_value=True), patch.object(live_link, 'call', call), \
+                patch.object(live_link, 'takes_claims', return_value=True) as takes:
+            self.assertTrue(claimcheck.carry_here(self.task, 'default', 'pair-30'))
+            self.assertEqual(sent, [('device-b', 'claim', 'pair-30', uid)])
+            self.assertFalse(claimcheck.carry_here(self.task, 'default', 'pair-31'))  # another workspace's pair
+            self.assertFalse(claimcheck.carry_here(self.task, 'default', 'no-such-pair'))
+            self.assertFalse(claimcheck.carry_here('T-zzzzz', 'default', 'pair-30'))  # no such Task: nothing sent
+            takes.return_value = False
+            self.assertFalse(claimcheck.carry_here(self.task, 'default', 'pair-30'))
+        self.assertEqual(len(sent), 1)
+        with patch.object(live_link, 'call', call):
+            self.assertFalse(claimcheck.carry_here(self.task, 'default', 'pair-30'))  # a process without links
+
+    def test_the_route_carries_without_the_persons_secret_and_checks_what_it_is_given(self):
+        from fastapi.testclient import TestClient
+        from imprint.api import app
+        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        with patch.object(claimcheck, 'carry_here', return_value=True) as carry:
+            answer = client.post(claimcheck.CARRY_PATH, json={'workspace': 'default', 'task': self.task, 'pair': 'pair-30'})
+            self.assertEqual((answer.status_code, answer.json()), (200, {'carried': True}))
+            carry.assert_called_once_with(self.task, 'default', 'pair-30')
+            for body, status_code in (({'workspace': 'default', 'task': self.task}, 400),
+                                      ({'workspace': 'default', 'task': 7, 'pair': 'pair-30'}, 400),
+                                      (['default'], 400),
+                                      ({'workspace': 'nowhere', 'task': self.task, 'pair': 'pair-30'}, 404)):
+                with self.subTest(body=body):
+                    self.assertEqual(client.post(claimcheck.CARRY_PATH, json=body).status_code, status_code)
+            self.assertEqual(carry.call_count, 1)
+            remote = TestClient(app, base_url='http://127.0.0.1:8420', client=('192.168.1.5', 1234))
+            self.assertEqual(remote.post(claimcheck.CARRY_PATH, json={'workspace': 'default', 'task': self.task,
+                                                                      'pair': 'pair-30'}).status_code, 403)
+            self.assertEqual(carry.call_count, 1)
 
 
 class WhileRunningTests(DispatchCase):
