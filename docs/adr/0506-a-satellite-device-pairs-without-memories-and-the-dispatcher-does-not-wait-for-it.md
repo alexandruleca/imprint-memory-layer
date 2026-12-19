@@ -81,6 +81,7 @@ Its pairs are two-way, because the phone writes Notes and Tasks and the live lin
 - Two shapes of pair exist, and every new dataset has to say whether a satellite takes it.
 - Dispatched runs no longer wait for, or stop on, a sleeping phone.
 - A paired device that falsely says it is a satellite only gives up the memories it would have received and the claims it would have been told about. It is a paired device, trusted as the person's own (T3).
+- A desktop's handshake digest covers its memories, so a memory change there starts a handshake with the phone that then transfers nothing. It costs a few frames and no data.
 - Older desktops cannot pair with a satellite until they update, and the APK ships with the desktop's version ([ADR 0511](0511-the-android-app-ships-as-a-signed-apk-in-each-github-release.md)).
 
 ## Invalidation conditions

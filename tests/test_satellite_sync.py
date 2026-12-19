@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import config, person_notes, sync_delta, sync_pairs, tasks
+from imprint import config, person_notes, sync_delta, sync_pairs, sync_ws, tasks
 from imprint.dispatch import claimcheck
 from imprint.tasks import platforms
 
@@ -100,6 +100,26 @@ class HandshakeTests(unittest.TestCase):
         self.assertEqual(to_satellite['tasks'], ['e1'])
         to_older = asyncio.run(run(sync_delta.extras_of(OLDER)))
         self.assertEqual((to_older['memories'], to_older['facts'], to_older['sources']), (['m1'], ['f1'], ['s1']))
+
+
+class StoringTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.data = Path(directory.name)
+        for item in (patch.object(config, 'get_data_dir', return_value=self.data),
+                     patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_a_satellite_refuses_a_source_snapshot_a_misbehaving_peer_sends(self):
+        frame = {'kind': 'source_snapshot', 'project': 'shop', 'source': 'a.py', 'part': 0}
+        path = self.data / 'stream.jsonl'
+        path.write_text('\n'.join(sync_delta._stream(snapshot=[frame])), encoding='utf-8')
+        with Satellite(), patch('imprint.source_snapshots.Importer.feed',
+                                side_effect=AssertionError('a snapshot was stored')):
+            stats = sync_ws.process_import_buffer(str(path), 'default', datasets=sync_delta.paired_datasets())
+        self.assertEqual(stats['refused'], {'sources': 1})
 
 
 class ExchangeTests(unittest.TestCase):

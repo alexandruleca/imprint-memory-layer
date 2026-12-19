@@ -842,6 +842,11 @@ def process_import_buffer(
             if kind == "done":
                 break
             if kind == "source_snapshot":
+                # Snapshots go with memories: a satellite takes neither (ADR 0506).
+                if "memories" not in datasets:
+                    refused = stats.setdefault("refused", {})
+                    refused["sources"] = refused.get("sources", 0) + 1
+                    continue
                 snapshot_import.feed(msg)
                 continue
             if kind != "batch":
