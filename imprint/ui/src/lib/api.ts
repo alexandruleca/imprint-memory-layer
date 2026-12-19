@@ -1404,6 +1404,10 @@ export type LiveTokens = {
   cache_share: number | null; partial: boolean;
   rate_limit: { used_percent: number; window_minutes: number | null; resets_at: number | null } | null;
 };
+/** A local session's switch (ADR 0508). Its id follows the conversation, which can change on an OpenCode card. */
+export type RemoteControl = {
+  id: string; on: boolean; by: "person" | "agent" | "setting" | null; at: number | null;
+};
 export type LiveAgent = {
   id: string; board_session: string | null; name: string | null; client: string; client_version: string | null;
   model: string | null; directory: string | null; project: string; workspace: string | null; pid: number;
@@ -1416,6 +1420,8 @@ export type LiveAgent = {
   actions: LiveAction[]; tokens: LiveTokens | null; transcript: boolean; last_call_at: number | null;
   /** The person's last messages to it, oldest first (ADR 0245). */
   messages?: AgentMessage[];
+  /** Null when unavailable, omitted on paired devices. */
+  remote_control?: RemoteControl | null;
   /** Prompts its client shows, which the dashboard can answer (ADR 0249). */
   prompts?: AgentPrompt[];
   /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0283). */
@@ -1509,6 +1515,12 @@ export type LiveReport = {
 /** This device's running agents and what each is doing (ADR 0233), with linked devices' (ADR 0251). */
 export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
+}
+
+export function setRemoteControl(folder: string, id: string, on: boolean) {
+  return fetchAPI<{ session: RemoteControl }>("/api/agents/remote-control", {
+    method: "POST", body: JSON.stringify({ folder, action: on ? "on" : "off", id }),
+  });
 }
 
 // ── Hosted sessions (ADR 0278) ─────────────────────────────────

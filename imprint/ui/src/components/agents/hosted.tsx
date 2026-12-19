@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Plus, Send, ShieldAlert, ShieldCheck, Square, SquareTerminal, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Spinner } from "@/components/loaders";
@@ -115,7 +115,7 @@ export function HostedTaskLauncher() {
 
 /** New session on Live: running hosted sessions are Live cards, ended
  * ones History (ADR 0283). The form starts one; the panel opens for the new id. */
-export function HostedSessions({ now }: { now: Date }) {
+export function HostedSessions({ now, controls }: { now: Date; controls: ReadonlyMap<string, ReactNode> }) {
   const list = useCached<HostedList>("agents-hosted", getHostedSessions, { refreshInterval: LIST_MS, persist: false, global: true });
   const [starting, setStarting] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -141,7 +141,7 @@ export function HostedSessions({ now }: { now: Date }) {
         onStarted={(session) => { setOpenId(session.id); void list.refresh(); }} />
       <Sheet open={!!openId} onOpenChange={(o) => { if (!o) setOpenId(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
-          {openId && <HostedPanel key={openId} id={openId} now={now} onChanged={() => void list.refresh()} />}
+          {openId && <HostedPanel key={openId} id={openId} now={now} remoteControl={controls.get(openId)} onChanged={() => void list.refresh()} />}
         </SheetContent>
       </Sheet>
     </section>
@@ -447,7 +447,9 @@ function Confinement({ text, sandbox }: { text: string; sandbox: boolean }) {
 
 /** A hosted session's conversation from Imprint's own record, its permission
  * requests, the messages waiting for its turn to end, and a message box. */
-export function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged?: () => void }) {
+export function HostedPanel({ id, now, remoteControl, onChanged }: {
+  id: string; now: Date; remoteControl?: ReactNode; onChanged?: () => void;
+}) {
   const [session, setSession] = useState<HostedSession | null>(null);
   const [entries, setEntries] = useState<HostedEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -517,6 +519,7 @@ export function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onC
             )}
           </div>
         )}
+        {session?.state !== "ended" && remoteControl}
       </SheetHeader>
       <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" role="log"
         aria-label={`Conversation with ${session ? named(session) : "the agent"}`}

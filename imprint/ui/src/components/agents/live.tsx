@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   Bot, BookOpen, Brain, Check, Clock, Eye, FlaskConical, Globe, Hammer, Hourglass, KanbanSquare, LayoutGrid, Library, List,
   MessageCircleQuestion, MessageSquare, MessagesSquare, Monitor, Moon, MoreHorizontal, PencilLine, RotateCw, Send, Split, Square,
@@ -34,6 +34,7 @@ import { cn } from "@/lib/utils";
 import { ConversationPanel, type RemoteDevice } from "./conversation";
 import { HostedPanel, HostedSessions } from "./hosted";
 import { PromptAnswer } from "./prompt-answer";
+import { useRemoteControls } from "./remote-control";
 import { StopDialog } from "./stop-dialog";
 import { clientName, folderName, isHosted, messageState } from "./format";
 import { ago } from "./board/format";
@@ -167,6 +168,7 @@ export function LiveView() {
   const { simple } = useUiMode();
   const now = useNow(1000);
   const live = useCached<LiveReport>("agents-live", getLive, { refreshInterval: POLL_MS, persist: false });
+  const controls = useRemoteControls(live, now);
   // The session whose conversation is open in the side panel (ADR 0244); a remote
   // one carries its device so the panel asks over the live link (ADR 0251).
   const [talking, setTalking] = useState<Talking | null>(null);
@@ -218,6 +220,7 @@ export function LiveView() {
   const conversationDevice = talking?.remote && (devices.find((d) => d.fingerprint === talking.remote?.fingerprint)
     ?? { ...talking.remote, online: false });
   const open = talking ? (talking.remote ? remoteOpen(talking, devices) : data.agents.find((a) => a.id === talking.id)) ?? null : null;
+  const remoteControl = open && !talking?.remote ? controls.get(open.id) : null;
   const groups = { now, simple, layout, onChanged: () => void live.refresh(),
     onConversation: (agent: LiveAgent, remote?: Remote) => setTalking({ id: agent.id, remote, seen: agent }) };
   return (
@@ -225,7 +228,7 @@ export function LiveView() {
       <Summary data={data} counts={counts} shown={everyone} simple={simple} filter={shownFilter} onFilter={setFilter} layout={layout}
         onLayout={setLayout} />
       {/* Sessions Istaryo hosts: started, talked to and stopped here (ADR 0278), in the simple dashboard's Tasks too (ADR 0297). */}
-      <HostedSessions now={now} />
+      <HostedSessions now={now} controls={controls} />
       <AgentAccess />
       <Tabs value={tab} onValueChange={(next) => setProjects(next as LiveProjects)} className="gap-5">
         {tabbed && (
@@ -265,7 +268,7 @@ export function LiveView() {
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
-          ) : <AgentGroups agents={agentsShown} unfolded={unfolded} {...groups} />}
+          ) : <AgentGroups agents={agentsShown} controls={controls} unfolded={unfolded} {...groups} />}
           {reporting.map((device) => {
             const agents = listed(pick(device.agents, true));
             // A device with nothing to list is named among the active projects only, where Live opens.
@@ -280,9 +283,9 @@ export function LiveView() {
       <Sheet open={!!open} onOpenChange={(o) => { if (!o) setTalking(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
           {open && (isHosted(open) && !talking?.remote
-            ? <HostedPanel key={open.id} id={open.id} now={now} onChanged={() => void live.refresh()} />
+            ? <HostedPanel key={open.id} id={open.id} now={now} remoteControl={remoteControl} onChanged={groups.onChanged} />
             : <ConversationPanel key={`${talking?.remote?.fingerprint ?? "local"}:${open.id}`}
-              agent={open} now={now} remote={remoteFor(conversationDevice, open)} onChanged={groups.onChanged} />)}
+              agent={open} now={now} remote={remoteFor(conversationDevice, open)} remoteControl={remoteControl} onChanged={groups.onChanged} />)}
         </SheetContent>
       </Sheet>
       <p className="text-xs text-muted-foreground">
@@ -309,8 +312,8 @@ function agentCount(n: number): string {
 
 /** Agents grouped by project, those that need your answer first; those idle for over 30 minutes fold away, unless
  * `unfolded`: the idle projects hold little else. */
-function AgentGroups({ agents, remote, unfolded = false, now, simple, layout, onChanged, onConversation }: GroupProps & {
-  agents: LiveAgent[]; remote?: Remote; unfolded?: boolean;
+function AgentGroups({ agents, remote, controls, unfolded = false, now, simple, layout, onChanged, onConversation }: GroupProps & {
+  agents: LiveAgent[]; remote?: Remote; controls?: ReadonlyMap<string, ReactNode>; unfolded?: boolean;
 }) {
   const projects = [...new Set(agents.map((a) => a.project || ""))];
   const Heading = remote ? "h3" : "h2";
@@ -325,7 +328,7 @@ function AgentGroups({ agents, remote, unfolded = false, now, simple, layout, on
       ? <AgentRow key={agent.id} agent={agent} now={now} remote={remoteFor(remote, agent)} onChanged={onChanged}
         onConversation={() => onConversation(agent, remote)} />
       : <AgentCard key={agent.id} agent={agent} now={now} simple={simple} remote={remoteFor(remote, agent)} onChanged={onChanged}
-        onConversation={() => onConversation(agent, remote)} />;
+        remoteControl={controls?.get(agent.id)} onConversation={() => onConversation(agent, remote)} />;
     const listClass = layout === "list"
       ? "divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
       : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
@@ -460,8 +463,8 @@ function Summary({ data, counts, shown, simple, filter, onFilter, layout, onLayo
   );
 }
 
-function AgentCard({ agent, now, simple, remote, onChanged, onConversation }: {
-  agent: LiveAgent; now: Date; simple: boolean; remote?: RemoteDevice; onChanged: () => void; onConversation: () => void;
+function AgentCard({ agent, now, simple, remote, remoteControl, onChanged, onConversation }: {
+  agent: LiveAgent; now: Date; simple: boolean; remote?: RemoteDevice; remoteControl?: ReactNode; onChanged: () => void; onConversation: () => void;
 }) {
   const seconds = now.getTime() / 1000;
   const Icon = ACTIVITY_ICONS[agent.activity.kind] ?? Bot;
@@ -546,6 +549,7 @@ function AgentCard({ agent, now, simple, remote, onChanged, onConversation }: {
       {!agent.transcript && (
         <p className="text-xs text-muted-foreground">Its transcript is not found yet, so only its Istaryo calls show.</p>
       )}
+      {remoteControl}
 
       {/* One row: talking to it first, the rest in its menu, Stop apart. */}
       <div className="mt-auto flex items-center gap-1 border-t border-border pt-2">
