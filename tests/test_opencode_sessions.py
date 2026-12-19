@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from client_sessions import WORK, OpenCodeStore
+from client_sessions import WORK, OpenCodeStore, runs_below
 
 from imprint import client_database, opencode_sessions, session_learn, session_log, transcripts
 
@@ -77,6 +77,7 @@ class OpenCodeSessionTests(unittest.TestCase):
         env.start()
         os.environ.pop('OPENCODE_DB', None)
         self.addCleanup(env.stop)
+        runs_below(self, self.tmp.name)
 
     def messages(self, path):
         return [said for record in transcripts.records(path) if (said := transcripts.message(record)) and said[1]]

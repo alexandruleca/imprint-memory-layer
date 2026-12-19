@@ -12,9 +12,33 @@ import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
+
+from imprint import session_log
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'client_sessions'
 WORK = '/home/person/work/shop-front'
+
+
+def runs_below(test, root):
+    """Make ``session_log.of_run`` judge only the part of a path below
+    ``root``, the test's own temp folder, until the test ends. A Dispatched
+    run gives its commands a temp folder in ``.imprint/tmp/<id>`` (ADR 0324),
+    which would make every profile a test keeps there look like the run's
+    own. A run profile the test makes below ``root`` is still one."""
+    of_run = session_log.of_run
+    roots = {str(root), str(Path(root).resolve())}
+
+    def below(source):
+        text = str(source)
+        for prefix in roots:
+            if text == prefix or text.startswith(prefix + os.sep):
+                return of_run(text[len(prefix):])
+        return of_run(source)
+
+    patcher = patch.object(session_log, 'of_run', below)
+    patcher.start()
+    test.addCleanup(patcher.stop)
 
 
 def recorded(name):

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from client_sessions import WORK, GrokSession
+from client_sessions import WORK, GrokSession, runs_below
 
 from imprint import cli_conversations, cli_summarize, grok_sessions, learning_health, session_learn, session_log, transcripts
 
@@ -21,6 +21,7 @@ class GrokSessionTests(unittest.TestCase):
         patcher = patch.object(grok_sessions, 'export_root', return_value=Path(folder.name) / 'grok_sessions')
         patcher.start()
         self.addCleanup(patcher.stop)
+        runs_below(self, folder.name)
 
     def records(self, path):
         return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
