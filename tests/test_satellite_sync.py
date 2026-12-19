@@ -343,7 +343,12 @@ class SatelliteExchangeTests(unittest.TestCase):
         os.environ.pop('IMPRINT_SYNC_SATELLITE', None)
 
     def test_the_board_and_notes_travel_both_ways_and_no_memory_reaches_the_phone(self):
-        from imprint import schedule
+        from imprint import artifacts, core_memories, registry, schedule
+        artifacts.create(title='On disk', description='A local page. Read it offline.',
+                         files={'index.html': '<p>On the laptop</p>'}, entry='index.html', workspace='default')
+        core_memories.add('Keep it short.')
+        registry.create('skill', registry.compose('skill', 'review', 'Check it', 'Read carefully.'))
+        registry.create('persona', registry.compose('persona', 'reader', 'Reader', 'Be precise.'))
         tasks.create(title='Made on the laptop', project='istaryo', workspace='default')
         person_notes.create('Buy the long cable before the demo.', workspace='default')
         schedule.create('reminder', message='Call Dan', in_='2h')
@@ -384,7 +389,15 @@ class SatelliteExchangeTests(unittest.TestCase):
         self.assertEqual(phone['attempted'], [])
         self.assertEqual(phone['loaded'], [])
         self.assertEqual(phone['tasks'], ['Made on the laptop', 'Made on the phone'])
-        self.assertEqual(phone['notes'], ['Buy the long cable before the demo.'])
+        self.assertEqual(phone['notes'], ['Buy the long cable before the demo.', 'Written offline.'])
+        self.assertEqual(phone['artifact'], '<p>On the laptop</p>')
+        self.assertEqual(phone['core'], ['Keep it short.'])
+        self.assertEqual(sorted(phone['skills']), ['reader', 'review'])
+        self.assertFalse(phone['applied'])
+        laptop_notes = person_notes.list_notes('default')['notes']
+        self.assertIn('Written offline.', [person_notes.get(n['id'], 'default')['body'] for n in laptop_notes])
+        phone_task = next(t for t in tasks.listing(workspace='default') if t['title'] == 'Made on the phone')
+        self.assertEqual(phone_task['comments'][0]['text'], 'On the train')
         self.assertEqual(phone['reminders'], ['Call Dan'])
         for dataset in sync_delta.MEMORY_DATASETS:
             self.assertEqual(phone['shown'][dataset], 0, dataset)  # not even a fact's or snapshot's key

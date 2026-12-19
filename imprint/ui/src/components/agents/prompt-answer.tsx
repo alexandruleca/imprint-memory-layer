@@ -25,10 +25,12 @@ import { clientName } from "./format";
  * with the allowlist entry it adds for every session; Grok's and OpenCode's
  * ends with the session. Its question takes only its options, or Skip.
  */
-export function PromptAnswer({ prompt, onAnswered, className, quiet = false, remote, refusal }: {
+export function PromptAnswer({ prompt, onAnswered, className, quiet = false, remote, refusal, confirmAnswer }: {
   prompt: AgentPrompt; onAnswered?: () => void; className?: string;
   remote?: { fingerprint: string; agent: string };
   refusal?: string;
+  /** Android passes the exact answer to its native confirmation dialog. */
+  confirmAnswer?: (answer: Answer) => Promise<{ state: string }>;
   /** No toast on success: where the answer shows in the conversation, above a message box a toast would cover on a phone. */
   quiet?: boolean;
 }) {
@@ -47,7 +49,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false, rem
     if (busy) return;
     setSending(true);
     try {
-      const { state } = await answerAgentPrompt(prompt.id, answer, remote);
+      const { state } = await (confirmAnswer ? confirmAnswer(answer) : answerAgentPrompt(prompt.id, answer, remote));
       setDone(true);
       if (!quiet) toast.success(said, { description: state === "delivered" ? `${client} has it.` : `${client} takes it within a moment.` });
       onAnswered?.();

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Istaryo spike</string>
+    <string name="app_name">Istaryo</string>
+    <string name="unlock">Unlock Istaryo</string>
 </resources>

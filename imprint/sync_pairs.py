@@ -23,6 +23,15 @@ from . import config, private_store
 # rotation. It belongs only in the authenticated paired exchange (ADR 0510).
 _local_push = None
 
+# Installed by the Android host before any store is opened. Keep wrapping
+# at the SQLite boundary so updates, retries and revocation use it too.
+_secret_store = None
+
+
+def set_secret_store(store) -> None:
+    global _secret_store
+    _secret_store = store
+
 
 def set_push_subscription(value: dict | None) -> None:
     """Offer this device's Web Push subscription, or withdraw it at the next handshake."""
@@ -53,6 +62,12 @@ def _loaded(body):
     Nothing rewrites rows for it; a change to a pairing stores what it read."""
     from . import sync_ws
     record = json.loads(body)
+    if 'wrapped_secret' in record:
+        if _secret_store is None:
+            raise ValueError('This pairing needs its device key')
+        record['secret'] = _secret_store.unwrap(record['id'], record.pop('wrapped_secret'))
+    elif _secret_store is not None:
+        raise ValueError('Unprotected development pairing. Clear the spike app data and pair again.')
     if isinstance(record.get('relay'), str):
         with contextlib.suppress(ValueError):  # one it cannot read fails where it is used, as before
             record['relay'] = str(sync_ws.parse_relay(record['relay']))
@@ -83,6 +98,9 @@ def get(pair_id):
 
 
 def _put(conn, record):
+    if _secret_store is not None:
+        record = record.copy()
+        record['wrapped_secret'] = _secret_store.wrap(record['id'], record.pop('secret'))
     conn.execute('INSERT OR REPLACE INTO pairs VALUES (?, ?)', (record['id'], json.dumps(record)))
 
 

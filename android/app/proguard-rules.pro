@@ -1,1 +1,3 @@
-# Chaquopy's AAR ships its own consumer rules; the spike calls Python only from MainActivity.
+# Chaquopy invokes these methods by name from Python.
+-keep class com.istaryo.satellite.PairKeys { public *; }
+-keep class com.istaryo.satellite.DashboardAssets { public *; }
