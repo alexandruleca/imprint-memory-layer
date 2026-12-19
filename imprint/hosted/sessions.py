@@ -472,9 +472,10 @@ class Session:
         dashboard (held: the lock)."""
         data = _data()
         for prompt in list(self.prompts.values()):
+            # Recorded first, as in _answered: the agent may end the call as soon as it hears.
+            self.record.decided(prompt['call'], prompt['title'], f'Not answered: {why}', None)
             if self.conn:
                 self.conn.respond(prompt['request'], prompt['unanswered'])
-            self.record.decided(prompt['call'], prompt['title'], f'Not answered: {why}', None)
             permission_prompts.release(data, prompt['record'])
         self.prompts.clear()
 
