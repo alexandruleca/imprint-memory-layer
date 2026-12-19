@@ -72,7 +72,10 @@ HTTP headers have a ten-second deadline, and idle HTTP keep-alive connections cl
 
 Only WebSocket requests reach rooms, so protocol errors go to sync clients alone; a browser on any address of the relay gets a static page that explains it ([`cmd/relay.html`](../cmd/relay.html), 404 off the root). The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner: Google Analytics loads only after a visitor accepts, then reports page views as `/` or `/not-found`, never the address itself, since a path may carry a share code; `--privacy-url https://…` gives the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)). `GET /health` returns `{"status","version","rooms","sessions","since"}`: open rooms, rooms both peers joined since the relay started (paired devices reconnect about once a minute, and each reconnect counts), and that start time. Counters live in memory and reset on restart. Any origin may read it, so the website can show the public relay's status.
 
-`istaryo relay --public-links <share host>` also serves Public links at `https://<id>.<share host>/` ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), and `/health` then adds `"public_links": "<share host>"`.
+Add `--public-links-api-origin https://sync.example.com` to enable the [independent viewer API](public-link-viewer.md).
+The client pins its paired relay, even if another relay reports the same sharing domain.
+Only the sharing device sends a provider token.
+For legacy installations `istaryo relay --public-links <share host>` also serves Public links at `https://<id>.<share host>/` ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), and `/health` then adds `"public_links": "<share host>"`.
 It also needs to know who may share through it ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)), and refuses to start with neither of these:
 
 - `--public-links-tokens <file>` lets only devices holding a token the file lists connect to `/_share`. Each line is `<label> <token>`: the label names the person, the token is at least 32 base64url characters, and lines starting with `#` are comments. A device sends its token as `Authorization: Bearer <token>`; without a listed one the upgrade gets 401 and no WebSocket. The relay compares tokens in constant time, keeps only their SHA-256, and logs labels, never tokens. It reads the file again when it changes, at each `/_share` upgrade and every 10 seconds, once it has not changed for 2 seconds (a file rewritten in place is empty for a moment), and then closes the connections made with a token the file no longer lists. A malformed line is logged by its line number and skipped; a file that cannot be read keeps the tokens last read, while one that cannot be read at start stops the relay.
@@ -83,13 +86,16 @@ The relay takes `--flag value` and `--flag=value` alike, and refuses to start on
 A device sends its token only to the relay its `share.token` names, as `<relay host>/<token>`, only over `wss://` (or `ws://` to `localhost`) and only when that relay's `/health` reports `"public_links_access": "token"`.
 
 `--public-links-block <file>` takes links down ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)).
-The file lists link ids, the first label of a link's address, one per line and optionally followed by `# note`; `<id>-p`, its page's label, names the same link, and lines starting with `#` are comments.
-A listed link's `GET /bundle` answers 410 with `Istaryo-Share-Ended: taken-down`, and the viewer says the relay's operator took it down and clears the page's origin as for any 410; no device is asked for it, and its visitors' running requests are cut.
+For v2 take the 24 characters after `v-` as the id.
+For v2 take the 24 characters after `v-` in the viewer or page name.
+The file lists link ids, the first label of a legacy link's address, one per line and optionally followed by `# note`; `<id>-p`, its page's label, names the same link, and lines starting with `#` are comments.
+A listed link's `GET /bundle` answers 410 with `Imprint-Share-Ended: taken-down`, and the viewer says the relay's operator took it down and clears the page's origin as for any 410; no device is asked for it, and its visitors' running requests are cut.
 The relay still remembers which device announced the link, so removing the id brings the link back at once, for as long as it has left.
 The relay reads the file again when it changes, at each `/bundle` request and every 10 seconds, once it has not changed for 2 seconds (a list rewritten in place is empty for a moment, and reading it then would lift every takedown); a malformed line is logged by its line number and skipped, a file that cannot be read keeps the ids last read, and one that cannot be read at start stops the relay.
 The share host takes the form devices accept: a DNS name of at least two labels, or `localhost`, with an optional port; links use `http` only under `localhost`, where browsers treat plain HTTP as secure.
-It needs wildcard DNS and a wildcard TLS certificate for `*.<share host>`.
-Under the share host only a link id's two names, `<id>` and `<id>-p`, are a link's; the share host itself and every other name under it, such as `sync.<share host>`, are the relay's own, with its page, `/health` and the sync rooms, so one domain can carry both.
+Only embedded delivery needs wildcard DNS and a wildcard TLS certificate for `*.<share host>`.
+The relay serves embedded links on `<id>` and `<id>-p` and rejects v2 viewer and page names.
+The apex and `sync.<share host>` can serve the relay page, `/health` and sync rooms.
 The public relay does this on `quentistaryo.com` and accepts what it costs: a blocklist entry for one shared page could reach sync, and until the domain is on the list below, shared pages can read its cookies ([ADR 0432](adr/0432-the-relay-and-public-links-move-to-quentistaryo-com.md)).
 A relay of your own avoids both.
 Make the share host a domain of its own, such as `examplelinks.net`, used for nothing else and never a subdomain of a site with other uses, and list it on the [Public Suffix List](https://publicsuffix.org/submit/): each link's page runs its own scripts with its own origin, and until the list names the share host, a page can set a cookie for the whole domain that every other link's pages, and the relay's own page, then receive.
@@ -121,11 +127,12 @@ After a 1012, and only then, a paired device's sync worker, a live link and the 
 A paired sync cut by the close resumes from the chunks the other device already acknowledged (below), while a one-shot `istaryo sync <code>` session has to be started again.
 Devices of earlier releases treat 1012 as any other close and come back at their usual pace.
 
-**Several instances act as one** with `istaryo relay --peers <dns name> --peer-secret <file>` ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
-The DNS name lists every instance, such as `tasks.<service>` on Docker Swarm or a headless Service on Kubernetes; each instance resolves it every 10 seconds, finds itself among the addresses, and asks the others whether they are there and draining.
-Instances talk to each other on `--peer-port` (8431 by default), which must differ from `--port` and which no proxy should reach.
-It listens on every network the instance joins, so those networks belong to the relay instances and their proxy alone; at most 32 connections may be proving themselves at once, 4 from one address, and one whose first bytes take more than 2 seconds is closed.
-Each side of a peer connection answers the other's random challenge with an HMAC-SHA256 of it under the secret, at least 16 bytes read from the file, so the secret never crosses the network; a connection that fails the challenge is closed, and only a proven peer is trusted with a client's `X-Forwarded-For`.
+**Several instances act as one** with `istaryo relay --peers <dns name> --peer-tls-cert <file> --peer-tls-key <file> --peer-tls-ca <file>`.
+The relay resolves the cluster name every 10 seconds and asks the other listed instances whether they are there and draining ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
+The private peer port (`--peer-port`, default 8431) requires mutual TLS 1.3 for every call and forward ([ADR 0507](adr/0507-relay-peers-require-mutual-tls.md)).
+Each side verifies the other against the private cluster CA, the cluster name and the member's address before trusting routing or a forwarded client address.
+See [peer certificates and migration](relay-peer-tls.md) before upgrading an HMAC-only cluster.
+A standalone relay needs no peer certificates.
 Each sync or live-link room and each Public link has a home instance, chosen from its name by rendezvous hashing over the instances that answer and do not drain.
 An instance that misses a call is passed over until it answers again, but its homes keep what it told them until it has been silent for a minute or comes back as a new instance, so a blip does not cut its links off or split its rooms.
 An instance a client reaches asks the home where the room or link lives and forwards the whole request or WebSocket there, byte for byte, over the peer port; a room not live anywhere opens at its home.

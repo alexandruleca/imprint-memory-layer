@@ -1061,7 +1061,7 @@ func TestRelayRefusesInvalidPortsBeforeListening(t *testing.T) {
 			out, err := c.CombinedOutput()
 			want := "--port takes a port number from 1 to 65535"
 			if value == "1" || value == "=65535" || value == "8430" {
-				want = "--peer-port and --peer-secret apply only with --peers"
+				want = "--peer-port, --peer-tls-* and --peer-secret apply only with --peers"
 			}
 			if err == nil || !strings.Contains(string(out), want) {
 				t.Fatalf("relay --port %q returned %v, %s; want error %q", value, err, out, want)
@@ -1073,7 +1073,7 @@ func TestRelayRefusesInvalidPortsBeforeListening(t *testing.T) {
 func TestRelayArgsRefuseAValueFlagWithNothingAfterIt(t *testing.T) {
 	// A shell-form command whose ${CF_IPS} expands to nothing ends with a
 	// bare --cloudflare: the relay must not start without its ranges.
-	for _, flag := range []string{"--cloudflare", "--trusted-proxy", "--peers", "--peer-secret", "--port"} {
+	for _, flag := range []string{"--cloudflare", "--trusted-proxy", "--peers", "--peer-secret", "--peer-tls-cert", "--peer-tls-key", "--peer-tls-ca", "--port"} {
 		if got, err := relayArgs([]string{"--port", "8430", flag}); err == nil {
 			t.Errorf("relayArgs took a bare trailing %s: %q", flag, got)
 		}

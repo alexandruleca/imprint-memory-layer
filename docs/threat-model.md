@@ -58,11 +58,20 @@ Each memory's `origin` names the Istaryo write path that stored it; callers cann
   Under settings that name a hook after a git event, Istaryo's git runs nothing that could start a hook and pushes nothing to such a repository; it pushes to a repository on this machine only by an absolute path ([ADR 0397](adr/0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md)).
   Deploy merges onto the base it has just fetched and pushes with a lease on it ([ADR 0239](adr/0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)); a failed fetch starts work only from the tip Istaryo itself last fetched ([ADR 0380](adr/0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md)).
   Deploy and Land make that merge in a repository of Istaryo's own, which takes every object through `index-pack`, so what they push holds only content the reviewed ids name, whatever the project's shared object store holds ([ADR 0395](adr/0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)).
+- **Public link keys are readable by the viewer.**
+  [External viewing](public-link-viewer.md) separates code delivery from relay responses.
+  Embedded links trust the relay to deliver that code.
+  Endpoint, DNS, TLS, browser, release and gateway administrators remain trusted.
+  Relay denial of service, a holder saving or forging content, domain cookies and DNS rebinding are outside the protection of origin validation.
+  Preview titles and descriptions are public unless switched off.
 - **Sync uses established cryptography only.**
   SPAKE2 turns the share code's PIN into a key, HKDF-SHA256 derives a key per direction, and AES-256-GCM seals every frame ([sync](sync.md#end-to-end-encryption)).
   The relay sees sizes and timing, never content.
   The relay also bounds admitted WebSocket connections, waiting data and message I/O time ([ADR 0383](adr/0383-relay-work-is-bounded-by-connection-and-message-limits.md)), streams paired messages so a connection holds one piece of one, and behind a proxy it trusts counts each client on its own ([ADR 0388](adr/0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md)).
-  Several relay instances accept each other on a peer port of their own only after a challenge answered with an HMAC-SHA256 under a shared secret that never crosses the network, and trust a forwarded client address only from a proven instance ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
+  Relay instances use mutual TLS 1.3 with a private CA on their peer port for coordination, routing metadata, client addresses and forwarded streams ([ADR 0507](adr/0507-relay-peers-require-mutual-tls.md)).
+  Both ends check discovery membership and the cluster and member identities before trusting a peer.
+  Authorized relays still see routing data and client addresses, and observers can see network endpoints, timing and traffic sizes.
+  Protect the signing key and discovery DNS and [rotate compromised credentials](relay-peer-tls.md#rotate-credentials).
   The serving device approves every one-time session, whatever device it names; paired devices sync without asking ([ADR 0366](adr/0366-every-one-time-sync-waits-for-the-serving-sides-approval.md)).
 - **Redaction runs on every write** and before every model call, and a write fails rather than store less redaction ([ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md)).
 

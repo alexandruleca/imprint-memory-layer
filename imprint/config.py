@@ -133,6 +133,14 @@ def hub_token() -> str | None:
     return _get("huggingface.token") or None
 
 
+def viewer_mode() -> str:
+    return _get("share.viewer_mode")
+
+
+def viewer_host() -> str:
+    return _get("share.viewer_host")
+
+
 def share_token() -> str:
     """The share token this device presents to its relay for Public links
     (ADR 0413), or "" when none is set. Resolved on every call, so a token
