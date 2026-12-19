@@ -32,7 +32,7 @@ func closeStatus(t *testing.T, conn *websocket.Conn) websocket.StatusCode {
 
 func drainingRelay(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
-	srv := httptest.NewServer(relayGate(relayServer("v1.2.3", relayPage, newShareRelay(shareTestHost))))
+	srv := httptest.NewServer(relayGate(relayServer("v1.2.3", relayPage, newShareRelay(shareTestHost), nil)))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { relayDraining.Store(false) })
 	return srv, "ws" + strings.TrimPrefix(srv.URL, "http")

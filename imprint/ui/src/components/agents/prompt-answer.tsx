@@ -20,6 +20,10 @@ import { clientName } from "./format";
  * terminal: Deny refuses it here, with the reason the agent sees; Allow is
  * given in the terminal, whose prompt "Ask in the terminal now" brings up at once.
  *
+ * A Codex request (ADR 0515) waits a few seconds before Codex asks in its
+ * terminal, which cannot answer meanwhile: Allow or Deny here, nothing else;
+ * once it closes, the terminal asks and Allow always stays there.
+ *
  * A session Istaryo hosts (ADRs 0281, 0477) has no terminal: its request offers
  * its client's own choices, once, always and not. Cursor's always is labelled
  * with the allowlist entry it adds for every session; Grok's and OpenCode's
@@ -239,7 +243,14 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false, rem
         <p className="text-[11px] text-muted-foreground">Allow always: {prompt.suggestions.join("; ")}.</p>
       )}
       {deny}
-      <p className="text-[11px] text-muted-foreground">Or answer it in its terminal; the first answer counts.</p>
+      {prompt.client === "codex" ? (
+        <p className="text-[11px] text-muted-foreground">
+          Codex asks in its terminal if nobody answers here
+          {prompt.expires_at ? ` within ${Math.max(1, Math.round(prompt.expires_at - prompt.created_at))} seconds of asking` : ""}.
+        </p>
+      ) : (
+        <p className="text-[11px] text-muted-foreground">Or answer it in its terminal; the first answer counts.</p>
+      )}
     </div>
   );
 }

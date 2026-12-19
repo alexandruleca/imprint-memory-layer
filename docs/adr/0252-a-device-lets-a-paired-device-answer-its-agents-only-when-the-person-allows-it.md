@@ -5,7 +5,7 @@ description: Answering an agent's permission prompt or question, messaging it an
 
 - Status: Accepted
 - Date: 2026-11-29
-- Related: [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) (answering a prompt from this device's dashboard), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (messages to an agent), [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (Dispatched runs and their stop)
+- Related: [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) (answering a prompt from this device's dashboard), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (messages to an agent), [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (Dispatched runs and their stop); proposed, not in force until accepted: [ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md) (a browser controller paired with this device would also act on its agents, under permissions of its own and with a passkey for each approval), [ADR 0513](0513-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md) (a second switch per paired device, "Let `<device>` start sessions here", off by default)
 
 ## Context
 

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // installHookFixture copies Imprint's Python modules into an install whose
@@ -347,5 +348,47 @@ func TestCodexNoticesCommandPrintsOnce(t *testing.T) {
 		if by, err := os.ReadFile(filepath.Join(notices, session+".notice-by")); err != nil || string(by) != event {
 			t.Fatalf("%s left %q (%v) for the server", event, by, err)
 		}
+	}
+}
+
+// Codex runs a hook in the login shell, and in PowerShell on Windows (ADR
+// 0475). Its approval hook, from an install whose path has spaces and an
+// apostrophe, leaves a request of `codex exec` to Codex at once: nothing
+// printed, nothing recorded for the dashboard (ADR 0515).
+func TestCodexPermissionRequestCommandLeavesExecModeToCodex(t *testing.T) {
+	python := "python3"
+	if runtime.GOOS == "windows" {
+		python = "python"
+	}
+	interpreter, err := exec.LookPath(python)
+	if err != nil {
+		t.Skip("Python needed for hook execution fixture")
+	}
+	root := installHookFixture(t)
+	bp := Paths{ProjectDir: root, VenvPython: interpreter, DataDir: filepath.Join(root, "user's data")}
+	rollout := filepath.Join(root, "rollout.jsonl")
+	if err := os.WriteFile(rollout, []byte(`{"type":"session_meta","payload":{"originator":"codex_exec","source":"exec"}}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]any{"session_id": "s1", "turn_id": "t1", "transcript_path": rollout, "cwd": root,
+		"hook_event_name": "PermissionRequest", "model": "gpt", "permission_mode": "default", "tool_name": "Bash",
+		"tool_input": map[string]any{"command": "touch notes.txt", "description": "Allow it?"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := copilotShellCommand(CodexPermissionRequestCommand(bp))
+	child.Stdin = bytes.NewReader(payload)
+	var stderr bytes.Buffer
+	child.Stderr = &stderr
+	started := time.Now()
+	output, err := child.Output()
+	if err != nil || len(bytes.TrimSpace(output)) != 0 {
+		t.Fatalf("%v: printed %q, said %q", err, output, stderr.String())
+	}
+	if waited := time.Since(started); waited > 10*time.Second {
+		t.Fatalf("held exec mode's request for %s", waited)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(bp.DataDir, "prompts")); len(entries) != 0 {
+		t.Fatalf("recorded %d files", len(entries))
 	}
 }

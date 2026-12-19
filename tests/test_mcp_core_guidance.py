@@ -10,14 +10,14 @@ from imprint import read_api, server
 
 
 CORE = {'search', 'recall', 'get_memory', 'read_source', 'store', 'tasks', 'task_edit',
-        'device_context', 'skills', 'skill_edit', 'artifacts', 'artifact_edit'}
+        'device_context', 'skills', 'skill_edit', 'artifacts', 'artifact_edit', 'remote_control'}
 HIDDEN = ('file_chunks', 'neighbors', 'graph_scope', 'ingest_content', 'use_workspace',
           'list_sources', 'file_summary', 'kg_query', 'kg_edit', 'status', 'purge_sources')
 
 
 class CoreGuidanceTests(unittest.TestCase):
     def test_shipped_skill_only_names_core_tools_as_calls(self):
-        text = (Path(__file__).resolve().parents[1] / 'imprint/builtin_skills/imprint/SKILL.md').read_text()
+        text = (Path(__file__).resolve().parents[1] / 'imprint/builtin_skills/imprint/SKILL.md').read_text(encoding="utf-8")
         for name in HIDDEN:
             # Mentions of the full list as a configuration contrast are fine;
             # tool-call forms are not.

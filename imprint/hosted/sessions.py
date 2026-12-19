@@ -149,6 +149,7 @@ class Session:
         # before the first message goes out: never when the start fails first.
         self.before_first: Callable[[], None] | None = None
         self.run_id = f'hosted-{self.id}'
+        self.start_remote = False
         self.state = 'starting'         # starting, ready, stopping, ended
         self.turn = False               # a prompt is out
         self.turn_at: float | None = None
@@ -616,6 +617,7 @@ class Session:
             agent_activity.upsert_hosted(
                 self.id, client=self.client.hosted, pid=self.proc.pid if self.proc else 0, directory=self.place.get('path'),
                 workspace=self.workspace, model=self.model, started_at=self.started_at, run_id=self.run_id,
+                start_remote=self.start_remote,
                 agent_name=bridge.get('agent_name'), board_session=bridge.get('board_session') or f'hosted:{self.id}')
         except Exception:  # noqa: BLE001 - History can miss one refresh; the files still hold it
             pass
@@ -777,7 +779,7 @@ def _idle_loop() -> None:
 
 
 def start(project: str, text: str, *, model=None, mode=None, client: str = 'cursor', workspace: str | None = None,
-          task: dict | None = None, before_first: Callable[[], None] | None = None) -> dict:
+          task: dict | None = None, before_first: Callable[[], None] | None = None, remote_control: bool = False) -> dict:
     """Start a hosted session in ``project`` with ``text`` as its first
     message; Full when ``agents.hosted_max`` run already, LookupError or
     ValueError with why it cannot start. ``task`` names the Task it was
@@ -793,6 +795,7 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
         from .. import config
         workspace = config.get_active_workspace()
     session = Session(hosted, project.strip(), workspace, model, mode, task=task)
+    session.start_remote = remote_control
     session.before_first = before_first
     with _lock:
         cap = limit()

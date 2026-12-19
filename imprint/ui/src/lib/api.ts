@@ -1357,7 +1357,8 @@ export type LiveActivity = {
 };
 /**
  * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
- * a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277), or the
+ * a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277), a Codex
+ * approval request about to be asked in its terminal, Allow or Deny only (`client: "codex"`, ADR 0515), or the
  * request or question of a session this device hosts (`hosted`, ADR 0281).
  */
 export type AgentPrompt = {
@@ -1368,8 +1369,9 @@ export type AgentPrompt = {
   /** When it stops waiting; none for a hosted session's, which waits as long as its turn. */
   expires_at: number | null; answered?: boolean;
   session?: string; cwd?: string | null;
-  /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
-  client?: "cursor" | "grok" | "opencode" | null; terminal_allow?: boolean | null; answered_from?: string | null;
+  /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`).
+   * Codex's: Allow or Deny here until it closes, then its terminal asks. */
+  client?: "codex" | "cursor" | "grok" | "opencode" | null; terminal_allow?: boolean | null; answered_from?: string | null;
   /** The hosted session it belongs to (ADR 0281): answered with its client's own choices, a question with Skip. */
   hosted?: string | null; project?: string | null;
   /** The entries Cursor adds to its allowlist when Allow always is chosen, as it names them (`Shell(echo)`). */
@@ -1402,6 +1404,10 @@ export type LiveTokens = {
   cache_share: number | null; partial: boolean;
   rate_limit: { used_percent: number; window_minutes: number | null; resets_at: number | null } | null;
 };
+/** A local session's switch (ADR 0509). Its id follows the conversation, which can change on an OpenCode card. */
+export type RemoteControl = {
+  id: string; on: boolean; by: "person" | "agent" | "setting" | null; at: number | null;
+};
 export type LiveAgent = {
   id: string; board_session: string | null; name: string | null; client: string; client_version: string | null;
   model: string | null; directory: string | null; project: string; workspace: string | null; pid: number;
@@ -1414,6 +1420,8 @@ export type LiveAgent = {
   actions: LiveAction[]; tokens: LiveTokens | null; transcript: boolean; last_call_at: number | null;
   /** The person's last messages to it, oldest first (ADR 0245). */
   messages?: AgentMessage[];
+  /** Null when unavailable, omitted on paired devices. */
+  remote_control?: RemoteControl | null;
   /** Prompts its client shows, which the dashboard can answer (ADR 0249). */
   prompts?: AgentPrompt[];
   /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0283). */
@@ -1507,6 +1515,12 @@ export type LiveReport = {
 /** This device's running agents and what each is doing (ADR 0233), with linked devices' (ADR 0251). */
 export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
+}
+
+export function setRemoteControl(folder: string, id: string, on: boolean) {
+  return fetchAPI<{ session: RemoteControl }>("/api/agents/remote-control", {
+    method: "POST", body: JSON.stringify({ folder, action: on ? "on" : "off", id }),
+  });
 }
 
 // ── Hosted sessions (ADR 0278) ─────────────────────────────────

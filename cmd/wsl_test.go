@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -132,12 +133,16 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 			if err != nil || !strings.Contains(string(script), wslBridgeMarker) || !strings.Contains(string(script), filepath.Join(`D:\Relocated Imprint`, "imprint", "prompt_notices.sh")) {
 				t.Fatalf("prompt script: %s %v", script, err)
 			}
-			// Claude Code's permission prompts reach the Windows dashboard through the launcher (ADR 0249).
 			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-prompt' PostToolUseFailure") != want {
 				t.Fatalf("%s after a failed tool call: %s", target, encoded)
 			}
-			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-wsl' hook permission-request") != want ||
-				strings.Contains(string(encoded), "PermissionRequest") != (want == 1) {
+			// Claude Code's permission prompts (ADR 0249) and Codex's approval
+			// requests (ADR 0515) reach the Windows dashboard through the
+			// launcher, once each after two setups.
+			action := map[string]string{"claude-code": "permission-request", "codex": "codex-permission-request"}[target]
+			timeout := map[string]int{"claude-code": hooks.PermissionRequestTimeout, "codex": hooks.CodexPermissionRequestTimeout}[target]
+			if strings.Count(string(encoded), "imprint-wsl' hook "+action+"\"") != 1 || strings.Count(string(encoded), "\"PermissionRequest\"") != 1 ||
+				strings.Count(string(encoded), "permission-request") != 1 || !strings.Contains(string(encoded), fmt.Sprintf("\"timeout\":%d", timeout)) {
 				t.Fatalf("%s permission hook: %s", target, encoded)
 			}
 			if err := removeWSLProfile(p, target, local); err != nil {

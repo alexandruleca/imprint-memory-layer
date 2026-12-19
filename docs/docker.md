@@ -168,6 +168,10 @@ docker run -d \
 The relay is stateless — no volume required. `/health` reports status, release, open rooms and the sessions relayed since start for health checks, deploys and the website's live status (any origin may read it); any other plain HTTP request gets the page that explains the relay. Add `--ga4-id G-XXXXXXXXXX` to the relay command to count visits to that page in Google Analytics, for visitors who accept its consent banner, and `--privacy-url https://…` to link your privacy policy from the banner. Without `--ga4-id` the page loads no scripts. See [sync.md](./sync.md) for how
 peers authenticate through it.
 
+The relay also carries [remote control](./sync.md#remote-control-channel) on `/_remote`, where a device meets the browsers that control it, with frames sealed end to end and limits of its own ([ADR 0511](adr/0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: no device or browser uses it yet).
+It needs no setting and no new proxy route: devices and controllers reach it on the relay's usual address.
+Add `--no-remote` to the relay command to turn it off; `/health` then reports `"remote": false`, and both paths answer 404.
+
 Point clients at your host:
 
 ```bash
@@ -381,7 +385,7 @@ Every share response says `Cache-Control: no-store, no-transform`, so Cloudflare
 ## Several relay instances
 
 Several relay instances can act as one, so the relay can grow past one process's limits and an update or a node's failure cuts only the clients of one instance ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
-Each instance forwards every connection, byte for byte, to the instance where its sync room or Public link lives, so the proxy can send each client to any instance.
+Each instance forwards every connection, byte for byte, to the instance where its sync room, Public link or remote-control id lives, so the proxy can send each client to any instance.
 [sync.md](./sync.md) explains how they share the work.
 Before upgrading a cluster, follow [Mutual TLS between relay instances](relay-peer-tls.md) to issue certificates, provision Docker Secrets, cut over from HMAC and rotate credentials.
 Standalone relays need no peer credentials.
@@ -418,7 +422,8 @@ Keep `stop_grace_period` above 10 seconds, as the compose file's 15 do, so Docke
 - **imprint** — healthcheck hits `GET /api/version`. `docker logs -f imprint`
   tails the FastAPI / Qdrant output.
 - **imprint-relay** — healthcheck hits `GET /health` (returns
-  `{"status":"ok","version":"vX.Y.Z","rooms":N,"sessions":N,"since":"<start time>"}`,
+  `{"status":"ok","version":"vX.Y.Z","rooms":N,"sessions":N,"since":"<start time>","remote":true}`,
+  with `"remote":false` under `--no-remote`,
   and `"public_links":"<share host>"` with `"public_links_access":"token"` or `"open"`
   when the relay serves Public links, and `"instance"` and `"peers"` with `--peers`).
   While it drains it answers 503 with `"status":"draining"`.

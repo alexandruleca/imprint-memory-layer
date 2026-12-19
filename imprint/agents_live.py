@@ -423,8 +423,9 @@ PROMPT_FIELDS = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 's
 def prompts() -> list[dict]:
     """Claude Code's permission prompts and questions waiting on this
     device, as its PermissionRequest hook recorded them (ADR 0249), with
-    Cursor CLI's (ADR 0277) and those of the sessions this device hosts (ADR
-    0281); those whose hook or server has gone are dropped. A hosted one
+    Cursor CLI's (ADR 0277), Codex's (ADR 0515) and those of the sessions
+    this device hosts (ADR 0281); those whose hook or server has gone are
+    dropped. A hosted one
     matches no session's card: Live shows it on its hosted session's row."""
     from . import config, permission_prompts, processes
     try:
@@ -455,6 +456,8 @@ def _prompted(current: dict, prompt: dict) -> tuple[str, dict]:
         doing['label'] = 'Asks your permission'
     # Cursor's gate takes no approval from a hook: Deny here, Allow in its terminal (ADR 0277).
     hint = 'Deny it here, or allow it in its terminal' if prompt.get('terminal_allow') else 'Answer it here or in its terminal'
+    if prompt.get('client') == 'codex':  # Codex asks in its terminal only once its hook stops waiting (ADR 0515)
+        hint = 'Allow or deny it here; its terminal asks once this closes'
     if prompt.get('hosted'):
         hint = 'Answer it here'
     doing.update(hint=hint, prompt=_prompt_view(prompt), long=False)
@@ -625,7 +628,9 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
     Without ``tokens`` (who waits for the person, for the orb)
     sessions that ended today are left out: their transcripts are found and
     read only to count today's tokens, which then stay empty."""
-    return _live_report(now, tokens=tokens, answers_only=False)
+    from .page_reading import page_reading
+    with page_reading():
+        return _live_report(now, tokens=tokens, answers_only=False)
 
 
 def answer_report(now: float | None = None) -> dict:
@@ -754,6 +759,8 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
             for agent in bare:
                 agent['task'] = _task(held.get(agent.get('board_session')), None)
         return {'agents': agents, 'prompts': unmatched}
+    from . import remote_control
+    remote_control.attach(agents, {s['id']: s['remote_conversation'] for s in sessions if 'remote_conversation' in s})
     device = actors._device()
     others = [{'name': t['holder'].get('name'), 'client': t['holder'].get('client'), 'device': t['holder'].get('device'),
                'task': t['id'], 'title': t['title'], 'project': t['project'], 'status': t['status'],

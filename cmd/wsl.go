@@ -679,12 +679,15 @@ func wslLayoutOf(p wslProfile, target, dir, data string) wslLayout {
 	case "codex":
 		// Codex's notice hooks run the same script as Claude Code's (ADR 0275).
 		// env_vars forwards Dispatched session pins through Codex's short MCP
-		// allowlist, as the native Codex registration does (T-y91xj).
+		// allowlist, as the native Codex registration does (T-y91xj). Its
+		// approval requests reach the Windows dashboard through the launcher
+		// before Codex asks (ADR 0515).
 		codex := map[string]any{"command": launcher, "args": []any{"mcp"}, "env": map[string]any{},
 			"env_vars": []any{"IMPRINT_WORKSPACE", "IMPRINT_DISPATCH_RUN", "IMPRINT_DISPATCH_DEADLINE"}}
 		return wslLayout{registry: path.Join(dir, "config.toml"), rootKey: "mcp_servers", toml: true, spec: codex,
 			rules: path.Join(dir, "AGENTS.md"), rule: instructions.CodexRule, hooks: path.Join(dir, "hooks.json"),
-			prompt: path.Join(dir, wslPromptName), promptHooks: notices, hookSet: lifecycle}
+			prompt: path.Join(dir, wslPromptName), promptHooks: notices, hookSet: append(lifecycle,
+				wslHook{"PermissionRequest", "", "codex-permission-request", hooks.CodexPermissionRequestTimeout, false})}
 	case "copilot":
 		// The Copilot home's MCP servers, instructions and hooks (ADR 0057).
 		return wslLayout{registry: path.Join(dir, "mcp-config.json"), rootKey: "mcpServers",

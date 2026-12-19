@@ -987,6 +987,37 @@ test('a Cursor CLI call on the card is denied here or sent to its terminal, neve
   expect(answered[1]).toEqual({ id: 'dddd000011112222', body: { decision: 'terminal' } });
 });
 
+// A Codex approval request about to be asked in its terminal: Allow or Deny here, nothing else (ADR 0515).
+const codexRequest = { id: 'eeee000011112222', tool: 'Bash', kind: 'permission', description: 'Allow `touch notes.txt` outside the read-only sandbox?',
+  preview: 'touch notes.txt', questions: [], suggestions: [], created_at: now - 2, expires_at: now + 13, client: 'codex' };
+
+test('a Codex request on the card is allowed or denied here before its terminal asks', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const codexAgent = (id: string, request: typeof codexRequest) => agent({
+    id, name: id, client: 'codex', state: 'needs_answer', prompts: [request],
+    activity: { kind: 'running', label: 'Asks your permission', detail: '', since: request.created_at, long: false, rule: 'permission',
+      question: `Bash: ${request.description}`, options: [], hint: 'Allow or deny it here; its terminal asks once this closes', prompt: request } });
+  await mockLive(page, report([codexAgent('x1', codexRequest), codexAgent('x2', { ...codexRequest, id: 'ffff000011112222' })]));
+  const answered = await mockAnswers(page);
+  await page.goto('/agents/#live');
+  const asking = page.locator('li[data-agent="x1"]');
+  await expect(asking).toContainText('outside the read-only sandbox');
+  await expect(asking).toContainText('touch notes.txt');
+  await expect(asking).toContainText('Codex asks in its terminal if nobody answers here within 15 seconds of asking.');
+  await expect(asking.getByRole('button', { name: 'Allow always' })).toHaveCount(0);
+  await expect(asking.getByRole('button', { name: 'Ask in the terminal now' })).toHaveCount(0);
+  await asking.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(asking.getByTestId('prompt-answered')).toContainText('waiting for Codex');
+  await expect(page.getByText('Codex has it.')).toBeVisible();
+  expect(answered[0]).toEqual({ id: codexRequest.id, body: { decision: 'allow' } });
+  const other = page.locator('li[data-agent="x2"]');
+  await other.getByRole('button', { name: 'Deny' }).click();
+  await other.getByLabel('Why (optional)').fill('not today');
+  await other.getByRole('button', { name: 'Deny' }).click();
+  await expect(other.getByTestId('prompt-answered')).toBeVisible();
+  expect(answered[1]).toEqual({ id: 'ffff000011112222', body: { decision: 'deny', message: 'not today' } });
+});
+
 test('Allow always applies Claude Code\'s suggestion, and a failed answer says why', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockLive(page, report([prompted('p1', permission)]));

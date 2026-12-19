@@ -180,7 +180,10 @@ def shared(report: dict, workspaces: frozenset) -> dict:
     the workspaces it shares with it, counted again. Never the Board holders
     of other devices, prompts of sessions Live does not show, or today's
     totals, which count every workspace."""
-    agents = _within(report.get('agents'), workspaces)
+    # The switch belongs only to the host. Pairing shares the same agents
+    # and actions regardless of their switch (ADR 0509).
+    agents = [{key: value for key, value in agent.items() if key != 'remote_control'}
+              for agent in _within(report.get('agents'), workspaces)]
     out = {'now': report.get('now'), 'device': report.get('device'), 'agents': agents, 'counts': _counts(agents)}
     # Hundreds of agents may outgrow a frame: show the first ones and say how many more.
     if len(_compact(out)) > FRAME_LIMIT - 1024:

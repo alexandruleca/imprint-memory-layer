@@ -434,6 +434,7 @@ def find(sessions: list[dict], now: float, *, hooks: Iterable[dict] = (), runs: 
                 kept[session['id']], _shown[session['id']] = source.path, (source, source.session.folder.name)
                 if session['id'] in told and session.get('connected'):
                     _stand_for(session, source.session.folder.name)
+                    session['remote_conversation'] = source.session.folder.name
                 if session.get('transcript') != source.path and grok_sessions.talked_to(source.session.folder):
                     agent_activity.set_transcript(session['id'], source.path)
                     session['transcript'] = source.path
@@ -495,7 +496,12 @@ def _opencode(servers: list[tuple[dict, str | None, list[_OpenCode]]], kept: dic
         before_these = len(further)
         for session, path, source in served:
             name, last = session['id'], used(session)
-            if not server.get('connected') or not (opencode_sessions.running(session) or now - last < QUIET):
+            active = server.get('connected') and (opencode_sessions.running(session) or now - last < QUIET)
+            # Even before its first MCP call, Live knows which conversation
+            # the card shows. An idle card may already belong to History.
+            if name == main[0]['id']:
+                server['remote_conversation'] = name if active else None
+            if not active:
                 if _settled.get(name) != last:
                     agent_activity.record_served(name, server, started_at=max(server['started_at'], (session['created'] or 0) / 1000),
                                                  last_seen=last, transcript=path)
@@ -504,7 +510,8 @@ def _opencode(servers: list[tuple[dict, str | None, list[_OpenCode]]], kept: dic
                 own = f"{server['id']}~{name}"
                 kept[own], _shown[own] = path, (source, name)
                 further.append({**server, 'id': own, 'board_session': f'process:{own}', 'agent_name': None, 'calls': 0, 'errors': 0,
-                                'last_tool': None, 'started_at': (session['created'] or 0) / 1000, 'last_seen': last})
+                                'last_tool': None, 'started_at': (session['created'] or 0) / 1000, 'last_seen': last,
+                                'remote_conversation': name})
         if not server.get('connected'):
             continue
         if server['id'] in told:

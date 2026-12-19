@@ -114,6 +114,17 @@ func sourcedNotices(bp Paths, event string) string {
 func CodexSessionStartCommand(bp Paths) string { return powershellCommand(bp, "session-start") }
 func CodexStopCommand(bp Paths) string         { return powershellCommand(bp, "stop") }
 
+// CodexPermissionRequestCommand offers an approval request of a Codex
+// session in a terminal to the dashboard, which may allow or deny it, for
+// CodexPermissionRequestTimeout less five seconds before Codex's own prompt
+// shows (ADR 0515). Codex runs the hook before its prompt and waits for it;
+// a hook past its timeout is stopped and Codex asks as without it.
+func CodexPermissionRequestCommand(bp Paths) string {
+	return powershellCommand(bp, "codex-permission-request")
+}
+
+const CodexPermissionRequestTimeout = 20
+
 // CodexNoticesCommand prints the same notice to a Codex session, for event
 // (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0275). The
 // login shell need not be a POSIX shell, so the script runs in sh rather than

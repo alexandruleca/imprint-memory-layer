@@ -430,7 +430,7 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── Recall ───────────────────────────────────────────────────────────
     "mcp.tools": {
-        "help": "Which tools every new coding-client Istaryo MCP session on this device lists. \"core\" (the default) lists ten: search, recall, get_memory, read_source, store, tasks, task_edit, device_context, skills and skill_edit, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. \"full\" lists every Istaryo tool. Claude Desktop and OpenClaw registrations pin full so those apps keep ingestion and graph tools; Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
+        "help": "Which tools every new coding-client Istaryo MCP session on this device lists. \"core\" (the default) lists thirteen tools including remote_control, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. \"full\" lists every Istaryo tool. Claude Desktop and OpenClaw registrations pin full so those apps keep ingestion and graph tools; Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
         "example": "full: when agents need file_chunks, neighbors, graph_scope, ingest_content or use_workspace as MCP tools.",
     },
     "recall.llm": {
@@ -475,6 +475,14 @@ HELP: dict[str, dict[str, str]] = {
     "agents.hosted_max": {
         "help": "How many sessions you started from Live (New session) may run at once on this device, in Cursor, Grok and OpenCode together. Istaryo runs each one and you talk to it in its panel, which says what confines it. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
         "example": "2: to keep at most two hosted sessions open at a time.",
+    },
+    "remote.sessions": {
+        "help": "Choose which new interactive sessions start with remote control on. Off by default. Hosted covers sessions Istaryo runs for you. All includes terminal sessions too. This pairs no controller.",
+        "example": "Choose hosted to start hosted sessions with remote control on and terminal sessions with it off.",
+    },
+    "remote.dispatched": {
+        "help": "Choose on to start new Dispatched runs with remote control on. They default to off even when remote.sessions is all. A Dispatched agent cannot change its switch.",
+        "example": "Keep off to decide separately for each run.",
     },
     "dispatch.concurrency": {
         "help": "How many Dispatched sessions may run at once on this device, across every workspace whose Dispatcher you switched on, counting ones started with istaryo tasks dispatch run. Each one works in its own worktree and uses your client's usage. 1 by default; 0 starts none.",

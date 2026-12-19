@@ -27,6 +27,10 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   - what it is doing and for how long: Editing *file*, Building, Testing, Running *command*, Reading code, Searching the web, Searching or Saving to Istaryo, Updating the Board, Delegating or Thinking, else Waiting for you (15 minutes after its turn ends), then Idle;
   - the Task it holds, as Working on, Reviewing or Taking over, with its last checkpoint's next step;
   - its context in use (with a bar where the client reports its window, as Codex does), its tokens in one line (all input with its cached share, and output; the split and thinking in the tooltip), and its last three actions.
+- Each local session has its own **Remote control** switch on its card and in its conversation panel when available ([ADR 0509](../adr/0509-remote-control-is-a-switch-on-each-agent-session.md)).
+  When it is on, the line below the switch says who turned it on (you, the agent or a setting) and how long ago.
+  If Istaryo does not know the session's folder, you can see the switch but cannot change it here.
+  The switch lasts until the session ends and never appears for a paired device's agents.
 - A row in **List** shows the agent, what it is doing (or what it asks you), its Task, its context in use, and **Message**, **Conversation**, its menu and **Stop**, for many agents at a glance.
 - An agent **needs your answer** by any of three rules, read from its transcript ([ADR 0246](../adr/0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)): a choice question it asked is pending (Claude Code's AskUserQuestion or a plan to approve, Codex's request_user_input, Grok's AskQuestion, OpenCode's question), shown with its options and "Answer it in its terminal"; its turn ended on a question, shown as "Asked you something" with the question quoted, until you prompt it again;
   or a shell command, an edit or a web fetch has had no result for a minute, shown as "May be waiting for your permission in its terminal" with the call, which a long test run also triggers since the transcript cannot show a permission prompt.
@@ -40,7 +44,7 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   A guess made before a session's own record arrives can give way to it.
 - **Grok** and **OpenCode** sessions read the same way from an export of their databases ([ADR 0478](../adr/0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)).
   A question either asks with its own tool shows with its options; it is answered in the terminal.
-  After `/new` in Grok the card and the panel go on with the new conversation.
+  After `/new` in Grok the card and the panel go on with the new conversation, and so does the window's remote-control switch.
   OpenCode has one Istaryo server for all conversations in a folder.
   The card shows the one at work, else the one used last, and others at work or used in the last 15 minutes have a card each.
   A message to one of them waits for that conversation, which hears it once it has called Istaryo.
@@ -54,6 +58,11 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
 - A Cursor CLI session started in a terminal shows a shell or MCP call Cursor is about to ask about on its card, in its conversation panel and in **Needs you**, for 10 seconds before Cursor's own prompt appears in the terminal ([ADR 0277](../adr/0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md)): **Deny** refuses it, with an optional reason the agent sees, and **Ask in the terminal now** brings Cursor's prompt up at once.
   Allow is given only in the terminal, since Cursor's hooks cannot approve a call; after the 10 seconds the call leaves the dashboard and Cursor asks there as always.
   Calls Cursor runs by itself (allowlisted, sandboxed, Run Everything, Auto-review), print-mode runs and Dispatched sessions are not held.
+- A Codex session started in a terminal shows a request Codex is about to ask you to approve (a command outside its sandbox, a patch, an MCP tool) on its card, in its conversation panel and in **Needs you**, for 15 seconds before Codex's own prompt appears in the terminal ([ADR 0515](../adr/0515-the-dashboard-allows-or-denies-a-codex-request-before-codex-asks-in-its-terminal.md)).
+  **Allow** lets it run, and **Deny** refuses it, with an optional reason the agent sees; a paired device you let answer your agents has the same two.
+  Allow always is given only in the terminal, since Codex's hook cannot add to its rules; after the 15 seconds the request leaves the dashboard and Codex asks there as always.
+  The terminal cannot answer during those seconds, but **Esc** there ends the turn and the request leaves the dashboard.
+  Requests in `codex exec`, Dispatched runs, the editor extension, subagents and automatic review are not held.
 - **Message** writes to any running agent on this device, with or without a Task ([ADR 0245](../adr/0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)).
   The message is kept redacted with the session on this device and never synced.
   A Claude Code session whose client gave Istaryo its cross-session inbox, and whose transcript Istaryo finds on this device, gets it there within seconds, even mid-turn or idle at its prompt, framed as a message from another session; it counts as delivered once the transcript shows Claude Code queued it.
@@ -93,3 +102,4 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   It shows with the active projects.
 - In the simple dashboard, Live has token figures behind **Details**.
   It has **Sessions you start here** and **New session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).
+  `istaryo rc start <client> [folder]` starts a hosted session with remote control on, as **New session** does, where the terminal holds the dashboard's secret ([hosted sessions](hosted-cursor.md)).

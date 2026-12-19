@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from fastmcp import Context, FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.server.transforms import Transform
 from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
@@ -63,7 +64,7 @@ workspace=<name> on every Istaryo call in that conversation.
 
 
 _CORE_TOOLS = {'search', 'recall', 'get_memory', 'read_source', 'store', 'tasks', 'task_edit',
-               'device_context', 'skills', 'skill_edit', 'artifacts', 'artifact_edit'}
+               'device_context', 'skills', 'skill_edit', 'artifacts', 'artifact_edit', 'remote_control'}
 _core_tool_profile = False
 
 _CORE_INSTRUCTIONS = """Istaryo Imprint stores local project context and durable decisions.
@@ -335,7 +336,7 @@ class _SessionNotice(Middleware):
     async def on_call_tool(self, context, call_next):
         result = await call_next(context)
         notice = _session.get('notice')
-        if not notice:
+        if not notice or context.message.name == 'remote_control':
             return result
         _session['notice'] = ''
         if context.message.name == 'use_workspace' or not isinstance(result, ToolResult):
@@ -357,19 +358,28 @@ class _BoardNotice(Middleware):
     result when no such hook runs (ADRs 0210, 0212, 0475)."""
 
     async def on_call_tool(self, context, call_next):
-        from . import client_session, tasks_tool
+        from . import agent_activity, client_session, tasks_tool
         client = _calling_client(context.fastmcp_context)
+        if context.message.name == 'remote_control':
+            # A client that introduced itself at discovery may omit its
+            # name on this call. Still require OpenCode's per-call id.
+            client = client or agent_activity.current()['client']
         by_hook = False
         try:
             by_hook = tasks_tool.call_begins(client, _request_meta(context), context.message.name)
-        except Exception:  # Learning it must never cost the agent its call.
-            pass
+        except Exception:  # Only the switch requires an unambiguous caller.
+            if context.message.name == 'remote_control':
+                raise ToolError('Could not identify the calling session') from None
         try:
             result = await call_next(context)
         finally:
             client_session.ended()
         try:
             tasks_tool.touch()
+            # A notice can contain links and other free text. Leave it for
+            # the hook or the next ordinary call (ADR 0509).
+            if context.message.name == 'remote_control' and not by_hook:
+                return result
             if by_hook:
                 tasks_tool.refresh_prompt_notices(client=client)
                 return result
@@ -545,6 +555,8 @@ class _UnknownArguments(Middleware):
         unknown = sorted(set(arguments) - accepted) if accepted is not None else []
         if not unknown:
             return await call_next(context)
+        if message.name == 'remote_control':
+            raise ToolError('Remote control takes only an action for this session')
         kept = {key: value for key, value in arguments.items() if key in accepted}
         # What an agent says beside a memory (a reason, a rationale) belongs to
         # it: store keeps text arguments as lines of the note.
@@ -609,6 +621,22 @@ def _search_context(workspace: str) -> str | None:
     context = wake_up(workspace=workspace)
     _woken_workspaces.add(workspace)
     return context
+
+
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
+def remote_control(action: Literal["on", "off", "status"]) -> str:
+    """Turn remote control on or off for this session only, or check its status.
+    Pairs nothing. Unavailable in Dispatched runs.
+    """
+    import sqlite3
+    from .remote_control import for_caller
+    try:
+        on = for_caller(action)
+    except ValueError as error:
+        raise ToolError(str(error)) from None
+    except (OSError, sqlite3.Error):
+        raise ToolError('Could not access remote control for this session') from None
+    return 'Remote control is on.' if on else 'Remote control is off.'
 
 
 @mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})

@@ -111,6 +111,42 @@ Each memory's `origin` names the Istaryo write path that stored it; callers cann
 - Landing merges a Task's branch into its base. Merging work the base already holds changes nothing.
   A step that acts outside the repository, such as a push, a pull request or a message to the person, can happen twice when the work runs twice.
 
+## Remote control
+
+This section is the threat model of a proposed design, not of current behaviour: remote control of agent sessions from a browser controller or a paired device ([ADR 0509](adr/0509-remote-control-is-a-switch-on-each-agent-session.md) to [ADR 0514](adr/0514-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md)).
+The local session switch and the relay's [`/_remote` channel](sync.md#remote-control-channel) are built, but no device or browser uses the channel yet.
+A controller is a browser the person pairs with one device; it acts for the person only within its permissions, its workspaces and the sessions whose remote-control switch is on ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+
+- **A leaked QR code.** The pairing QR carries the relay's address, the device's id and a one-time token in the URL's fragment, which browsers send to no server.
+  The token is valid for 10 minutes and opens nothing once a pairing is confirmed.
+  Both screens show the same 6-character code, and the device pairs only when the person confirms it there, so a stranger who scans a leaked QR is stopped as long as the person compares the codes.
+  What is left: a person who confirms without comparing, within those 10 minutes, pairs the stranger's browser; Devices then lists it, and Revoke ends it.
+- **A stolen phone or browser key.** The controller's P-256 key is non-extractable and stays in the browser's IndexedDB, so a script cannot copy it out, but whoever uses that browser uses the key.
+  Allow, Allow always and starting a session each need the person's passkey with user verification, every time; the device verifies its signature over the prompt's id and the decision before it acts ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+  Revoking the controller on the device takes effect at once, and a controller unused for 30 days expires.
+  What is left: until it is revoked, the thief sees the switched-on sessions in its scope and, with the `write` and `stop` permissions, sends messages and prompts and stops turns without a passkey.
+  A prompt to a remote-ready session is the person's turn, so the agent may do whatever its client allows without asking ([ADR 0512](adr/0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
+  Give a controller only the permissions and workspaces it needs.
+- **A compromised relay or viewer origin.** The relay forwards frames sealed with AES-256-GCM under keys only the controller and the device derive, and keeps nothing ([ADR 0511](adr/0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md)).
+  The controller's page comes from the independent viewer's pinned releases, never from the relay, so a compromised relay cannot serve a script that uses the key.
+  What is left: a relay sees addresses, ids, sizes and timing, and how many controllers a device has, and it can refuse or delay frames.
+  The viewer's operator, its release pipeline and the browser stay trusted.
+  A compromised viewer origin runs inside the controller's origin: it can use the key while the page is open, read what the controller may see, and send what the controller may send.
+  It can also show one decision while asking the passkey to sign another, since the passkey proves the person was present, not what the page showed them.
+- **A prompt-injected agent turning the switch on.** The `remote_control` tool acts only on the session that calls it, returns no link, token or key, pairs nothing and is refused in Dispatched runs ([ADR 0509](adr/0509-remote-control-is-a-switch-on-each-agent-session.md)).
+  Turning the switch on exposes that session only to controllers the person has already paired, and Live says the agent turned it on.
+  Pairing a controller, and granting starts on a device, are the person's acts alone.
+  What is left: an injected agent can show its own conversation to the person's controllers, or turn its switch off; it cannot give anyone else access.
+- **Remote approval of commands.** Allowing a prompt from a controller or a paired device runs a command on the device.
+  The device checks every request itself: the controller is not revoked or expired, it holds `approve`, the session is switched on and in scope, the prompt still waits, and the passkey's signature is valid.
+  A paired device needs ADR 0252's grant instead ([ADR 0252](adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)); a request forwarded to another device needs that device's grant to the forwarding device too, and names both.
+  Every action names its controller or device in the conversation, on the Task and in the history.
+  What is left: Allow always adds a lasting rule on the device, and a small screen shows less of a command than the terminal does.
+- **Starting sessions.** A controller needs its `start` permission and a passkey, and another device must first grant "Let `<device>` start sessions here", off by default and set only there ([ADR 0513](adr/0513-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)).
+  No agent can start one.
+- **Push.** A notification's content is encrypted with RFC 8291 for the controller's browser ([ADR 0514](adr/0514-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md)).
+  The browser's push service sees the endpoint, when each message is sent, its size and its urgency, plus the sending device's address and VAPID key; never the content.
+
 ## What Istaryo does not protect against
 
 - **Programs running as the same user.** They can read the data folder, including `data/qdrant.key`, the Board's database and the snapshots, and can act as the person.

@@ -360,7 +360,7 @@ class LocalInferenceSwitchTests(unittest.TestCase):
 class RegistrationTests(unittest.TestCase):
     def test_recall_is_a_read_only_tool_beside_the_unchanged_ones(self):
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertEqual(len(tools), 27)  # read_source joined in ADR 0081; skills and skill_edit in ADR 0170; tasks and task_edit in ADR 0208; mend_repair in ADR 0313; mend_decide in ADR 0491; artifacts and artifact_edit in ADR 0410
+        self.assertEqual(len(tools), 28)  # read_source joined in ADR 0081; skills and skill_edit in ADR 0170; tasks and task_edit in ADR 0208; mend_repair in ADR 0313; mend_decide in ADR 0491; artifacts and artifact_edit in ADR 0410; remote_control in ADR 0509
         self.assertIn('recall', tools)
         self.assertTrue(tools['recall'].annotations.read_only_hint)
         self.assertFalse(tools['recall'].annotations.destructive_hint)

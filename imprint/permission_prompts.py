@@ -22,9 +22,10 @@ place, so nothing the dashboard sends becomes the tool's input except a
 typed answer to a question.
 
 Cursor CLI's terminal calls use the same store, Deny only (ADR 0277), and so
-do the permission requests and questions of the Cursor sessions Imprint
-hosts over ACP (ADR 0281): there the dashboard server holds the request and
-takes the answer as a hook would.
+do Codex's approval requests in its terminal, Allow and Deny (ADR 0515), and
+the permission requests and questions of the Cursor sessions Imprint hosts
+over ACP (ADR 0281): there the dashboard server holds the request and takes
+the answer as a hook would.
 
 Stdlib only, Imprint's own included (``redaction`` is): the hook imports it.
 """
@@ -204,9 +205,10 @@ def check_answer(record: dict, answer) -> dict:
     a question, ``{"decision": "answer", "answers": [{"options": [0, 2],
     "text": "…"}, …]}``, one per question, options by their place. A Cursor
     call takes only deny and ``{"decision": "terminal"}``, which lets
-    Cursor's own prompt ask at once (ADR 0277). A hosted session's request
-    takes the choices its client offered, and its question options or
-    ``{"decision": "skip"}`` (ADR 0281)."""
+    Cursor's own prompt ask at once (ADR 0277). A Codex request takes allow
+    and deny only (ADR 0515). A hosted session's request takes the choices
+    its client offered, and its question options or ``{"decision": "skip"}``
+    (ADR 0281)."""
     if not isinstance(answer, dict):
         raise ValueError('An answer is an object with a decision')
     decision = answer.get('decision')
@@ -222,6 +224,8 @@ def check_answer(record: dict, answer) -> dict:
         if decision != 'terminal':
             raise ValueError(TERMINAL_ONLY)
         return {'decision': 'terminal'}
+    if record.get('client') == 'codex' and decision != 'allow':  # Codex's hook allows or denies only (ADR 0515)
+        raise ValueError(CODEX_ONLY)
     if decision == 'allow':
         if record.get('kind') == 'question':
             raise ValueError('Answer the question: choose its options or type an answer')
@@ -970,7 +974,19 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
     ask, Cursor went away or the time ran out. Cursor's prompt waits for this
     hook, so the terminal cannot answer meanwhile. The record and an answer it
     did not take are removed either way."""
-    record = cursor_describe(payload, wait_seconds=wait_seconds)
+    kept = _hold(cursor_describe(payload, wait_seconds=wait_seconds), data_dir, wait_seconds, poll, mark_all=False)
+    return cursor_output(kept) if kept is not None else None
+
+
+def _hold(record: dict, data_dir, wait_seconds: float, poll: float, mark_all: bool) -> dict | None:
+    """Write the record of a request whose client waits for this hook before
+    it asks in its own terminal (Cursor CLI, ADR 0277; Codex, ADR 0515), and
+    return the answer the dashboard gave within ``wait_seconds``, as kept;
+    None when none came, the client went away (its parent changes, outside
+    Windows) or stopped the hook. A taken answer is marked answered before the
+    record goes, every one with ``mark_all``, else only a paired device's, so
+    a later answer is told the first won. The record and an answer it did not
+    take are removed either way."""
     path = folder(data_dir) / f"{record['id']}.json"
     answer_path = _answer_paths(path)[0]
     parent = os.getppid() if os.name != 'nt' else None
@@ -988,11 +1004,11 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
         while time.monotonic() < deadline:
             kept = take(path, record)
             if kept is not None:
-                if kept.get('remote_device'):
+                if mark_all or kept.get('remote_device'):
                     _mark_answered(path, record, kept)
-                return cursor_output(kept)
+                return kept
             if parent is not None and os.getppid() != parent:
-                return None  # Cursor ended
+                return None  # the client ended
             time.sleep(poll)
         return None
     except _Stopped:
@@ -1005,6 +1021,113 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
                 signal.signal(number, previous)
             except (ValueError, OSError):
                 pass
+
+
+# ── Codex's approval requests in its terminal (ADR 0515) ──────────────
+#
+# Codex runs its PermissionRequest hook before it shows its own approval
+# prompt, and shows the prompt only once the hook ended without a decision
+# (checked with Codex 0.179 in a pty). Its hook can allow or deny; anything
+# else (updatedInput, updatedPermissions, interrupt) fails closed. So, as for
+# Cursor, the hook records the request, waits :data:`CODEX_WAIT_SECONDS` for
+# the dashboard's Allow or Deny, and then steps aside: Codex asks in its
+# terminal, where Allow always stays.
+
+CODEX_WAIT_SECONDS = 15     # how long Codex's own prompt waits for the dashboard; setup gives Codex's timeout 5 s more
+CODEX_TERMINAL = 'cli'      # the session_meta source of Codex's terminal UI; exec mode, editors and app servers name others
+CODEX_REVIEWERS = (None, 'user')  # the person reviews approvals; an automatic reviewer decides without a prompt
+CODEX_ONLY = 'Codex takes Allow or Deny from here; Allow always is given in its terminal'
+
+
+def _codex_session(transcript) -> tuple[dict, dict] | None:
+    """A Codex rollout's ``session_meta`` payload and its latest
+    ``turn_context`` payload (empty when none is in the last
+    :data:`TAIL_BYTES`); None when the rollout cannot be read."""
+    if not isinstance(transcript, str) or not transcript:
+        return None
+    try:
+        with open(transcript, 'rb') as handle:
+            first = handle.readline()
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - TAIL_BYTES))
+            tail = handle.read()
+    except OSError:
+        return None
+    try:
+        meta = json.loads(first)
+    except ValueError:
+        return None
+    if not isinstance(meta, dict) or meta.get('type') != 'session_meta' or not isinstance(meta.get('payload'), dict):
+        return None
+    for raw in reversed(tail.splitlines()):
+        if b'"turn_context"' not in raw:
+            continue
+        try:
+            record = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get('type') == 'turn_context' and isinstance(record.get('payload'), dict):
+            return meta['payload'], record['payload']
+    return meta['payload'], {}
+
+
+def codex_applies(payload, environ=None) -> bool:
+    """Whether this is an approval request Codex will ask the person about
+    in its own terminal, so the dashboard may answer it first. Its rollout
+    tells: ``session_meta.source`` is ``cli`` for the terminal, and the
+    turn's ``approvals_reviewer`` is the person. Dispatched runs
+    (``IMPRINT_DISPATCH_RUN``), ``codex exec``, editor and app-server
+    sessions, subagents, automatic review and a rollout that cannot be read
+    are left alone: the hook says nothing and Codex decides as before."""
+    environ = os.environ if environ is None else environ
+    if not isinstance(payload, dict) or payload.get('hook_event_name') != 'PermissionRequest' or environ.get('IMPRINT_DISPATCH_RUN'):
+        return False
+    if not all(isinstance(payload.get(key), str) and payload[key] for key in ('session_id', 'turn_id', 'tool_name')):
+        return False
+    found = _codex_session(payload.get('transcript_path'))
+    if found is None:
+        return False
+    meta, turn = found
+    return meta.get('source') == CODEX_TERMINAL and turn.get('approvals_reviewer') in CODEX_REVIEWERS
+
+
+def codex_describe(payload: dict, now: float | None = None, pid: int | None = None,
+                   wait_seconds: float = CODEX_WAIT_SECONDS) -> dict:
+    """The record the dashboard reads for one Codex request waiting to be
+    asked: the tool (``Bash``, ``apply_patch``, an MCP tool), Codex's reason
+    and the command, patch or arguments, redacted and shortened."""
+    now = time.time() if now is None else now
+    tool_input = payload.get('tool_input')
+    data = tool_input if isinstance(tool_input, dict) else {}
+    reason = data.get('description') if isinstance(data.get('description'), str) else ''
+    return {
+        'id': secrets.token_hex(8), 'session': payload['session_id'], 'transcript': payload.get('transcript_path') or None,
+        'cwd': payload.get('cwd') or None, 'client': 'codex', 'tool': payload['tool_name'], 'kind': 'permission',
+        'description': _short(reason) if reason else None, 'preview': _preview(payload['tool_name'], tool_input),
+        'questions': [], 'suggestions': [], 'digest': _digest(tool_input),
+        'pid': os.getpid() if pid is None else pid, 'created_at': now, 'expires_at': now + wait_seconds,
+    }
+
+
+def codex_output(answer: dict) -> dict:
+    """The hook's output for Codex: allow, or deny with the person's reason,
+    which Codex gives the model. Never ``updatedInput``,
+    ``updatedPermissions`` or ``interrupt``: Codex fails closed on them."""
+    if answer['decision'] == 'deny':
+        verdict = {'behavior': 'deny', 'message': DENIED + (f" They said: {answer['message']}" if answer.get('message') else '')}
+    else:
+        verdict = {'behavior': 'allow'}
+    return {'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': verdict}}
+
+
+def codex_wait(payload: dict, data_dir, wait_seconds: float = CODEX_WAIT_SECONDS, poll: float = 0.25) -> dict | None:
+    """Record the request, wait for the dashboard's Allow or Deny and return
+    the hook's output; None when none came, Codex went away or stopped the
+    hook (an interrupt ends its turn and the hook's process group). Codex's
+    prompt waits for this hook, so the terminal cannot answer meanwhile; once
+    it ends the record is gone and a later answer is refused."""
+    kept = _hold(codex_describe(payload, wait_seconds=wait_seconds), data_dir, wait_seconds, poll, mark_all=True)
+    return codex_output(kept) if kept is not None else None
 
 
 # ── Sessions Imprint hosts over ACP (ADR 0281) ────────────────────────

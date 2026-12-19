@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -144,6 +145,51 @@ func TestAnOlderCodexFindsNoServerCallInItsHooksFile(t *testing.T) {
 	}
 	if set, err := setCodexHook(path, hookSpec{"Stop", "", "a command", 5, false}, func() bool { asked = -1; return false }); !set || err != nil || asked < 0 {
 		t.Fatalf("a command hook needs no version: %v %v", set, err)
+	}
+}
+
+// Codex's approval requests in a terminal reach the dashboard through its
+// PermissionRequest hook on every platform, given five seconds beyond the
+// hook's own wait, and a second setup changes nothing (ADR 0515).
+func TestCodexHooksOfferApprovalRequestsToTheDashboard(t *testing.T) {
+	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
+	var found []hookSpec
+	for _, spec := range codexHooks(hp) {
+		if spec.event == "PermissionRequest" {
+			found = append(found, spec)
+		}
+	}
+	if len(found) != 1 || found[0].command != hooks.CodexPermissionRequestCommand(hp) || found[0].matcher != "" ||
+		found[0].async || found[0].timeout != hooks.CodexPermissionRequestTimeout {
+		t.Fatalf("PermissionRequest hooks %+v", found)
+	}
+	// Codex runs it in PowerShell on Windows, which needs the call operator for a quoted path.
+	if !strings.HasSuffix(found[0].command, " codex-permission-request '/opt/imprint/data'") ||
+		(runtime.GOOS == "windows") != strings.HasPrefix(found[0].command, "& '") {
+		t.Fatalf("command: %s", found[0].command)
+	}
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	if err := os.WriteFile(path, []byte(`{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","command":"my-own-approver"}]}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	current := func() bool { return true }
+	writeCodexHooks(path, hp, current)
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCodexHooks(path, hp, current)
+	second, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != string(second) {
+		t.Fatalf("a second setup changed the hooks:\n%s\n%s", first, second)
+	}
+	content := string(second)
+	if strings.Count(content, "codex-permission-request") != 1 || strings.Count(content, `"PermissionRequest"`) != 1 ||
+		!strings.Contains(content, "my-own-approver") || !strings.Contains(content, fmt.Sprintf(`"timeout": %d`, hooks.CodexPermissionRequestTimeout)) {
+		t.Fatalf("hooks: %s", content)
 	}
 }
 

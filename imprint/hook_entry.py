@@ -264,6 +264,8 @@ def main():
         return permission_request(payload, data_dir)
     if action == 'cursor-approval':
         return cursor_approval(payload, data_dir)
+    if action == 'codex-permission-request':
+        return codex_permission_request(payload, data_dir)
     if action == 'opencode-idle':
         # Imprint's OpenCode plugin: {"session_id", "cwd"} when a session goes
         # idle. The learner exports the session from OpenCode's database
@@ -338,6 +340,26 @@ def cursor_approval(payload, data_dir):
         decided = permission_prompts.cursor_wait(payload, data_dir)
     except Exception as error:  # noqa: BLE001 - Cursor's own prompt still asks
         print(f'Istaryo could not offer this call to the dashboard: {error}', file=sys.stderr)
+        return 0
+    if decided is not None:
+        print(json.dumps(decided))
+    return 0
+
+
+def codex_permission_request(payload, data_dir):
+    """Codex's PermissionRequest (ADR 0515): Codex runs it before its own
+    approval prompt and waits for it, so for a request in a terminal session
+    the hook offers it to the dashboard for a short wait. Prints allow or
+    deny only when the person answered there; otherwise nothing, and Codex
+    asks in its terminal. Dispatched runs, exec mode, editor and app-server
+    sessions and automatic review leave at once."""
+    from imprint import permission_prompts
+    try:
+        if not permission_prompts.codex_applies(payload):
+            return 0
+        decided = permission_prompts.codex_wait(payload, data_dir)
+    except Exception as error:  # noqa: BLE001 - Codex's own prompt still asks
+        print(f'Istaryo could not offer this request to the dashboard: {error}', file=sys.stderr)
         return 0
     if decided is not None:
         print(json.dumps(decided))

@@ -69,6 +69,7 @@ def connection() -> Iterator[sqlite3.Connection]:
 
 def _connect() -> sqlite3.Connection:
     """Open the shared connection once; only inside a connection() block."""
+    from . import remote_control
     global _conn
     if not getattr(_held, "depth", 0):
         raise RuntimeError("agent_activity's connection is used only inside `with agent_activity.connection()`")
@@ -160,6 +161,7 @@ def _connect() -> sqlite3.Connection:
         if column not in columns:
             conn.execute(f"ALTER TABLE agent_sessions ADD COLUMN {column} TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_sessions_served ON agent_sessions(served_by)")
+    remote_control.install(conn)
     conn.commit()
     _conn = conn
     return conn
@@ -179,9 +181,8 @@ def close() -> None:
 
 def _write(sql: str, params: tuple) -> None:
     try:
-        with connection() as conn:
+        with connection() as conn, conn:
             conn.execute(sql, params)
-            conn.commit()
     except (sqlite3.Error, OSError):
         pass
 
@@ -195,6 +196,7 @@ def start_session(directory: str | None, workspace: str | None) -> str:
     (``IMPRINT_HOSTED_SESSION``), the run id is kept so Live can hide this
     MCP bridge and show the hosted card instead (ADR 0283).
     """
+    from . import remote_control
     global _session_id
     _session_id = uuid.uuid4().hex
     now = time.time()
@@ -204,11 +206,17 @@ def start_session(directory: str | None, workspace: str | None) -> str:
     _write("DELETE FROM agent_sessions WHERE last_seen < ?", (now - RETENTION_DAYS * 86400,))
     _write("DELETE FROM agent_transcripts WHERE recorded_at < ?", (now - RETENTION_DAYS * 86400,))
     _write("DELETE FROM agent_messages WHERE sent_at < ?", (now - RETENTION_DAYS * 86400,))
-    _write(
-        "INSERT INTO agent_sessions (id, pid, directory, workspace, started_at, last_seen, hosted_run, client_pids) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (_session_id, os.getpid(), directory, workspace, now, now, hosted_run, above),
-    )
+    try:
+        with connection() as conn, conn:
+            conn.execute(
+                "INSERT INTO agent_sessions (id, pid, directory, workspace, started_at, last_seen, hosted_run, client_pids) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (_session_id, os.getpid(), directory, workspace, now, now, hosted_run, above),
+            )
+            if not hosted_run:
+                remote_control.start(conn, _session_id, dispatched=bool(os.environ.get('IMPRINT_DISPATCH_RUN')))
+    except (sqlite3.Error, OSError):
+        pass
     return _session_id
 
 
@@ -222,9 +230,20 @@ def name_client(name: str | None, version: str | None) -> None:
 
 def set_board(board_session: str, name: str | None = None) -> None:
     """Record this process's Board session and, when known, its agent name."""
-    if _session_id:
-        _write("UPDATE agent_sessions SET board_session = ?, agent_name = COALESCE(?, agent_name) WHERE id = ?",
-               (board_session, name, _session_id))
+    from . import remote_control
+    from .tasks.sessions import conversation_id
+    if not _session_id:
+        return
+    try:
+        with connection() as conn, conn:
+            conn.execute("UPDATE agent_sessions SET board_session = ?, agent_name = COALESCE(?, agent_name)"
+                         " WHERE id = ? AND ended_at IS NULL", (board_session, name, _session_id))
+            conversation = conversation_id(board_session)
+            if conversation and conn.execute("SELECT 1 FROM agent_sessions WHERE id = ? AND ended_at IS NULL"
+                                             " AND hosted_run IS NULL", (_session_id,)).fetchone():
+                remote_control.identify(conn, _session_id, conversation)
+    except (sqlite3.Error, OSError):
+        pass
 
 
 def rename(board_session: str, name: str) -> None:
@@ -311,7 +330,7 @@ def record_call(tool: str, started_at: float, duration_ms: float, *, ok: bool,
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (_session_id, tool, started_at, round(duration_ms, 1), int(ok), error, summary, result_chars),
     )
-    _write("UPDATE agent_sessions SET last_seen = ?, ended_at = NULL, workspace = COALESCE(?, workspace) WHERE id = ?",
+    _write("UPDATE agent_sessions SET last_seen = ?, workspace = COALESCE(?, workspace) WHERE id = ? AND ended_at IS NULL",
            (time.time(), workspace, _session_id))
 
 
@@ -349,6 +368,13 @@ def end_session() -> None:
     close()
 
 
+def end_conversation(conversation: str, *, server: str | None = None) -> None:
+    """Retire a switch while its client's MCP server is still running."""
+    owner = server or _session_id
+    if owner:
+        _write("DELETE FROM agent_remote_control WHERE session_id = ? AND conversation = ?", (owner, conversation))
+
+
 def is_hosted(session: dict) -> bool:
     """Whether a session, as recorded or as Live shows it, is one Istaryo
     hosts: its client is named ``<client>-hosted`` (ADRs 0283, 0477)."""
@@ -357,18 +383,19 @@ def is_hosted(session: dict) -> bool:
 
 def upsert_hosted(session_id: str, *, client: str, pid: int, directory: str | None, workspace: str | None,
                   model: str | None, started_at: float, run_id: str, agent_name: str | None = None,
-                  board_session: str | None = None) -> None:
+                  board_session: str | None = None, start_remote: bool = False) -> None:
     """Record or refresh a hosted session for Live and History (ADR 0283).
 
     The row's id is the hosted session id; ``client`` is ``cursor-hosted`` or
     another of its kind, so History and filters tell it apart from a terminal
     session. Its MCP bridge is a separate row with ``hosted_run`` set.
     """
+    from . import remote_control
     now = time.time()
     board = board_session or f'hosted:{session_id}'
     try:
-        with connection() as conn:
-            existing = conn.execute('SELECT id FROM agent_sessions WHERE id = ?', (session_id,)).fetchone()
+        with connection() as conn, conn:
+            existing = conn.execute('SELECT pid, ended_at, hosted_run FROM agent_sessions WHERE id = ?', (session_id,)).fetchone()
             if existing:
                 conn.execute(
                     'UPDATE agent_sessions SET pid = ?, directory = ?, workspace = COALESCE(?, workspace), '
@@ -383,7 +410,10 @@ def upsert_hosted(session_id: str, *, client: str, pid: int, directory: str | No
                     'model, board_session, agent_name, hosted_id, hosted_run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     (session_id, pid, client, directory, workspace, started_at, now, model, board, agent_name,
                      session_id, run_id))
-            conn.commit()
+            # Reopen keeps the History id, but starts a fresh switch.
+            if not existing or existing['ended_at'] is not None or existing['pid'] != pid or existing['hosted_run'] != run_id:
+                conn.execute('DELETE FROM agent_remote_control WHERE session_id = ?', (session_id,))
+                remote_control.start(conn, session_id, hosted=True, requested=start_remote)
     except (sqlite3.Error, OSError):
         pass
 
@@ -391,8 +421,11 @@ def upsert_hosted(session_id: str, *, client: str, pid: int, directory: str | No
 def end_hosted(session_id: str, *, ended_at: float | None = None) -> None:
     """Mark a hosted session finished so History lists it (ADR 0283)."""
     at = ended_at if ended_at is not None else time.time()
-    _write('UPDATE agent_sessions SET ended_at = ?, last_seen = ? WHERE id = ? AND ended_at IS NULL',
-           (at, at, session_id))
+    # Reopen reuses the hosted id. A bridge of the old run must never
+    # reach the new run's switch, even if it is still shutting down.
+    _write('UPDATE agent_sessions SET ended_at = ?, last_seen = ? WHERE ended_at IS NULL AND'
+           ' (id = ? OR hosted_run = (SELECT hosted_run FROM agent_sessions WHERE id = ?))',
+           (at, at, session_id, session_id))
     _write('UPDATE agent_sessions SET last_seen = ? WHERE hosted_id = ? OR id = ?', (at, session_id, session_id))
 
 
@@ -479,6 +512,7 @@ def record_served(session_id: str, server: dict, *, started_at: float, last_seen
     """A conversation that an OpenCode server's session held and that is over,
     as a session of History's own (ADR 0478). One that was used again since is
     counted anew."""
+    end_conversation(session_id, server=server["id"])
     _write("INSERT INTO agent_sessions (id, pid, client, client_version, directory, workspace, started_at, last_seen, ended_at,"
            " transcript, served_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,"
            " ended_at = excluded.ended_at, transcript = excluded.transcript, served_by = excluded.served_by, totals_at = NULL"

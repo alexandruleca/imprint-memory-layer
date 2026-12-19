@@ -1066,5 +1066,252 @@ class HostedRecordTests(DataCase):
         self.assertEqual(sorted(p.stem for p in self.records()), sorted([mine['id'], claude['id']]))
 
 
+# ── Codex's approval requests in its terminal (ADR 0515) ──────────────
+
+CODEX_ORIGINATORS = {'cli': 'codex-tui', 'exec': 'codex_exec', 'vscode': 'codex_vscode'}
+
+
+def codex_rollout(path, source='cli', reviewer='user', policy='on-request', turn=True):
+    """A Codex rollout's first lines as Codex 0.179.0-alpha.5.1 writes them:
+    its terminal UI says ``source: "cli"``, ``codex exec`` ``"exec"``, a
+    subagent an object; ``--approve-for-me`` makes the reviewer
+    ``auto_review`` (checked in a pty, 2026-12-19)."""
+    meta = {'id': '01a28d25-2c8e', 'originator': CODEX_ORIGINATORS.get(source, 'codex_exec') if isinstance(source, str) else 'codex_exec',
+            'source': source, 'cli_version': '0.179.0-alpha.5.1', 'cwd': '/home/alex/shop'}
+    context = {'turn_id': '01a28d25-36c2', 'approval_policy': policy, 'cwd': '/home/alex/shop'}
+    if reviewer is not None:
+        context['approvals_reviewer'] = reviewer
+    records = [{'timestamp': '2026-12-19T07:12:33.000Z', 'type': 'session_meta', 'payload': meta},
+               {'timestamp': '2026-12-19T07:12:36.042Z', 'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': '01a28d25-36c2'}}]
+    if turn:
+        records.append({'timestamp': '2026-12-19T07:12:36.148Z', 'type': 'turn_context', 'payload': context})
+    records.append({'timestamp': '2026-12-19T07:12:39.242Z', 'type': 'response_item',
+                    'payload': {'type': 'custom_tool_call', 'call_id': 'call_7c6d', 'name': 'exec', 'input': 'touch notes.txt'}})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(''.join(line(r) for r in records), encoding='utf-8')
+    return path
+
+
+def codex_payload(transcript, command='touch notes.txt', **extra):
+    """A PermissionRequest payload as Codex 0.179.0-alpha.5.1 sends it for an
+    escalated shell command (checked in a pty, 2026-12-19)."""
+    return {'session_id': '01a28d25-2c8e', 'turn_id': '01a28d25-36c2', 'transcript_path': str(transcript) if transcript else None,
+            'cwd': '/home/alex/shop', 'hook_event_name': 'PermissionRequest', 'model': 'gpt-6.3-astra', 'permission_mode': 'default',
+            'tool_name': 'Bash', 'tool_input': {'command': command, 'description': f'Allow `{command}` outside the read-only sandbox?',
+                                                'sandbox_permissions': 'require_escalated'}, **extra}
+
+
+class CodexCase(DataCase):
+    def setUp(self):
+        super().setUp()
+        self.rollout = codex_rollout(self.root / 'sessions' / 'rollout-2026-12-19T09-12-33-01a28d25-2c8e.jsonl')
+
+    def wait_in_thread(self, payload, wait_seconds=10):
+        result = {}
+        waiter = threading.Thread(target=lambda: result.update(out=pp.codex_wait(payload, self.data, wait_seconds=wait_seconds, poll=0.05)),
+                                  daemon=True)
+        waiter.start()
+        for _ in range(100):
+            if pp.pending(self.data):
+                break
+            time.sleep(0.05)
+        [record] = pp.pending(self.data)
+        return waiter, result, record
+
+
+class CodexTakesPartTests(CodexCase):
+    """The hook holds only a request Codex asks the person about in its own terminal."""
+
+    def test_a_request_in_codexs_terminal_takes_part(self):
+        self.assertTrue(pp.codex_applies(codex_payload(self.rollout), {}))
+        # A Codex that names no reviewer has none but the person.
+        self.assertTrue(pp.codex_applies(codex_payload(codex_rollout(self.root / 'old.jsonl', reviewer=None)), {}))
+        self.assertTrue(pp.codex_applies(codex_payload(codex_rollout(self.root / 'later.jsonl', turn=False)), {}))
+
+    def test_dispatched_runs_exec_mode_editors_subagents_and_automatic_review_are_left_alone(self):
+        self.assertFalse(pp.codex_applies(codex_payload(self.rollout), {'IMPRINT_DISPATCH_RUN': 'r1'}))
+        for name, rollout in (('exec', codex_rollout(self.root / 'exec.jsonl', source='exec', reviewer='auto_review')),
+                              ('exec asking the person', codex_rollout(self.root / 'exec-user.jsonl', source='exec')),
+                              ('editor', codex_rollout(self.root / 'vscode.jsonl', source='vscode')),
+                              ('subagent', codex_rollout(self.root / 'sub.jsonl', source={'subagent': {'other': 'guardian'}})),
+                              ('automatic review', codex_rollout(self.root / 'auto.jsonl', reviewer='auto_review'))):
+            self.assertFalse(pp.codex_applies(codex_payload(rollout), {}), name)
+
+    def test_requests_without_their_rollout_and_other_clients_payloads_never_take_part(self):
+        self.assertFalse(pp.codex_applies(codex_payload(None), {}))
+        self.assertFalse(pp.codex_applies(codex_payload(self.root / 'missing.jsonl'), {}))
+        self.assertFalse(pp.codex_applies(codex_payload(self.transcript), {}))  # a Claude Code transcript opens otherwise
+        self.assertFalse(pp.codex_applies(bash_payload(self.rollout), {}))  # Claude Code's names no turn
+        self.assertFalse(pp.codex_applies(cursor_shell(transcript_path=str(self.rollout)), {}))
+        self.assertFalse(pp.codex_applies({**codex_payload(self.rollout), 'hook_event_name': 'PreToolUse'}, {}))
+        self.assertFalse(pp.codex_applies({**codex_payload(self.rollout), 'tool_name': ''}, {}))
+        self.assertFalse(pp.codex_applies(None, {}))
+
+
+class CodexRecordTests(CodexCase):
+    def test_the_record_shows_the_request_redacted_with_codexs_reason(self):
+        command = f'curl -H "Authorization: token {GITHUB_TOKEN}" api'
+        record = pp.codex_describe(codex_payload(self.rollout, command), now=100.0, pid=7)
+        self.assertEqual((record['client'], record['tool'], record['kind'], record['session'], record['cwd'], record['transcript']),
+                         ('codex', 'Bash', 'permission', '01a28d25-2c8e', '/home/alex/shop', str(self.rollout)))
+        self.assertNotIn(GITHUB_TOKEN, json.dumps(record))
+        self.assertIn('outside the read-only sandbox', record['description'])
+        self.assertTrue(record['preview'].startswith('curl -H'))
+        self.assertEqual((record['suggestions'], record['questions'], record.get('terminal_allow')), ([], [], None))
+        self.assertEqual(record['expires_at'], 100.0 + pp.CODEX_WAIT_SECONDS)
+        patch_record = pp.codex_describe({**codex_payload(self.rollout), 'tool_name': 'apply_patch',
+                                          'tool_input': {'command': '*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch'}})
+        self.assertEqual((patch_record['tool'], patch_record['description']), ('apply_patch', None))
+        self.assertIn('*** Add File: a.txt', patch_record['preview'])
+        mcp = pp.codex_describe({**codex_payload(self.rollout), 'tool_name': 'mcp__fs__read', 'tool_input': {'path': 'notes.md'}})
+        self.assertEqual(mcp['preview'], '{\n "path": "notes.md"\n}')
+
+    def test_a_codex_request_takes_allow_or_deny_and_nothing_else(self):
+        record = pp.codex_describe(codex_payload(self.rollout))
+        self.assertEqual(pp.check_answer(record, {'decision': 'allow'}), {'decision': 'allow'})
+        self.assertEqual(pp.check_answer(record, {'decision': 'deny', 'message': ' not today '}), {'decision': 'deny', 'message': 'not today'})
+        for wrong in ({'decision': 'allow_always'}, {'decision': 'terminal'}, {'decision': 'answer', 'answers': []}, {'decision': 'skip'}):
+            with self.assertRaises(ValueError) as raised:
+                pp.check_answer(record, wrong)
+            self.assertEqual(str(raised.exception), pp.CODEX_ONLY)
+
+    def test_codex_gets_allow_or_deny_with_the_reason_and_nothing_it_fails_closed_on(self):
+        allow = pp.codex_output({'decision': 'allow'})
+        self.assertEqual(allow, {'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {'behavior': 'allow'}}})
+        deny = pp.codex_output({'decision': 'deny', 'message': 'not today'})['hookSpecificOutput']['decision']
+        self.assertEqual(deny, {'behavior': 'deny', 'message': pp.DENIED + ' They said: not today'})
+        self.assertEqual(pp.codex_output({'decision': 'deny', 'message': ''})['hookSpecificOutput']['decision']['message'], pp.DENIED)
+
+    def test_the_dashboards_allow_reaches_codex_first_and_a_second_answer_is_refused(self):
+        waiter, result, record = self.wait_in_thread(codex_payload(self.rollout))
+        self.assertEqual(record['client'], 'codex')
+        with self.assertRaises(ValueError):
+            pp.answer(self.data, record['id'], {'decision': 'allow_always'})
+        self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'allow'}, settle=5), {'state': 'delivered'})
+        with self.assertRaises(LookupError) as raised:
+            pp.answer(self.data, record['id'], {'decision': 'deny'})
+        self.assertEqual(str(raised.exception), pp.ALREADY)
+        waiter.join(10)
+        self.assertEqual(result['out']['hookSpecificOutput']['decision'], {'behavior': 'allow'})
+        self.assertEqual([p.suffixes for p in pp.folder(self.data).iterdir()], [['.answered', '.json']])
+
+    def test_the_dashboards_deny_reaches_codex_with_the_persons_reason(self):
+        waiter, result, record = self.wait_in_thread(codex_payload(self.rollout))
+        self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'deny', 'message': 'not today'}, settle=5), {'state': 'delivered'})
+        waiter.join(10)
+        self.assertEqual(result['out']['hookSpecificOutput']['decision']['message'], pp.DENIED + ' They said: not today')
+
+    def test_without_an_answer_the_terminal_asks_and_a_later_answer_is_refused(self):
+        started = time.monotonic()
+        waiter, result, record = self.wait_in_thread(codex_payload(self.rollout), wait_seconds=0.5)
+        waiter.join(10)
+        self.assertIsNone(result['out'])
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(self.records(), [])
+        with self.assertRaises(LookupError) as raised:
+            pp.answer(self.data, record['id'], {'decision': 'allow'})
+        self.assertEqual(str(raised.exception), pp.CLOSED)
+        self.assertLessEqual(pp.CODEX_WAIT_SECONDS + 5, 20)  # setup's Codex timeout (CodexPermissionRequestTimeout) covers it
+
+    def test_a_request_whose_hook_codex_stopped_leaves_the_dashboard_and_a_later_answer_is_refused(self):
+        # An interrupt in the terminal ends the turn and kills the hook's process group, record left behind.
+        from imprint import processes
+        ended = subprocess.Popen([sys.executable, '-c', 'pass'])
+        ended.wait(10)
+        record = {**pp.codex_describe(codex_payload(self.rollout)), 'pid': ended.pid}
+        pp._write(pp.folder(self.data) / f"{record['id']}.json", record)
+        self.assertEqual(pp.pending(self.data, alive=processes.is_alive), [])
+        with self.assertRaises(LookupError) as raised:
+            pp.answer(self.data, record['id'], {'decision': 'allow'})
+        self.assertEqual(str(raised.exception), pp.CLOSED)
+
+
+class CodexHookProcessTests(CodexCase):
+    def hook(self, env):
+        environment = {**{k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE_CODE_', 'IMPRINT_', 'CODEX_'))}, **env}
+        return subprocess.Popen([sys.executable, str(ROOT / 'imprint' / 'hook_entry.py'), 'codex-permission-request', str(self.data)],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+
+    def run_hook(self, payload, env):
+        process = self.hook(env)
+        out, _ = process.communicate(json.dumps(payload), timeout=30)
+        return out
+
+    def test_dispatched_runs_and_exec_mode_decide_as_before_at_once(self):
+        exec_mode = codex_rollout(self.root / 'exec.jsonl', source='exec', reviewer='auto_review')
+        started = time.monotonic()
+        self.assertEqual(self.run_hook(codex_payload(self.rollout), {'IMPRINT_DISPATCH_RUN': 'r1'}), '')
+        self.assertEqual(self.run_hook(codex_payload(exec_mode), {}), '')
+        self.assertLess(time.monotonic() - started, pp.CODEX_WAIT_SECONDS)
+        self.assertEqual(self.records(), [])
+
+    def test_the_hook_prints_the_dashboards_allow(self):
+        process = self.hook({})
+        process.stdin.write(json.dumps(codex_payload(self.rollout)))
+        process.stdin.close()
+        for _ in range(200):
+            found = pp.pending(self.data)
+            if found:
+                state = pp.answer(self.data, found[0]['id'], {'decision': 'allow'}, settle=10)
+                break
+            time.sleep(0.05)
+        out = process.stdout.read()
+        process.wait(20)
+        process.stdout.close()
+        process.stderr.close()
+        self.assertEqual(json.loads(out), {'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {'behavior': 'allow'}}})
+        self.assertEqual(state, {'state': 'delivered'})
+
+
+class CodexLiveTests(CodexCase):
+    def test_a_codex_request_on_its_card_says_the_terminal_asks_once_it_closes(self):
+        prompt = pp.codex_describe(codex_payload(self.rollout))
+        state, doing = agents_live._prompted({'kind': 'running', 'label': 'Running', 'detail': ''}, prompt)
+        self.assertEqual((state, doing['label']), ('needs_answer', 'Asks your permission'))
+        self.assertEqual(doing['hint'], 'Allow or deny it here; its terminal asks once this closes')
+        self.assertEqual((doing['prompt']['client'], doing['prompt']['suggestions']), ('codex', []))
+
+    def test_needs_you_names_codex_for_a_request_whose_session_live_does_not_show(self):
+        from imprint import needs_you
+        prompt = {**agents_live._prompt_view(pp.codex_describe(codex_payload(self.rollout))), 'session': '01a28d25-2c8e',
+                  'cwd': '/home/alex/shop'}
+        with patch('imprint.agents_live.answer_report', return_value={'agents': [], 'prompts': [prompt]}):
+            [row] = needs_you._answers('default')
+        self.assertIn('Codex asks: Bash: Allow `touch notes.txt` outside the read-only sandbox?', row['reason'])
+        self.assertEqual((row['title'], row['prompt']['client']), ('Codex in /home/alex/shop', 'codex'))
+
+
+class CodexLiveReportTests(LiveCase):
+    def test_a_codex_request_lands_on_its_sessions_card_and_the_api_takes_only_allow_or_deny(self):
+        from test_agents_live import codex, iso
+        now = float(int(time.time()))
+        folder = '/home/alex/code/shop'
+        self.session('codex-mcp-client', folder, started=now - 100)
+        rollout = self.transcript(self.home / '.codex' / 'sessions' / 'rollout.jsonl', [
+            codex('session_meta', now - 95, {'cwd': folder, 'timestamp': iso(now - 95), 'source': 'cli'}),
+            codex('event_msg', now - 90, sub='task_started')])
+        agents_live.agent_activity.record_transcript('01a28d25-2c8e', 'codex', folder, str(rollout))
+        agents_live.agent_activity._write('UPDATE agent_transcripts SET recorded_at = ?', (now - 98,))
+        mine = {**pp.codex_describe(codex_payload(rollout), now=now), 'pid': os.getpid()}
+        pp._write(pp.folder(self.data) / f"{mine['id']}.json", mine)
+        with patch.object(agents_live, '_runs', return_value=[]):
+            report = agents_live.live(now)
+        [agent] = report['agents']
+        self.assertEqual((agent['client'], agent['state']), ('codex', 'needs_answer'))
+        self.assertEqual([p['id'] for p in agent['prompts']], [mine['id']])
+        self.assertEqual(agent['activity']['hint'], 'Allow or deny it here; its terminal asks once this closes')
+        self.assertEqual(report['prompts'], [])
+        from imprint.api import app
+        from dashboard_client import dashboard_client
+        client = dashboard_client(app)
+        [listed] = client.get('/api/agents/prompts').json()['prompts']
+        self.assertEqual((listed['client'], listed['suggestions']), ('codex', []))
+        refused = client.post(f"/api/agents/prompts/{mine['id']}/answer", json={'decision': 'allow_always'})
+        self.assertEqual((refused.status_code, refused.json()['error']), (400, pp.CODEX_ONLY))
+        sent = client.post(f"/api/agents/prompts/{mine['id']}/answer", json={'decision': 'allow'})
+        self.assertEqual(sent.status_code, 200)
+        self.assertIn(sent.json()['state'], ('sent', 'delivered'))
+
+
 if __name__ == '__main__':
     unittest.main()

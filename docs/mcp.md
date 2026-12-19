@@ -4,8 +4,8 @@ description: The full and core MCP tool profiles Istaryo exposes to coding agent
 ---
 ## MCP Tools
 
-Coding-client MCP sessions expose **twelve core tools** by default: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts` and `artifact_edit`, with shorter schemas.
-Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 27 tools documented on this page.
+Coding-client MCP sessions expose **thirteen core tools** by default: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts`, `artifact_edit` and `remote_control`, with shorter schemas.
+Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 28 tools documented on this page.
 `IMPRINT_MCP_TOOLS=full` also selects the full profile for a new process.
 Dispatched sessions keep the full tools their prompts need.
 When [Board work on this device](tasks.md#board-work-on-this-device) is off, both profiles omit `tasks` and `task_edit`.
@@ -30,6 +30,17 @@ Every client's handshake instructions carry one line naming the device and the p
 It names the OS and its version, the architecture (`x64` or `arm64`), Apple Silicon, the WSL distribution a session runs in, and where embeddings ran when the model last loaded on this device.
 A session in WSL runs in Linux, so its line adds `this session runs in WSL (<distribution>), Linux` even when its server runs on the Windows host.
 `device_context` returns the same facts as its `platform` object: `device`, `os`, `os_version`, `arch`, `apple_silicon`, `wsl_distribution`, `session_os` and `accelerator`.
+
+### Remote control
+
+Use `remote_control(action="on")`, `remote_control(action="off")` or `remote_control(action="status")` in Claude Code, Codex, Cursor, Grok or OpenCode.
+The tool accepts only the action and reports whether remote control is on or off for the calling session.
+It returns no link, token, key or address and pairs nothing.
+Every action is refused in a Dispatched run, even when the person has enabled its switch.
+The switch stays on this device until the session ends.
+The person lists and sets switches with `istaryo rc`, and starts a hosted session with its switch on using `istaryo rc start`.
+The [settings](configuration.md#all-settings) apply to new sessions, and [the built-in skill](skills.md#built-in-skills-and-forks) handles requests in plain language.
+[ADR 0509](adr/0509-remote-control-is-a-switch-on-each-agent-session.md) describes the proposed controller and the switch it will use.
 
 ### Search & retrieval
 
@@ -128,7 +139,9 @@ Istaryo Imprint stays current through three mechanisms:
 
 - **beforeShellExecution / beforeMCPExecution hooks** (sync, Cursor) — offer a shell or MCP call Cursor will ask about to the dashboard for 10 s, where it can only be denied, before Cursor's own prompt shows; calls Cursor runs by itself, print mode and Dispatched runs go on at once ([ADR 0277](adr/0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md)).
 
-The hooks are installed by `istaryo setup` into `~/.claude/settings.json` (Cursor's into `~/.cursor/hooks.json`) and removed by `istaryo disable`.
+- **PermissionRequest hook** (sync, Codex) — offers a request Codex will ask about in its terminal to the dashboard for 15 s, where it can be allowed or denied, before Codex's own prompt shows; `codex exec`, Dispatched runs, the editor extension, subagents and automatic review decide at once ([ADR 0515](adr/0515-the-dashboard-allows-or-denies-a-codex-request-before-codex-asks-in-its-terminal.md)).
+
+The hooks are installed by `istaryo setup` into `~/.claude/settings.json` (Cursor's into `~/.cursor/hooks.json`, Codex's into `hooks.json` in `CODEX_HOME`) and removed by `istaryo disable`.
 
 ## Tool contract and safety
 

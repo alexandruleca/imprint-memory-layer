@@ -1670,6 +1670,30 @@ def api_agents_live():
     return agents_live.with_devices(shared_reads.shared("live", agents_live.live))
 
 
+@app.get("/api/agents/remote-control")
+def api_remote_control(folder: str):
+    """Local sessions in the given folder with their remote-control switches (ADR 0509)."""
+    from . import remote_control
+    try:
+        return {"sessions": remote_control.sessions(folder)}
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+
+
+@app.post("/api/agents/remote-control")
+def api_set_remote_control(body: dict):
+    """Set one switch as the person, naming a session when the folder has several."""
+    from . import remote_control
+    if body.get("action") not in ("on", "off") or body.keys() - {"action", "folder", "id"}:
+        return JSONResponse({"error": "Give a folder, action on or off, and optionally a session id"}, status_code=400)
+    try:
+        return {"session": remote_control.set_for_person(body.get("folder"), body["action"], body.get("id"))}
+    except remote_control.SelectionError as error:
+        return JSONResponse({"error": str(error), "sessions": error.sessions}, status_code=409)
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+
+
 @app.post("/api/agents/{session_id}/messages")
 async def api_agent_message(session_id: str, request: Request):
     """The person's message to a running agent session on this device

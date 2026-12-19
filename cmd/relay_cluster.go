@@ -3,13 +3,14 @@ package cmd
 // Several relay instances act as one (ADR 0415). With --peers <name>, an
 // instance resolves that DNS name every 10 seconds; the instances it lists
 // and that answer on the peer port are the members. Every sync or live-link
-// room and every Public link has a home among them, picked by rendezvous
-// hashing of its name, and the home knows where each of its keys is live.
+// room, every Public link and every remote-control id has a home among
+// them, picked by rendezvous hashing of its name, and the home knows where
+// each of its keys is live.
 //
 // A client that reaches an instance is forwarded, over the peer port, to the
 // instance that holds its key: a room's client after asking the room's home
-// where it is, a link's visitor to the link's home, which forwards it on to
-// an instance where a device announced the link. A key opens at its home
+// where it is, a link's visitor or a remote controller to its home, which
+// forwards it on to an instance where a device announced the link or id. A key opens at its home
 // when it is live nowhere, and it stays where it opened while it is in use:
 // an instance that holds keys of another home registers them there, again
 // whenever the members change, so a change of members never moves them.
@@ -64,8 +65,9 @@ const (
 	// forwards waits its turn rather than being refused, which would look
 	// like the peer being down.
 	relayPeerDialsAtOnce = 2
-	// A registration lists at most every link and room one instance may
-	// hold (256 connections of 1,000 links each).
+	// A registration lists at most every link, room and remote-control id
+	// one instance may hold (256 connections of 1,000 links, or of 64 ids,
+	// each).
 	relayPeerBodyLimit   = 32 << 20
 	relayPeerAnswerLimit = 4 << 20
 	// A forwarded request passes through at most the entry and the home.
@@ -110,6 +112,8 @@ type relayLocal interface {
 	room(id string) (live, paired bool)
 	rooms() []string
 	links() []string
+	// remotes is every remote-control id a device announced here.
+	remotes() []string
 	announces(id string) bool
 	// closeUnpaired closes, with 1012, the one client of a room that waits
 	// here while the room is open elsewhere.
@@ -118,9 +122,12 @@ type relayLocal interface {
 	closeFrom(instance string)
 }
 
-// relayProcess is the relay this process runs: its global rooms and, with
-// --public-links, its share relay.
-type relayProcess struct{ share *shareRelay }
+// relayProcess is the relay this process runs: its global rooms, its share
+// relay with --public-links, and its /_remote channel unless --no-remote.
+type relayProcess struct {
+	share  *shareRelay
+	remote *remoteRelay
+}
 
 func (p relayProcess) room(id string) (live, paired bool) {
 	roomsMu.Lock()
@@ -151,6 +158,13 @@ func (p relayProcess) links() []string {
 	return p.share.announcedLinks()
 }
 
+func (p relayProcess) remotes() []string {
+	if p.remote == nil {
+		return nil
+	}
+	return p.remote.announcedIDs()
+}
+
 func (p relayProcess) announces(id string) bool  { return p.share != nil && p.share.announces(id) }
 func (p relayProcess) closeUnpaired(id string)   { relayCloseUnpaired(id) }
 func (p relayProcess) closeFrom(instance string) { relayCloseForwardedFrom(instance) }
@@ -178,9 +192,10 @@ type relayCluster struct {
 	unlisted  bool     // warned that the name does not list this instance
 
 	// As a home: where keys live on other instances, by what they registered.
-	roomsAt map[string]string
-	linksAt map[string]map[string]struct{}
-	held    map[string]*relayHeld // holder address → what it registered
+	roomsAt   map[string]string
+	linksAt   map[string]map[string]struct{}
+	remotesAt map[string]map[string]struct{}
+	held      map[string]*relayHeld // holder address → what it registered
 	// As a holder: the homes holding a non-empty registration from here.
 	told map[string]bool
 
@@ -198,7 +213,7 @@ type relayPeerSeen struct {
 }
 
 type relayHeld struct {
-	rooms, links []string
+	rooms, links, remotes []string
 }
 
 func newRelayCluster(name string, port int, auth *relayPeerAuth, local relayLocal) *relayCluster {
@@ -208,7 +223,7 @@ func newRelayCluster(name string, port int, auth *relayPeerAuth, local relayLoca
 		resolveEvery: relayResolveEvery, registerEvery: relayRegisterEvery,
 		peers:   make(map[string]*relayPeerSeen),
 		roomsAt: make(map[string]string), linksAt: make(map[string]map[string]struct{}),
-		held: make(map[string]*relayHeld), told: make(map[string]bool),
+		held: make(map[string]*relayHeld), told: make(map[string]bool), remotesAt: make(map[string]map[string]struct{}),
 		dirty: make(chan struct{}, 1), poke: make(chan struct{}, 1),
 	}
 	if list := os.Getenv(relayTestPeersEnv); list != "" {
@@ -586,8 +601,32 @@ func (c *relayCluster) linkHome(id string) string {
 func (c *relayCluster) linkHolder(id string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.holderLocked(c.linksAt[id])
+}
+
+// remoteHome is remote-control id's home, or "" when that is this instance
+// or it runs alone (ADR 0511).
+func (c *relayCluster) remoteHome(id string) string {
+	members, self := c.view()
+	if home := relayHome("remote:"+id, members); home != self {
+		return home
+	}
+	return ""
+}
+
+// remoteHolder is, at remote-control id's home, an instance where a device
+// announced it, at random, or "" when none but this one did.
+func (c *relayCluster) remoteHolder(id string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.holderLocked(c.remotesAt[id])
+}
+
+// holderLocked picks one of the instances in at that answer, other than
+// this one, at random.
+func (c *relayCluster) holderLocked(at map[string]struct{}) string {
 	var found []string
-	for addr := range c.linksAt[id] {
+	for addr := range at {
 		if addr != c.self && !c.deadLocked(addr) {
 			found = append(found, addr)
 		}
@@ -628,7 +667,7 @@ func (c *relayCluster) registerLoop(stop <-chan struct{}) {
 // holds, which opened here while the members changed, is closed here if it
 // waits for its second client: that client reconnects and finds the first.
 func (c *relayCluster) registerAll() bool {
-	rooms, links := c.local.rooms(), c.local.links()
+	rooms, links, remotes := c.local.rooms(), c.local.links(), c.local.remotes()
 	c.mu.Lock()
 	sets := make(map[string]*relayRegistration)
 	add := func(key string) *relayRegistration {
@@ -651,6 +690,11 @@ func (c *relayCluster) registerAll() bool {
 	for _, id := range links {
 		if set := add("link:" + id); set != nil {
 			set.Links = append(set.Links, id)
+		}
+	}
+	for _, id := range remotes {
+		if set := add("remote:" + id); set != nil {
+			set.Remotes = append(set.Remotes, id)
 		}
 	}
 	for home := range c.told {
@@ -680,7 +724,7 @@ func (c *relayCluster) registerAll() bool {
 				return
 			}
 			c.mu.Lock()
-			if len(set.Rooms)+len(set.Links) > 0 {
+			if len(set.Rooms)+len(set.Links)+len(set.Remotes) > 0 {
 				c.told[home] = true
 			} else {
 				delete(c.told, home)
@@ -727,7 +771,14 @@ func (c *relayCluster) register(holder string, set relayRegistration) []string {
 		c.linksAt[id][holder] = struct{}{}
 		kept.links = append(kept.links, id)
 	}
-	if len(kept.rooms)+len(kept.links) > 0 {
+	for _, id := range set.Remotes {
+		if c.remotesAt[id] == nil {
+			c.remotesAt[id] = make(map[string]struct{})
+		}
+		c.remotesAt[id][holder] = struct{}{}
+		kept.remotes = append(kept.remotes, id)
+	}
+	if len(kept.rooms)+len(kept.links)+len(kept.remotes) > 0 {
 		c.held[holder] = kept
 	}
 	if seen := c.peers[holder]; seen == nil || seen.down {
@@ -752,6 +803,14 @@ func (c *relayCluster) purgeLocked(holder string) {
 			delete(set, holder)
 			if len(set) == 0 {
 				delete(c.linksAt, id)
+			}
+		}
+	}
+	for _, id := range held.remotes {
+		if set := c.remotesAt[id]; set != nil {
+			delete(set, holder)
+			if len(set) == 0 {
+				delete(c.remotesAt, id)
 			}
 		}
 	}
@@ -807,6 +866,9 @@ type relayRegistration struct {
 	Port     int      `json:"port"`
 	Rooms    []string `json:"rooms"`
 	Links    []string `json:"links"`
+	// Remote-control ids (ADR 0511); an instance of an earlier release
+	// sends none and ignores them.
+	Remotes []string `json:"remotes,omitempty"`
 }
 
 type relayRegistered struct {

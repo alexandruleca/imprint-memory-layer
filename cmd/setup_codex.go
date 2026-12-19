@@ -73,9 +73,10 @@ func SetupCodex(backend func() backendPaths) {
 		}
 	}
 
-	// Step 4: hooks.json: SessionStart and Stop, and the notice hooks after
-	// each tool call and on each prompt (ADR 0275). The Read|Grep gate and
-	// the search sentinel are Claude Code's; Codex relies on the AGENTS.md rule.
+	// Step 4: hooks.json: SessionStart and Stop, the notice hooks after each
+	// tool call and on each prompt (ADR 0275), and PermissionRequest (ADR
+	// 0515). The Read|Grep gate and the search sentinel are Claude Code's;
+	// Codex relies on the AGENTS.md rule.
 	hooksPath := platform.CodexHooksPath()
 	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir}
 	writeCodexHooks(hooksPath, hp, codexTakesServerCalls)
@@ -89,7 +90,7 @@ func SetupCodex(backend func() backendPaths) {
 	output.Info("MCP config: " + codexPath)
 	output.Info("Rule:       " + agentsPath)
 	output.Info("Hooks:      " + hooksPath)
-	output.Info("Review and trust the installed hooks in the client. This adapter installs SessionStart, Stop and the notice hooks (PostToolUse, UserPromptSubmit); other capabilities depend on the client version.")
+	output.Info("Review and trust the installed hooks in the client. This adapter installs SessionStart, Stop, the notice hooks (PostToolUse, UserPromptSubmit) and PermissionRequest, which offers a terminal session's approval requests to Istaryo's dashboard for a few seconds before Codex asks; other capabilities depend on the client version.")
 	output.Info("Next steps:")
 	output.Info("  1. Restart any running codex session to pick up the new MCP server + hooks")
 	output.Info("  2. In codex, verify the 'imprint' MCP server is listed")
@@ -97,17 +98,19 @@ func SetupCodex(backend func() backendPaths) {
 }
 
 // codexHooks are the hooks Imprint registers with Codex: SessionStart and
-// Stop, and the notice hooks after each tool call and on each prompt (ADRs
-// 0275, 0475). Codex sends the session id its hooks receive
-// in each MCP call's _meta, so the session's Imprint server names its notice
-// file after it. A hook without a command is a call of that server
-// (setCodexHook).
+// Stop, the notice hooks after each tool call and on each prompt (ADRs
+// 0275, 0475), and PermissionRequest, which offers a terminal session's
+// approval requests to the dashboard before Codex asks (ADR 0515). Codex
+// sends the session id its hooks receive in each MCP call's _meta, so the
+// session's Imprint server names its notice file after it. A hook without a
+// command is a call of that server (setCodexHook).
 func codexHooks(hp hooks.Paths) []hookSpec {
 	return []hookSpec{
 		{"SessionStart", "startup|resume", hooks.CodexSessionStartCommand(hp), 10, false},
 		{"Stop", "", hooks.CodexStopCommand(hp), 120, true},
 		{"PostToolUse", "", hooks.CodexNoticesCommand(hp, "PostToolUse"), 5, false},
 		{"UserPromptSubmit", "", hooks.CodexNoticesCommand(hp, "UserPromptSubmit"), 5, false},
+		{"PermissionRequest", "", hooks.CodexPermissionRequestCommand(hp), hooks.CodexPermissionRequestTimeout, false},
 	}
 }
 

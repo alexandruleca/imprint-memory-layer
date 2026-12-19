@@ -14,6 +14,7 @@ There is one implementation, [`imprint/sync_ws.py`](../imprint/sync_ws.py) (asyn
 
 Beside it, [`relay_cluster.go`](../cmd/relay_cluster.go) lets several instances act as one and [`relay_drain.go`](../cmd/relay_drain.go) ends one without losing its devices.
 For [Public links](artifacts.md#public-links), [`relay_share_tokens.go`](../cmd/relay_share_tokens.go) decides which devices may share, [`relay_share_block.go`](../cmd/relay_share_block.go) takes links down and [`relay_present.go`](../cmd/relay_present.go) carries [Presentations](artifacts.md#presentations).
+[`relay_remote.go`](../cmd/relay_remote.go) carries [remote control](#remote-control-channel) between a device and the browsers that control it.
 
 ```mermaid
 sequenceDiagram
@@ -70,7 +71,7 @@ A paired room passes each message on as it arrives, in 64 KiB pieces, so a conne
 An unpaired room expires after an hour. A paired room stays open until a peer disconnects or a transfer stalls, so a one-shot pull whose silent side only receives can finish.
 HTTP headers have a ten-second deadline, and idle HTTP keep-alive connections close after one minute. See [ADR 0383](adr/0383-relay-work-is-bounded-by-connection-and-message-limits.md) and [ADR 0388](adr/0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md).
 
-Only WebSocket requests reach rooms, so protocol errors go to sync clients alone; a browser on any address of the relay gets a static page that explains it ([`cmd/relay.html`](../cmd/relay.html), 404 off the root). The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner: Google Analytics loads only after a visitor accepts, then reports page views as `/` or `/not-found`, never the address itself, since a path may carry a share code; `--privacy-url https://…` gives the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)). `GET /health` returns `{"status","version","rooms","sessions","since"}`: open rooms, rooms both peers joined since the relay started (paired devices reconnect about once a minute, and each reconnect counts), and that start time. Counters live in memory and reset on restart. Any origin may read it, so the website can show the public relay's status.
+Only WebSocket requests reach rooms, so protocol errors go to sync clients alone; a browser on any address of the relay gets a static page that explains it ([`cmd/relay.html`](../cmd/relay.html), 404 off the root). The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner: Google Analytics loads only after a visitor accepts, then reports page views as `/` or `/not-found`, never the address itself, since a path may carry a share code; `--privacy-url https://…` gives the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)). `GET /health` returns `{"status","version","rooms","sessions","since","remote"}`: open rooms, rooms both peers joined since the relay started (paired devices reconnect about once a minute, and each reconnect counts), that start time, and whether the relay carries [remote control](#remote-control-channel). Counters live in memory and reset on restart. Any origin may read it, so the website can show the public relay's status.
 
 Add `--public-links-api-origin https://sync.example.com` to enable the [independent viewer API](public-link-viewer.md).
 The client pins its paired relay, even if another relay reports the same sharing domain.
@@ -133,10 +134,10 @@ The private peer port (`--peer-port`, default 8431) requires mutual TLS 1.3 for 
 Each side verifies the other against the private cluster CA, the cluster name and the member's address before trusting routing or a forwarded client address.
 See [peer certificates and migration](relay-peer-tls.md) before upgrading an HMAC-only cluster.
 A standalone relay needs no peer certificates.
-Each sync or live-link room and each Public link has a home instance, chosen from its name by rendezvous hashing over the instances that answer and do not drain.
+Each sync or live-link room, each Public link and each [remote-control](#remote-control-channel) id has a home instance, chosen from its name by rendezvous hashing over the instances that answer and do not drain.
 An instance that misses a call is passed over until it answers again, but its homes keep what it told them until it has been silent for a minute or comes back as a new instance, so a blip does not cut its links off or split its rooms.
 An instance a client reaches asks the home where the room or link lives and forwards the whole request or WebSocket there, byte for byte, over the peer port; a room not live anywhere opens at its home.
-A device's `/_share` connection stays on the instance it reached, which tells each of its links' homes about them; a visitor's requests go to the link's home and on to an instance where a device announced the link.
+A device's `/_share` and `/_remote` connections stay on the instance they reached, which tells the homes of its links and remote-control ids about them; a visitor's requests and a controller go to the home and on to an instance where a device announced the link or id.
 A room or link in use never moves when instances come or go: one that opened elsewhere while the instances were changing reports to its home, and when a room turns out to be open on two instances, the client waiting alone on the instance that reports it gets 1012 and reconnects to the other.
 Only a draining instance hands off what it holds, by closing its clients with 1012.
 Each instance counts its own limits, so with N instances the relay holds N times the rooms and connections above, and one client address can reach N times its per-address limits; a forwarded connection counts on both the instance it reached and the one that serves it.
@@ -380,6 +381,26 @@ While the dashboard server runs, it keeps a live link with each paired device it
 Pushes and `live` answers are filtered against the current pair scope under the send lock, immediately before the frame is sealed and written. Pausing a workspace while its report waits behind another frame removes its agents from that queued report too; the peer's pause has the same effect once received.
 
 The dashboard renews its watch for 15 seconds while the Agents page polls. A failed or timed-out watch request leaves the remote watch state unknown; the link retries the current wish every 2 seconds until acknowledged, including off when the page closed while the request waited. A late answer to an expired request is ignored.
+
+### Remote control channel
+
+A relay also carries remote control between a device and the browsers that control it, on `/_remote` at the relay's own address ([ADR 0511](adr/0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: the relay's side is built, and no device or browser uses it yet).
+A device holds one WebSocket to `/_remote` and announces a hash of each controller's key, or of the pairing secret its QR carries ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+The relay answers with the id it derives from each hash, and a controller opens `/_remote/<id>`.
+The relay joins the two and passes every frame on unchanged, sealed end to end, reading none of it; the messages are described in [`relay_remote.go`](../cmd/relay_remote.go).
+
+- **What it keeps.** Which connection announced which id and which controller is joined by it, in memory and nothing else; it logs no id and no frame.
+  It sees addresses, ids, how many controllers a device has, and the sizes and timing of frames.
+- **Who reaches whom.** A controller of an id that no device announces, on this instance or another, gets 404 before any WebSocket opens, and so does one whose device withdrew the id or left.
+  Any origin may open a controller's connection, while a device's carries no `Origin`, so no web page answers for controllers.
+- **Limits.** A frame carries at most 1 MiB, and a larger one closes its sender with 1009.
+  A device announces at most 64 hashes and takes 16 controllers at once; the next gets 503, and a newer controller on an id replaces the older.
+  A controller may send 100 frames at once and 50 a second, a device 400 and 200, and either is closed with 1008 past that.
+  Each direction of a join may fall 4 MiB behind, and all the joins of an instance 128 MiB: past that the join is closed with 1013, never the device or its other controllers.
+  A side that takes nothing for 5 seconds more is cut off without the close frame.
+  Its connections count against the connection limits above, and the relay pings them as it pings room members.
+- **Several instances.** A device's connection stays where it arrived, which registers its ids with their homes; a controller is forwarded to its id's home and on to that instance.
+- **Turning it off.** `istaryo relay --no-remote` turns the channel off: both paths answer 404, as any other path off the root, and `/health` says `"remote": false`.
 
 ### The share code
 
