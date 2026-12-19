@@ -53,6 +53,7 @@ import random
 import secrets
 import socket
 import sqlite3
+import sys
 import time
 from dataclasses import dataclass
 from typing import Awaitable, Callable
@@ -260,9 +261,26 @@ async def _claim(link: 'Link', body: dict):
     return await asyncio.to_thread(_take_claim, link, body)
 
 
+def _remember_satellite(fingerprint: str, is_satellite: bool) -> None:
+    """Write what a live hello said, satellite or not, into this device's
+    records of every pair with that device, as a paired handshake would, so
+    the Dispatcher in any process leaves a satellite out before its first
+    sync completes (ADR 0506)."""
+    from . import sync_pairs
+    try:
+        for record in sync_pairs.pairs():
+            if record['peer']['fingerprint'] == fingerprint and record.get('peer_satellite', False) is not is_satellite:
+                sync_pairs.update(record['id'], peer_satellite=is_satellite)
+    except (sqlite3.Error, OSError, ValueError) as error:  # the link still knows; the next hello or sync writes it
+        print(f'[imprint] live link could not record whether {fingerprint[:8]} is a satellite: {error}',
+              file=sys.stderr, flush=True)
+
+
 def _take_claim(link: 'Link', body: dict) -> dict:
     from . import config
     from .tasks import travel
+    if satellite.enabled():  # it runs no agents, so it holds no claim to weigh (ADR 0506)
+        raise LinkError('A satellite takes no claims')
     record = _claim_pair(link, body.get('pair'))
     if record is None:
         raise LinkError('That pairing is no longer active')
@@ -751,7 +769,7 @@ class Link:
             self._socket = ws
             told = self.scope.told()
             hello = {'live': self.speaks[0], 'min': self.speaks[1], 'name': socket.gethostname(), 'pairs': told,
-                     'claims': True, **self._capabilities()}
+                     'claims': not satellite.enabled(), **self._capabilities()}
             if plan.provider:
                 channel, peer = await sync_ws._accept(ws, plan.room, plan.secret)
                 self._check_identity(peer)
@@ -774,8 +792,9 @@ class Link:
             if not plan.provider:
                 await channel.send(hello)
             self._channel, self.version, self.theirs, self._told = channel, version, pairs, told
-            self.claims = theirs.get('claims') is True
             self.peer_satellite = theirs.get('satellite') is True
+            self.claims = theirs.get('claims') is True and not self.peer_satellite
+            await asyncio.to_thread(_remember_satellite, plan.fingerprint, self.peer_satellite)
             serves = theirs.get('serves')
             self.serves = frozenset(op for op in HOME_OPS if isinstance(serves, list) and op in serves)
             self._offered = tuple(hello.get('serves', ()))
@@ -1201,11 +1220,18 @@ def seen_at(fingerprint: str) -> float | None:
     return link.seen_at if link is not None else None
 
 
+def peer_is_satellite(fingerprint: str) -> bool:
+    """Whether that device said in its live hello that it is a satellite."""
+    link = _links.get(fingerprint)
+    return link is not None and link.peer_satellite
+
+
 def takes_claims(fingerprint: str, pair_id: str) -> bool:
     """Whether a claim can go to that device over its live link now, for the
     workspace of that pair; from any thread."""
     link = _links.get(fingerprint)
-    return link is not None and link.online and link.claims and _claim_pair(link, pair_id) is not None
+    return (link is not None and link.online and link.claims and not link.peer_satellite
+            and _claim_pair(link, pair_id) is not None)
 
 
 def _home(op: str, workspace: str) -> tuple[Link, str]:
