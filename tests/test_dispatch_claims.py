@@ -105,6 +105,17 @@ class BeforeStartingTests(DispatchCase):
         self.assertLess(time.monotonic() - begun, 30)
         self.assertEqual(run['outcome'], 'review')
 
+    def test_an_offline_satellite_is_not_waited_for_held_on_or_sent_the_claim(self):
+        # A phone seen a minute ago whose last exchange failed (ADR 0506).
+        pair = _pair(seen=60)
+        sync_pairs.update(pair['id'], peer_satellite=True, last_error="The other device hasn't answered")
+        with patch.object(sync_pairs, 'request_exchange', side_effect=AssertionError('an exchange was asked')), \
+                patch.object(live_link, 'call', side_effect=AssertionError('a claim went to the satellite')):
+            begun = time.monotonic()
+            run = dispatched.run(self.task)
+        self.assertLess(time.monotonic() - begun, 30)
+        self.assertEqual(run['outcome'], 'review')
+
     def test_the_client_starts_once_the_claim_has_reached_the_peer(self):
         pair = _pair(seen=30)
 

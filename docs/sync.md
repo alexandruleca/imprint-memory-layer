@@ -152,7 +152,7 @@ Every instance must read the same share tokens and block list, since each checks
   When a purge stops after saving its exclusion, a synced project move skips the excluded chunks and snapshots and moves the remaining sources.
 - Moved memories travel with their origin project, and each device computes IDs from its own placement. A peer on an older version gets no rules and keeps its own layout; copies dedupe instead of undoing a move ([ADR 0036](adr/0036-move-memories-between-projects.md)).
 - Imported records are evidence, not authority: `istaryo refresh-urls` (and the MCP refresh) re-fetch only URLs this device recorded, never URLs that arrived through sync.
-- **Proposed, not built:** a satellite device, such as a phone, would take none of the points, snapshots and facts above, only the extra datasets both devices offer ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
+- A satellite device, such as the Android app, takes none of the points, snapshots and facts above, only the extra datasets both devices offer ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
 
 ### Core memories
 
@@ -215,7 +215,11 @@ and the next attempt sends the rest. The sender prepares the next chunk while th
 progress and stops after 10 minutes without any. Both devices need a compatible
 delta protocol version. A peer without it gets and sends whole workspaces
 ([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
-A phone that says in this handshake that it is a satellite, and so takes no memories, facts or source snapshots, is proposed in [ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md) and not built yet.
+A **satellite**, such as the Android app, says `satellite: true` in this handshake ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md), `sync.satellite`).
+It is sent no memories, facts, source snapshots or memories that wait for tagging, and sends none; it exchanges the Board, Notes, Artifacts, core memories, skills and personas, and recordings where both devices turn them on.
+Its manifest lists only those, so it reads no Qdrant and loads no embedding runtime.
+Every device that can serve one says `satellites: true`; a satellite stops before any transfer with a device that does not, and says that device needs an update.
+A device records at every handshake whether its peer is a satellite, and its Dispatcher neither waits for a satellite nor sends it claims ([exchanging at once](#exchanging-at-once-for-the-dispatcher)).
 Received records are redacted again before they are stored; with
 `redact.privacy_filter` on, that takes about a second a memory on a CPU, so a
 first sync of a large workspace can store for hours, unless the sending device
@@ -573,6 +577,7 @@ Nothing besides the memories themselves travels, and nothing derived from a secr
 ## Exchanging at once for the Dispatcher
 
 A device's Dispatcher ([Dispatcher claims](dispatcher/sessions.md)) claims a Task before it starts an agent, and asks the sync worker to exchange with the paired devices of that workspace at once rather than at its next attempt. Each pair's record keeps when its last completed exchange began, so the Dispatcher can wait until an exchange that began after its claim has completed with every pair seen in the last 10 minutes, at most 2 minutes, before it starts the agent. A request to exchange at once is honoured for 150 seconds, so a device that does not answer is not asked again in a loop ([ADR 0224](adr/0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md)). A device with a live link answers the claim over that link instead, and no exchange is asked for ([ADR 0451](adr/0451-a-dispatched-claim-reaches-a-linked-device-over-the-live-link.md)).
+A satellite runs no agents and cannot hold a competing claim, so the Dispatcher leaves it out: it neither waits for one, nor holds claims because its exchange failed, nor sends it the claim ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
 
 Only this device starts out of turn: the other one keeps its own minute between attempts.
 When this device joins the paired room (the higher device id), it waits 90 seconds for the other one to answer, longer than that minute, so the exchange meets the other device's next attempt.
