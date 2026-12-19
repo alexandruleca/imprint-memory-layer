@@ -75,7 +75,7 @@ func SetupCodex(backend func() backendPaths) {
 
 	// Step 4: hooks.json: SessionStart and Stop, the notice hooks after each
 	// tool call and on each prompt (ADR 0275), and PermissionRequest (ADR
-	// 0514). The Read|Grep gate and the search sentinel are Claude Code's;
+	// 0515). The Read|Grep gate and the search sentinel are Claude Code's;
 	// Codex relies on the AGENTS.md rule.
 	hooksPath := platform.CodexHooksPath()
 	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir}

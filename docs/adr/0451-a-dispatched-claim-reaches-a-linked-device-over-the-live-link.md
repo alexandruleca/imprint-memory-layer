@@ -3,11 +3,12 @@ title: ADR 0451 — A Dispatched claim reaches a linked device over the live lin
 description: The Dispatcher sends a claim's Task to a paired device over their live link and gets that device's record of it back, instead of waiting for a sync that compares every memory; devices without a link still use the sync.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-16
 - Amends:
   - [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) — how a claim reaches a paired device, and which devices are waited for
   - [ADR 0352](0352-dispatch-waits-for-outbound-board-delivery.md) — what confirms delivery to a linked device, when its failed sync holds claims, and where a hold is kept
+- Amended by: [ADR 0508](0508-a-claim-made-in-a-terminal-goes-over-the-dashboard-servers-live-link.md) — which process carries a claim over the live link
 - Related: [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (the order that decides between claims), [Dispatcher sessions](../dispatcher/sessions.md)
 
 ## Context
