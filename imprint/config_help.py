@@ -95,6 +95,14 @@ HELP: dict[str, dict[str, str]] = {
         "example": "\"/opt/chromium/chrome\": on a server without Chrome or Edge, a Chromium kept outside the PATH.",
     },
     # ── Public links ─────────────────────────────────────────────────────
+    "share.viewer_mode": {
+        "help": "External opens new Public links directly at the independent viewer. A relay without API v2 needs an upgrade. Embedded trusts the relay operator to supply code that can read the key and Artifact. Switching changes new links only.",
+        "example": "external uses the independent viewer with your paired HTTPS relay.",
+    },
+    "share.viewer_host": {
+        "help": "The DNS suffix for external viewing. Its operator can read the key and decrypted Artifact. Change this only to a trusted independent deployment. The relay cannot set this value. Set it on each device that copies these links.",
+        "example": "viewer.example.com for your own separately secured viewer.",
+    },
     "share.token": {
         "help": "The share token the operator of a relay your devices sync through gave you, as <relay host>/<token>: the relay's host as your devices pair with it (with its port, if it has one), a slash, then the token. A relay that serves Public links may let only the people it gave a token to share through it; this device then sends the token when it connects to answer for your links, but only to that relay, only over TLS (or to a relay on this computer, under localhost), and only when the relay asks for a token, so another relay you sync through never sees it. Share in the dashboard says when a token is missing or the relay refused it. Set it on each device that should answer for your links. It stays on this device: it is never synced and is shown only as its last four characters. Leave it empty for a relay open to every device.",
         "example": "\"sync.example.com/q5Yv3Jx2…\": the value your relay's operator sent you, when Share says the relay shares links only for holders of its tokens.",
@@ -621,6 +629,14 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The workspace (a separate set of memories) used by agent sessions that no project assigns one, such as desktop app chats, or folders without an approved .imprint/workspace.json or workspace root. Empty (the default) uses whichever workspace is active in the CLI and dashboard at the time; set it to keep such sessions in one fixed workspace. It resets to empty if that workspace is removed.",
         "example": "\"personal\": so Claude Desktop chats always use your personal workspace, not whichever work workspace is active.",
     },
+    "sync.push": {
+        "help": "Send an encrypted notification when a Question, a Task waiting for your review or a comment to you originates here. Only paired devices that asked for notifications and receive this workspace can get one. Turning this off also withdraws this device's request for notifications at the next sync.",
+        "example": "false to silence notifications from this device.",
+    },
+    "sync.push_hosts": {
+        "help": "The exact HTTPS host names this device trusts for paired notifications. Include a port for a nonstandard port. Enter only hosts, never subscription URLs. A paired phone can use your own gateway or a UnifiedPush distributor after you add its host and sync again.",
+        "example": "push.quentistaryo.com,push.example.org to allow both gateways.",
+    },
     "sync.recordings": {
         "help": "Whether this device exchanges meeting recordings with paired devices: the audio, the details and the transcript, end-to-end encrypted like the rest of sync. Both devices must turn it on, since recordings hold other people's voices. Once on, finished recordings travel by themselves; the audio goes in 1 MiB pieces, so an interrupted transfer resumes. A recording deleted on one device, or its audio deleted, is deleted on the other too. The transcript's memories sync either way, like any memories. Recordings larger than audio.max_file_size_mb are not received.",
         "example": "true on your laptop and your desktop: record a call on the laptop, listen to it or transcribe it again on the desktop.",
@@ -632,6 +648,10 @@ HELP: dict[str, dict[str, str]] = {
     "sync.satellite": {
         "help": "Whether this device is a satellite, as the Android app is: it pairs and syncs like any device but keeps only the small datasets (the Board, Notes, Artifacts, core memories, skills and personas, and recordings where both turn them on). Paired devices send it no memories, facts or source snapshots, and their Dispatchers neither wait for it nor send it claims. Search, chat and transcription go to a linked device instead. The Android app sets it; a laptop or desktop leaves it off.",
         "example": "true only in the Android app's own data folder.",
+    },
+    "sync.home_device": {
+        "help": "The fingerprint of the paired device you prefer for searches, recall, Chat, captures and help with Notes on this satellite. Leave it empty to pick the most recently seen linked device that can answer. The same choice applies when your preferred device is offline or cannot handle that request. Each request goes to one device.",
+        "example": "a3f2c1d4 to ask your laptop first if that is its fingerprint on the Devices page.",
     },
     "sync.reembed_received": {
         "help": "Memories synced between the default MLX and llama.cpp runtimes are searchable as soon as they arrive. During upkeep this device embeds them again with its own runtime. Turn this off to keep using the received vectors. Search rankings may differ until this device replaces them.",

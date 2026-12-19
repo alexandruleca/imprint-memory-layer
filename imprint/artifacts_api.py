@@ -142,7 +142,7 @@ def _links(state: dict, names: dict[str, str], shown: list[dict] | None = None) 
     now = time.time()
     urls = {link['link']: link.get('url') for link in shown or []}
     return [{'link': link['link'], 'version': link['version'], 'number': numbers.get(link['version']),
-             'host': link['host'], 'expires_at': link['expires_at'], 'created_at': link['created_at'],
+             'host': link.get('viewer_host', link['host']), 'expires_at': link['expires_at'], 'created_at': link['created_at'],
              'created_by': _who(link['created_by'], names), 'views': link['views'],
              'ended': link['ended'] and {**link['ended'], 'by': _who(link['ended']['by'], names)},
              'live': link['ended'] is None and link['expires_at'] > now,
@@ -583,7 +583,9 @@ async def share_host(workspace: str = "", fresh: bool = False):
         host, why = await run_in_threadpool(L.share_host, _workspace(workspace), fresh=fresh)
     except ValueError as error:
         return _refused(error)
-    return {'host': host, 'reason': why, 'default_hours': L.DEFAULT_HOURS, 'max_hours': L.MAX_HOURS}
+    mode = config.viewer_mode()
+    return {'host': host, 'reason': why, 'default_hours': L.DEFAULT_HOURS, 'max_hours': L.MAX_HOURS,
+            'viewer_mode': mode, 'viewer_host': config.viewer_host() if mode == 'external' else host}
 
 
 async def _linked(request: Request, workspace: str, change):
@@ -605,7 +607,8 @@ async def _linked(request: Request, workspace: str, change):
 async def share(artifact: str, version: str, request: Request, workspace: str = ""):
     """Share one Version for ``hours`` (24 by default, 168 at most)."""
     def change(body, ws):
-        created = L.create(artifact, version, body.get('hours', L.DEFAULT_HOURS), actor=USER, workspace=ws)
+        created = L.create(artifact, version, body.get('hours', L.DEFAULT_HOURS), actor=USER, workspace=ws,
+                           preview=body.get('preview'))
         return {'artifact': created['artifact'], 'answer': {'created': created}}
     return await _linked(request, workspace, change)
 

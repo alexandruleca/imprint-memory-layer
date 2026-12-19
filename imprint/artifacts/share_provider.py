@@ -84,16 +84,22 @@ def wanted(now: float | None = None) -> dict[tuple, dict[str, dict]]:
             held = links.answerable(workspace, None, now)
             if not held:
                 continue  # no relay is asked while there is nothing to answer for
-            relay, host, _ = links.share_relay(workspace, answering=True)
+            # A different relay may report the same share host. Resolve each
+            # pinned origin once, even when pair order or viewer settings change.
+            routes = {}
+            for item in held:
+                key = (item.get('relay_origin'), item.get('viewer_host'))
+                if key not in routes:
+                    routes[key] = links.share_relay(workspace, answering=True, pinned=key[0], viewer=key[1])
+                relay, host, _ = routes[key]
+                if relay is None or item['host'] != host:
+                    continue
+                mine = found.setdefault((relay, host), {})
+                if len(mine) < MAX_LINKS:
+                    mine[item['link']] = item
         except (OSError, sqlite3.Error, ValueError, LookupError) as error:
             log.warning('Public links of workspace %s are not answered now: %s', workspace, error)
             continue
-        if relay is None:
-            continue
-        mine = found.setdefault((relay, host), {})
-        for item in held:
-            if item['host'] == host and len(mine) < MAX_LINKS:
-                mine[item['link']] = item
     return found
 
 

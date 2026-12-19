@@ -54,6 +54,7 @@ import re
 import threading
 
 from .. import event_clock, peer_clock
+from .. import public_link
 from ..sqlite_rows import fetch
 from ..tasks.actors import ACTORS, SYSTEM, _actor
 from . import comments as C, deck, demos as D, files as F
@@ -78,7 +79,7 @@ _TEXT = 64 * 1024
 _LINK = re.compile(r'[a-z2-7]{24}')
 _SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
 # Who may write each link event, and how far ahead a link may expire.
-_LINK_ACTORS = {'shared': {'user'}, 'unshared': {'user', 'system'}, 'share_views': {'system'}}
+_LINK_ACTORS = {'shared': {'user'}, 'shared_external': {'user'}, 'unshared': {'user', 'system'}, 'share_views': {'system'}}
 _LONGEST_LINK = 7 * 86400 + 300
 
 log = logging.getLogger(__name__)
@@ -403,8 +404,8 @@ def _commentable(conn, event: dict, batch: list[dict]) -> bool:
     data, artifact = event['data'], event['artifact']
     if not _logged(conn, artifact, 'published', 'version', data['version'], batch):
         return False
-    return data['author']['kind'] != 'visitor' or _logged(conn, artifact, 'shared', 'link', data['author']['link'],
-                                                          batch)
+    return data['author']['kind'] != 'visitor' or any(
+        _logged(conn, artifact, kind, 'link', data['author']['link'], batch) for kind in ('shared', 'shared_external'))
 
 
 def _comment_known(conn, event: dict) -> bool:
@@ -554,6 +555,11 @@ _DATA = {
 }
 
 
+def valid_external_event(event: dict) -> bool:
+    """Apply the same checks to events a previous reader stored as unknown."""
+    return _checked(event) is not None
+
+
 def _checked(record: dict) -> dict | None:
     """An event another device sent, in the form this store keeps, or None
     when it is malformed."""
@@ -574,7 +580,8 @@ def _checked(record: dict) -> dict | None:
             and isinstance(event['data'], dict)
             and _number(recorded)):
         return None
-    check = _DATA.get(event['kind'])
+    sharing = event['kind'] in ('shared', 'shared_external')
+    check = _DATA.get('shared' if sharing else event['kind'])
     if check is not None and not check(event['data']):
         return None
     if event['kind'] in COMMENT_ACTORS and not C.valid_event(event['kind'], event['data'], event['actor']):
@@ -586,8 +593,17 @@ def _checked(record: dict) -> dict | None:
     if event['kind'] == 'published' and (event['data']['kind'] == D.KIND or 'presents' in event['data']) \
             and event['actor'] != 'user':
         return None  # only the person saves a Demo's Versions (ADR 0419)
-    if event['kind'] == 'shared' and not 0 < event['data']['expires_at'] - recorded <= _LONGEST_LINK:
-        return None
+    if sharing:
+        data = event['data']
+        if not 0 < data['expires_at'] - recorded <= _LONGEST_LINK:
+            return None
+        if not public_link.valid_route(data, event['kind'] == 'shared_external'):
+            return None
+        try:
+            if len(unb64(data['key'])) != 32:
+                return None
+        except ValueError:
+            return None
     event['recorded_at'] = float(recorded)
     return event
 

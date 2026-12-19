@@ -9,6 +9,7 @@ description: A Comment is pinned to a spot in a Version, or to the whole Artifac
 - Amends: [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) — the bundle's header also names the shared Version's id as `version`
 - Amended by:
   - [ADR 0457](0457-a-deck-is-html-slides-shown-one-at-a-time.md) — a Comment pinned on a deck slide names that slide
+  - [ADR 0506](0506-public-links-open-in-an-independent-viewer.md) — visitor Comment destination
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md) (Artifacts are events), [ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md) (Artifact sync), [ADR 0410](0410-agents-publish-artifacts-through-two-core-mcp-tools.md) (the MCP tools), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0418](0418-presentations-let-a-public-links-visitors-follow-the-person-live.md) (Presentations)
 
 ## Context

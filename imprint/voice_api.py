@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 import httpx
 
 from . import config, config_schema, connections, dashboard_auth, dictation, lfm_audio as lfm, mlx_runtime, voice_runtime, voice_setup, voice_supertonic, wake
+from .chat_replies import TURN_TIMEOUT
 from .http_security import from_another_site, local_host, local_origin, loopback_address
 from .voice_memory import INSTRUCTIONS, VoiceMemoryError, _json
 
@@ -31,7 +32,6 @@ log = logging.getLogger(__name__)
 MAX_MESSAGE = 2_000_000
 MAX_AUDIO = 1_440_044  # 30 seconds, mono PCM16/24 kHz plus WAV header
 STARTUP_TIMEOUT = 120  # Includes full asset verification as well as native load.
-TURN_TIMEOUT = 120  # Inactivity, refreshed as an active reply makes progress.
 CHAT_SETUP_TIMEOUT = 1800  # A first-time model download is not a reply.
 PLAYBACK_AHEAD = 10 * 24000  # PCM samples; pause production until playback catches up.
 # A voice conversation keeps every heard message in memory, as Chat stores

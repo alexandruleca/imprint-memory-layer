@@ -148,7 +148,8 @@ class PlacementSyncTests(ProjectStoreTests):
                          [([], []), (['["o", ""]'], ['["o", "s"]'])])
         self.assertEqual(sync_delta.extras_offered(), {'core': True, 'placements': True, 'organize': True, 'backlog': True,
                                                        'registry': True, 'recordings': False, 'tasks': True, 'artifacts': True,
-                                                       'notes': True, 'core_tiers': True, 'deletions': True, 'fact_ends': True})
+                                                       'notes': True, 'reminders': True, 'core_tiers': True, 'deletions': True,
+                                                       'fact_ends': True, 'satellites': True})
         # An importer checks the stream's datasets.
         self.assertTrue(sync_ws._stream_line_ok({'kind': 'meta', 'vectors': True, 'datasets': {'placements': 1}}, False, sync_ws.ALL_DATASETS))
         self.assertFalse(sync_ws._stream_line_ok({'kind': 'meta', 'vectors': True, 'datasets': {'other': 1}}, False, sync_ws.ALL_DATASETS))

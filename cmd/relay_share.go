@@ -157,8 +157,11 @@ func parseShareHost(raw string) (string, error) {
 }
 
 type shareRelay struct {
-	host string // as links carry it, with its port if it has one
-	name string // without the port: what Host headers are matched against
+	apiHost     string
+	viewerHosts []string
+	embedded    bool
+	host        string // as links carry it, with its port if it has one
+	name        string // without the port: what Host headers are matched against
 	// Pages on localhost and under .localhost are secure contexts over plain
 	// HTTP: only there do links use http (links.py address).
 	local bool
@@ -263,16 +266,18 @@ type shareEvent struct {
 }
 
 type shareName struct {
-	id   string
-	page bool // <id>-p, the page's own origin
+	action, viewer string // set only after v2 path and Origin validation
+	id             string
+	page           bool // <id>-p, the page's own origin
 }
 
 func newShareRelay(host string) *shareRelay {
 	name, _, _ := strings.Cut(host, ":")
 	return &shareRelay{
-		host:  host,
-		name:  name,
-		local: name == "localhost" || strings.HasSuffix(name, ".localhost"),
+		embedded: true,
+		host:     host,
+		name:     name,
+		local:    name == "localhost" || strings.HasSuffix(name, ".localhost"),
 		// While half the pool is free, a request may run as far ahead of its
 		// visitor as the pool allows; past that, 4 MiB.
 		queueLimit: 4 << 20,
@@ -300,6 +305,15 @@ func newShareRelay(host string) *shareRelay {
 // --public-links.
 func (s *shareRelay) handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/public-links/") {
+			s.visitorAPI(w, r)
+			return
+		}
+		label, _, _ := strings.Cut(strings.ToLower(r.Host), ".")
+		if visitorLabel.MatchString(strings.TrimSuffix(label, "-p")) {
+			shareRefuse(w, http.StatusNotFound)
+			return
+		}
 		if s.presentPeer(r) {
 			s.servePresentPeer(w, r) // a link's home takes a device's stream from another instance
 			return
@@ -316,6 +330,10 @@ func (s *shareRelay) handler(next http.Handler) http.Handler {
 		name, share, valid := s.nameOf(r.Host)
 		if !share {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if !s.embedded {
+			shareRefuse(w, http.StatusNotFound)
 			return
 		}
 		if c := s.cluster; c != nil && valid && s.routeElsewhere(w, r, c, name) {
@@ -336,7 +354,7 @@ func (s *shareRelay) routeElsewhere(w http.ResponseWriter, r *http.Request, c *r
 	if route == relayRouteHolder || s.takenDown(name.id) {
 		return false
 	}
-	if !name.page && r.URL.Path == presentPath {
+	if !name.page && (name.action == "present" || r.URL.Path == presentPath) {
 		// A Presentation's visitors meet at the link's home, wherever the
 		// device presenting it is connected.
 		if home := c.linkHome(name.id); route == "" && home != "" {
@@ -350,10 +368,13 @@ func (s *shareRelay) routeElsewhere(w http.ResponseWriter, r *http.Request, c *r
 						return
 					}
 					if c.linkHome(name.id) != "" {
+						if name.viewer != "" {
+							visitorHeaders(w, name.viewer)
+						}
 						http.Error(w, "this link's relay instance cannot be reached now", http.StatusServiceUnavailable)
 						return
 					}
-					s.serveName(w, r, name, true)
+					s.serveVisitor(w, r, name)
 				}})
 			return true
 		}
@@ -365,7 +386,7 @@ func (s *shareRelay) routeElsewhere(w http.ResponseWriter, r *http.Request, c *r
 		if unreachable && s.routeElsewhere(w, r, c, name) {
 			return
 		}
-		s.serveName(w, r, name, true)
+		s.serveVisitor(w, r, name)
 	}
 	client := relayClientAddress(r)
 	if route == "" {
@@ -510,7 +531,7 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	switch {
 	case read && r.URL.Path == "/":
-		serveShareFile(w, "text/html; charset=utf-8", shareViewerPage)
+		serveShareFile(w, "text/html; charset=utf-8", embeddedPreview(r))
 	case read && r.URL.Path == "/canvas-view.js":
 		serveShareFile(w, "text/javascript; charset=utf-8", shareCanvasView)
 	case read && r.URL.Path == "/viewer.js":
@@ -521,11 +542,11 @@ func (s *shareRelay) serveName(w http.ResponseWriter, r *http.Request, name shar
 	case read && r.URL.Path == shareCommentScriptPath:
 		serveShareFile(w, "text/javascript; charset=utf-8", shareCommentScript)
 	case r.Method == http.MethodPost && r.URL.Path == shareCommentPath:
-		s.serveComment(w, r, name.id)
+		s.serveComment(w, r, name.id, false)
 	case r.Method == http.MethodGet && r.URL.Path == "/bundle":
-		s.serveBundle(w, r, name.id)
+		s.serveBundle(w, r, name.id, false)
 	case r.URL.Path == presentPath:
-		s.servePresent(w, r, name.id)
+		s.servePresent(w, r, name.id, "")
 	default:
 		shareRefuse(w, http.StatusNotFound)
 	}
@@ -565,14 +586,16 @@ func shareRefuse(w http.ResponseWriter, status int) {
 
 // ── The visitor's side ──
 
-func (s *shareRelay) serveBundle(w http.ResponseWriter, r *http.Request, id string) {
+func (s *shareRelay) serveBundle(w http.ResponseWriter, r *http.Request, id string, external bool) {
 	// Only the viewer reads the bundle: another site cannot make visitors'
 	// browsers fetch it. Clients that are not browsers send no such header.
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+	if site := r.Header.Get("Sec-Fetch-Site"); !external && site != "" && site != "same-origin" {
 		shareRefuse(w, http.StatusForbidden)
 		return
 	}
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	if !external {
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	}
 	if s.takenDown(id) {
 		refuseTakenDown(w)
 		return

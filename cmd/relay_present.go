@@ -711,10 +711,10 @@ func (s *shareRelay) tellSource(ch *presentChannel) {
 
 // ── The visitors' side ──
 
-func (s *shareRelay) servePresent(w http.ResponseWriter, r *http.Request, id string) {
+func (s *shareRelay) servePresent(w http.ResponseWriter, r *http.Request, id string, viewer string) {
 	// Only the viewer follows from a browser: another site cannot make
 	// visitors' browsers take the link's places.
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+	if site := r.Header.Get("Sec-Fetch-Site"); viewer == "" && site != "" && site != "same-origin" {
 		shareRefuse(w, http.StatusForbidden)
 		return
 	}
@@ -734,7 +734,11 @@ func (s *shareRelay) servePresent(w http.ResponseWriter, r *http.Request, id str
 	defer s.releaseVisitor(v)
 	// The origin must be the link's own name, as the viewer's is; clients
 	// that are not browsers send none.
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+	options := &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled}
+	if viewer != "" {
+		options.OriginPatterns = []string{viewer}
+	}
+	conn, err := websocket.Accept(w, r, options)
 	if err != nil {
 		return
 	}
@@ -1253,7 +1257,7 @@ func (up *presentUpstream) dial(c *relayCluster) (*websocket.Conn, error) {
 	header.Set(relayRouteHeader, relayRouteHome)
 	header.Set(relayPathHeader, c.instance)
 	header.Set(presentPeerHeader, "1")
-	conn, _, err := websocket.Dial(ctx, "ws://"+up.home+presentPeerPath+"?link="+url.QueryEscape(up.route.link),
+	conn, _, err := websocket.Dial(ctx, "wss://"+up.home+presentPeerPath+"?link="+url.QueryEscape(up.route.link),
 		&websocket.DialOptions{HTTPClient: &http.Client{Transport: c.transport}, HTTPHeader: header})
 	if err != nil {
 		var dialFailed *relayDialError

@@ -739,15 +739,9 @@ def process_import_buffer(
     stops the import there. A memory made with this device's embedding
     profile must carry its vector (every release that streams memories
     sends them). Other profiles may omit it and let this device embed
-    the memory (ADRs 0421, 0437).
+    the memory (ADRs 0421, 0437). The vector store and the graph are loaded
+    only for memories and facts, which a satellite never takes (ADR 0508).
     """
-    from . import vectorstore as vs
-
-    try:
-        from . import imprint_graph as kg
-    except Exception:
-        kg = None
-
     datasets = ONE_SHOT_DATASETS if datasets is None else datasets
     stats = {
         "memories": {"inserted": 0, "updated": 0, "skipped": 0},
@@ -763,6 +757,7 @@ def process_import_buffer(
     def import_memories(records: list[dict]) -> None:
         if not records:
             return
+        from . import vectorstore as vs
         # A memory older than a deletion this device holds stays deleted,
         # whoever sends it (ADR 0176).
         from . import sync_deletions
@@ -811,6 +806,10 @@ def process_import_buffer(
     def import_facts(records: list[dict]) -> None:
         if not records:
             return
+        try:
+            from . import imprint_graph as kg
+        except Exception:
+            kg = None
         if kg is None:
             stats["facts"]["skipped"] += len(records)
             progress("facts")
@@ -843,6 +842,11 @@ def process_import_buffer(
             if kind == "done":
                 break
             if kind == "source_snapshot":
+                # Snapshots go with memories: a satellite takes neither (ADR 0508).
+                if "memories" not in datasets:
+                    refused = stats.setdefault("refused", {})
+                    refused["sources"] = refused.get("sources", 0) + 1
+                    continue
                 snapshot_import.feed(msg)
                 continue
             if kind != "batch":
@@ -858,15 +862,16 @@ def process_import_buffer(
             elif dataset == "facts":
                 import_facts(records)
             elif dataset in ("core", "placements", "organize", "backlog", "registry", "recordings", "tasks", "artifacts",
-                             "notes"):
+                             "notes", "reminders"):
                 from . import (core_memories, organize, person_notes_sync, placement_sync, recording_sync, registry,
-                               tag_backlog, tasks)
+                               schedule, tag_backlog, tasks)
                 from .artifacts import sync as artifact_sync
                 stored = (core_memories.import_records(records) if dataset == "core"
                           else tasks.sync_import(records, workspace) if dataset == "tasks"
                           else artifact_sync.import_records(records, workspace) if dataset == "artifacts"
                           else person_notes_sync.import_records(records, workspace) if dataset == "notes"
                           else recording_sync.import_records(records) if dataset == "recordings"
+                          else schedule.import_records(records) if dataset == "reminders"
                           else placement_sync.import_records(records, workspace) if dataset == "placements"
                           else tag_backlog.adopt(records, workspace) if dataset == "backlog"
                           else registry.import_records(records) if dataset == "registry"
@@ -1087,7 +1092,7 @@ async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Ev
 
 # The record datasets a stream may carry; source snapshots travel as parts.
 _STREAM_DATASETS = ("memories", "facts", "core", "placements", "organize", "backlog", "registry", "recordings", "tasks",
-                    "artifacts", "notes")
+                    "artifacts", "notes", "reminders")
 # Those a one-shot session (a share code, no pairing) takes. The others are
 # the person's device-wide data and their Board: they travel only between
 # paired devices whose handshake offered them (sync_delta.extras_offered).

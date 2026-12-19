@@ -225,9 +225,13 @@ _Avoid_: board (the Board holds Tasks; a canvas's board is only its layout), whi
 An address anyone can open, for a limited time, that shows one Version of an Artifact outside the person's devices.
 _Avoid_: share link, share code, permalink
 
+**Viewer**:
+The browser application that opens a Public link and shows its Version to a Visitor.
+The person chooses whether an independent host or the relay supplies it.
+
 **Visitor**:
 Someone who opens a Public link, with or without Istaryo; Istaryo knows a Visitor only by the display name they type, if any.
-_Avoid_: viewer (the relay's page that shows a link), guest, user
+_Avoid_: viewer (the application that shows a link), guest, user
 
 **Comment**:
 A remark pinned to a spot in a Version, or to the whole Artifact, by the person or by a Visitor through a Public link, kept with the Artifact until it is resolved.

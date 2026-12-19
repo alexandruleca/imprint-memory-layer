@@ -859,7 +859,7 @@ async def api_recording_audio(recording_id: str, request: Request):
 @app.post('/api/recordings/{recording_id}/stop')
 async def api_stop_recording(recording_id: str, request: Request):
     """Stop a recording and queue its transcription, unless this device
-    leaves that to a paired one (ADR 0509)."""
+    leaves that to a paired one (ADR 0511)."""
     from . import recordings
     body = {}
     if request.headers.get('content-type', '').startswith('application/json'):
@@ -882,7 +882,7 @@ async def api_stop_recording(recording_id: str, request: Request):
 @app.patch('/api/recordings/{recording_id}')
 async def api_update_recording(recording_id: str, request: Request):
     """Name another paired device for a recording that still waits to be
-    transcribed (ADR 0509)."""
+    transcribed (ADR 0511)."""
     from . import recordings
     body = await request.json()
     named = body.get('transcribe_on') if isinstance(body, dict) else None

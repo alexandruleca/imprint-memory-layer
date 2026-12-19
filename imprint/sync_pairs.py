@@ -19,6 +19,19 @@ from contextlib import contextmanager
 from . import config, private_store
 
 
+# The phone supplies this from its own registration at startup and on
+# rotation. It belongs only in the authenticated paired exchange (ADR 0510).
+_local_push = None
+
+
+def set_push_subscription(value: dict | None) -> None:
+    """Offer this device's Web Push subscription, or withdraw it at the next handshake."""
+    global _local_push
+    from . import web_push
+    target = web_push.subscription(value)
+    _local_push = (config.get_data_dir(), target) if target else None
+
+
 @contextmanager
 def _database():
     directory = config.get_data_dir()
@@ -55,7 +68,8 @@ def pairs(*, public=False):
         records = _all(conn)
     if public:
         return [{'lets_peer_answer': False,
-                 **{k: v for k, v in record.items() if k not in {'secret', 'room', 'local_digest', 'remote_digest'}}}
+                 **{k: v for k, v in record.items()
+                    if k not in {'secret', 'room', 'local_digest', 'remote_digest', 'peer_push'}}}
                 for record in records]
     return records
 
@@ -297,6 +311,11 @@ async def exchange(channel, pair, peer, *, provider):
     active = pair['state'] == 'active' and pair['enabled']
     local = {'pair_id': pair['id'], 'state': pair['state'], 'enabled': active, 'workspace': pair['workspace'],
              'ends_one': True}  # this release can end one pairing and keep the device's others
+    from . import satellite
+    if satellite.enabled():
+        # Said before anything else, so the other device never takes it for
+        # a laptop to wait for, even when this handshake ends early (ADR 0508).
+        local['satellite'] = True
     if provider:
         await channel.send(local)
         remote = await channel.recv(timeout=60)
@@ -323,7 +342,11 @@ async def exchange(channel, pair, peer, *, provider):
     # A release that cannot end one pairing takes this for a pause: nothing
     # syncs, and the pairing ends once that device is updated.
     peer_paused = remote.get('enabled') is not True or remote.get('state') != 'active'
-    update(pair['id'], last_seen=time.time(), last_error='', peer_paused=peer_paused)
+    # Whether the other device is a satellite is learned in the same update
+    # that makes it a device seen now, which the Dispatcher would wait for.
+    peer_satellite = remote.get('satellite') is True
+    update(pair['id'], last_seen=time.time(), last_error='', peer_paused=peer_paused, peer_satellite=peer_satellite)
+    pair['peer_satellite'] = peer_satellite
     if not active or peer_paused:
         return False
     # Revocation/pause must not depend on opening an index, compatible model
@@ -341,8 +364,13 @@ async def exchange(channel, pair, peer, *, provider):
     snapshot = {'digest': digest,
                 'delta': sync_delta.offered(), 'storing': sync_delta.storing_offered(), **capabilities,
                 # Whether this device tags; a peer that does not leaves its memories to it (ADR 0138).
-                'tagging': tag_backlog.deferring(),
+                'tagging': tag_backlog.deferring() and not capabilities.get('satellite'),
                 'last_local_digest': pair.get('local_digest'), 'last_remote_digest': pair.get('remote_digest')}
+    own = _local_push
+    if own and own[0] == config.get_data_dir() and pair['direction'] in ('both', 'receive'):
+        from .config_schema import resolve
+        if resolve('sync.push')[0]:
+            snapshot['web_push'] = own[1]
     await channel.send(snapshot)
     remote_snapshot = await channel.recv(timeout=sync_delta.WAIT)
     local_digest = snapshot['digest']
@@ -356,16 +384,35 @@ async def exchange(channel, pair, peer, *, provider):
     pair['_delta'] = sync_delta.offered() is not None and remote_snapshot.get('delta') == sync_delta.offered()
     pair['_storing'] = remote_snapshot.get('storing') is True
     pair['_extras'] = sync_delta.extras_of(remote_snapshot)
-    peer_tags = remote_snapshot.get('tagging') is True
+    # Rotation and withdrawal also matter on an otherwise idle exchange.
+    peer_push = None
+    if 'web_push' in pair['_extras'] and pair['direction'] in ('both', 'send'):
+        from . import web_push
+        peer_push = web_push.subscription(remote_snapshot['web_push'], paired=True)
+    if pair.get('peer_push') != peer_push:
+        update(pair['id'], peer_push=peer_push)
+        pair['peer_push'] = peer_push
+    # A satellite takes no memories, so nothing is left to it to tag.
+    peer_tags = remote_snapshot.get('tagging') is True and 'satellite' not in pair['_extras']
     if pair.get('peer_tags') is not peer_tags:
         update(pair['id'], peer_tags=peer_tags)
         pair['peer_tags'] = peer_tags
+    # A satellite (ADR 0508): said again in the capabilities, for the
+    # Dispatcher, which neither waits for one nor sends it claims.
+    peer_satellite = peer_satellite or 'satellite' in pair['_extras']
+    if pair.get('peer_satellite') is not peer_satellite:
+        update(pair['id'], peer_satellite=peer_satellite)
+        pair['peer_satellite'] = peer_satellite
     # Whether the peer syncs recordings, so a device that leaves transcription
-    # to it can name it (ADR 0509).
+    # to it can name it (ADR 0511).
     peer_recordings = 'recordings' in pair['_extras']
     if pair.get('peer_recordings') is not peer_recordings:
         update(pair['id'], peer_recordings=peer_recordings)
         pair['peer_recordings'] = peer_recordings
+    if capabilities.get('satellite') and 'satellites' not in pair['_extras']:
+        # An older release would send its memories, facts and snapshots anyway.
+        name = peer.get('hostname') or 'The other device'
+        raise ValueError(f'{name} runs an Istaryo release that cannot sync with a satellite; update it')
     # Both endpoints must make the SAME decision. One side may have failed to
     # store/acknowledge an earlier transfer even though the other checkpointed.
     changed = (local_digest != pair.get('local_digest') or remote_digest != pair.get('remote_digest')

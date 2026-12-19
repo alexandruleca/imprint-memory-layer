@@ -109,8 +109,9 @@ def this_device() -> dict | None:
     if facts['os'] not in PLATFORM_OSES or facts['arch'] not in PLATFORM_ARCHES:
         return None
     record = {'os': facts['os'], 'arch': facts['arch'], 'name': one_line(facts['device'])[:NAME_CHARS] or 'device'}
-    from .. import board_device
-    if not board_device.enabled():
+    from .. import board_device, satellite
+    # A satellite shows the Board but runs no agents (ADR 0508).
+    if not board_device.enabled() or satellite.enabled():
         record['board'] = False
     if facts['os'] == 'windows':
         from ..wsl_paths import distributions
@@ -182,9 +183,9 @@ def availability(platform, workspace: str | None = None) -> str:
     """Whether a known device runs ``platform``: one that published its
     platform on the Board, a Windows device with WSL counting as Linux too,
     or this device and this session as they run now."""
-    from .. import board_device
+    from .. import board_device, satellite
     here = actors._device()
-    local = board_device.enabled()
+    local = board_device.enabled() and not satellite.enabled()
     active, paused = set(), set()
     for device in devices(workspace):
         enabled = local if device['device'] == here else device.get('board', True)

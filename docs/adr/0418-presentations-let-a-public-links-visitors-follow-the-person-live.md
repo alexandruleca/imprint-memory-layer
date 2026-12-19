@@ -10,6 +10,7 @@ description: The person presents any live Public link from their dashboard; Impr
   - [ADR 0426](0426-presentation-followers-see-their-own-copy-at-the-persons-place.md) — what a following visitor sees: their own copy kept at the person's place by default, the scaled replica only in the Exact view
   - [ADR 0457](0457-a-deck-is-html-slides-shown-one-at-a-time.md) — the Artifact origin never serves a deck's speaker notes, so a presented page cannot read them
   - [ADR 0473](0473-a-deck-presentation-names-the-slide-in-each-chapter.md) — the optional slide id in a deck Chapter
+  - [ADR 0506](0506-public-links-open-in-an-independent-viewer.md) — visitor socket and replica delivery
 - Related: [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md) (the Artifact origin), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (Public links), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) (relay instances), [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) (Comments), [ADR 0419](0419-a-demo-is-a-saved-presentation-kept-as-an-artifact.md) (Demos)
 
 ## Context

@@ -32,12 +32,12 @@ class WantedTests(unittest.TestCase):
         self.assertEqual(sync_delta.wanted(local, remote),
                          {'memories': ['new', 'retagged'], 'facts': ['f1'], 'sources': [], 'core': [],
                           'placements': [], 'organize': [], 'backlog': [], 'registry': [], 'recordings': [], 'tasks': [],
-                          'artifacts': [], 'notes': []})
+                          'artifacts': [], 'notes': [], 'reminders': []})
         # The other side then lacks nothing newer than this one holds: no ping-pong.
         self.assertEqual(sync_delta.wanted(remote, local), {'memories': ['older'], 'facts': [], 'sources': [], 'core': [],
                                                             'placements': [], 'organize': [], 'backlog': [],
                                                             'registry': [], 'recordings': [], 'tasks': [],
-                                                            'artifacts': [], 'notes': []})
+                                                            'artifacts': [], 'notes': [], 'reminders': []})
 
     def test_what_the_other_device_refused_is_left_out_with_its_tagging_note_and_audio(self):
         # ADR 0365.
@@ -65,14 +65,14 @@ class ManifestCodingTests(unittest.TestCase):
                  'registry': {'r' * 32: 5.0}, 'recordings': {'d' * 32: 6.0, 'd' * 32 + '#audio': 1024.0},
                  'tasks': {'e:' + 'e' * 32: 0.0, 'l:' + 'f' * 32: 7.0},
                  'artifacts': {'e:' + 'a' * 32: 0.0, 'f:' + 'b' * 64: 1024.0, 'f:' + 'c' * 64: -1.0},
-                 'notes': {'n' * 32: 11.0}}
+                 'notes': {'n' * 32: 11.0}, 'reminders': {'e:' + 'r' * 32: 12.0}}
         self.assertEqual(sync_delta.decode(sync_delta.encode(local)), local)
         # An older device's manifest has no core memories, rules, proposals, backlog, skills, recordings, Board
-        # or Artifacts.
+        # Artifacts, Notes or reminders.
         older = {key: value for key, value in local.items() if key not in sync_delta.EXTRAS}
         self.assertEqual(sync_delta.decode(sync_delta.encode(older)),
                          {**older, 'core': {}, 'placements': {}, 'organize': {}, 'backlog': {}, 'registry': {},
-                          'recordings': {}, 'tasks': {}, 'artifacts': {}, 'notes': {}})
+                          'recordings': {}, 'tasks': {}, 'artifacts': {}, 'notes': {}, 'reminders': {}})
 
     def test_malformed_or_oversized_manifests_are_refused(self):
         for data in (None, 'not base64!', sync_delta.encode({'memories': {'x': 'new'}}),
@@ -203,7 +203,8 @@ class ManifestTests(unittest.TestCase):
              patch('imprint.recording_sync.manifest', return_value={'d' * 32: 9.0}), \
              patch('imprint.tasks.sync_manifest', return_value={'e:' + 'e' * 32: 0.0}), \
              patch('imprint.artifacts.sync.manifest', return_value={'f:' + 'b' * 64: 10.0}), \
-             patch('imprint.person_notes_sync.manifest', return_value={'n' * 32: 11.0}):
+             patch('imprint.person_notes_sync.manifest', return_value={'n' * 32: 11.0}), \
+             patch('imprint.schedule.manifest', return_value={'e:' + 'r' * 32: 12.0}):
             local = sync_delta.manifest('ws')
         self.assertEqual(local, {'memories': {'m1': 7.5, 'm2': 0.0, 'm3': 2.0},
                                  'facts': {'["a", "knows", "b", 1]': 0.0},
@@ -215,7 +216,8 @@ class ManifestTests(unittest.TestCase):
                                  'registry': {'r' * 32: 8.0},
                                  'recordings': {'d' * 32: 9.0}, 'tasks': {'e:' + 'e' * 32: 0.0},
                                  'artifacts': {'f:' + 'b' * 64: 10.0},
-                                 'notes': {'n' * 32: 11.0}})
+                                 'notes': {'n' * 32: 11.0},
+                                 'reminders': {'e:' + 'r' * 32: 12.0}})
 
 
 class SnapshotDeletionTests(unittest.TestCase):
