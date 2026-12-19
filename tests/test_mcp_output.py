@@ -1,5 +1,9 @@
 import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -81,7 +85,10 @@ class RelevanceGateTests(unittest.TestCase):
     def setUp(self):
         from imprint import config, model_profiles
 
+        # The shipped GGUF checkpoint on every host; the MLX one is checked from a fresh import below.
+        self.enterContext(patch('imprint.mlx_runtime.enabled', return_value=False))
         self.enterContext(patch.multiple(config, MODEL_NAME=model_profiles.EMBEDDING_REPO,
+                                        MODEL_REVISION=model_profiles.EMBEDDING_REVISION,
                                         MODEL_FILE=model_profiles.EMBEDDING_FILE))
 
     rows = [{'id': 'similar', 'content': 'Retry the reconnect with backoff.', 'similarity': .62, 'lexical_score': 0},
@@ -142,10 +149,40 @@ class RelevanceGateTests(unittest.TestCase):
         self.assertEqual(read_api.relevance_cut_off(), (.475, 2.0))
         with patch.object(config, 'EMBEDDING_DIM', 3):
             self.assertEqual(read_api.relevance_cut_off(), (.2, 0.0))
-        for key, value in [('MODEL_NAME', 'someone/other-embedding'), ('MODEL_FILE', 'other.gguf'), ('EMBEDDING_DIM', 512),
+        for key, value in [('MODEL_NAME', 'someone/other-embedding'), ('MODEL_REVISION', 'main'),
+                           ('MODEL_FILE', 'other.gguf'), ('EMBEDDING_DIM', 512),
                            ('POOLING', 'mean'), ('QUERY_INSTRUCTION', 'another task')]:
             with patch.object(config, key, value):
                 self.assertFalse(config.shipped_embedding(), key)
+
+    def test_apple_silicon_gets_the_measured_cut_off_for_the_shipped_mlx_checkpoint(self):
+        # Import config from scratch with MLX on, so its platform switch to the MLX checkpoint runs (T-nd7ys).
+        script = """
+import json, sys
+from unittest.mock import patch
+with patch('imprint.mlx_runtime.enabled', return_value=sys.argv[1] == 'mlx'):
+    from imprint import config, mlx_runtime, read_api
+    print(json.dumps([config.MODEL_NAME, config.MODEL_REVISION, config.shipped_embedding(),
+                      read_api.relevance_cut_off(), list(mlx_runtime.EMBEDDING)]))
+"""
+        with tempfile.TemporaryDirectory() as data:
+            env = {k: v for k, v in os.environ.items() if not k.startswith('IMPRINT_')}
+            env['IMPRINT_DATA_DIR'] = data
+
+            def imported(runtime, **settings):
+                return json.loads(subprocess.check_output(
+                    [sys.executable, '-c', script, runtime], env={**env, **settings}))
+
+            name, revision, shipped, cut_off, checkpoint = imported('mlx')
+            self.assertEqual([name, revision], checkpoint)
+            self.assertTrue(shipped)
+            self.assertEqual(cut_off, [.475, 2.0])
+            self.assertEqual(imported('gguf')[2:4], [True, [.475, 2.0]])
+            for settings in [{'IMPRINT_MODEL_NAME': 'mlx-community/other-embedding'},
+                             {'IMPRINT_MODEL_NAME': checkpoint[0], 'IMPRINT_MODEL_REVISION': 'main'},
+                             {'IMPRINT_EMBEDDING_DIM': '512'}, {'IMPRINT_QUERY_INSTRUCTION': 'Find this'}]:
+                with self.subTest(**settings):
+                    self.assertEqual(imported('mlx', **settings)[2:4], [False, [.2, 0.0]])
 
 
 class CompactEvidenceTests(unittest.TestCase):

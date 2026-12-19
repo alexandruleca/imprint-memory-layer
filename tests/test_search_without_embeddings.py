@@ -89,8 +89,8 @@ class SearchWithoutEmbeddingsTests(unittest.TestCase):
         self.assertEqual(ranked, self.matching)  # the identifier's hits keep their lexical rank
 
     def test_the_note_shows_once_when_no_result_qualifies(self):
-        # The shipped model's cut (ADR 0364), which hides both lexical rows: a Mac
-        # configures the MLX checkpoint and computes a looser one at import.
+        # The shipped model's cut (ADR 0364), which hides both lexical rows, whatever
+        # embedding model this host configures.
         with self.failing(), patch.object(server, 'RELEVANCE_THRESHOLD', .475), \
                 patch.object(server, 'RELEVANCE_LEXICAL_MIN', 2.0):
             text = server.search('auth session')

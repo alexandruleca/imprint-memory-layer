@@ -67,16 +67,17 @@ if QUERY_INSTRUCTION == "auto":
     QUERY_INSTRUCTION = _profiles.QUERY_INSTRUCTION if MODEL_FAMILY == "qwen3" else ""
 
 
-def shipped_embedding() -> bool:
-    """Whether search embeds with the shipped model as shipped: the vectors
-    Imprint's similarity cut-off was measured on (ADR 0364)."""
-    return (MODEL_NAME == _profiles.EMBEDDING_REPO and MODEL_FILE == _profiles.EMBEDDING_FILE
-            and EMBEDDING_DIM == _profiles.EMBEDDING_DIM and POOLING in ("auto", "last")
-            and QUERY_INSTRUCTION == _profiles.QUERY_INSTRUCTION)
-
-
 _GGUF = (2, _profiles.EMBEDDING_REPO, _profiles.EMBEDDING_REVISION, _profiles.EMBEDDING_FILE)
 _MLX = (3, *mlx_runtime.EMBEDDING, "")
+
+
+def shipped_embedding() -> bool:
+    """Whether search embeds with a shipped checkpoint as shipped: the GGUF
+    Imprint's similarity cut-off was measured on, or the same Qwen3 checkpoint
+    on MLX (ADR 0364)."""
+    return (_embedding_checkpoint() in (_GGUF, _MLX)
+            and EMBEDDING_DIM == _profiles.EMBEDDING_DIM and POOLING in ("auto", "last")
+            and QUERY_INSTRUCTION == _profiles.QUERY_INSTRUCTION)
 
 
 def _embedding_identity(encoder: int, repo: str, revision: str, file: str) -> str:
