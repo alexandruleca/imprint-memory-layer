@@ -807,6 +807,10 @@ SETTINGS: list[Setting] = [
     # Notes are the person's own words, between the person's own devices (ADR 0444).
     Setting("sync.notes", "IMPRINT_SYNC_NOTES", True, bool,
             "Send your Notes, their exact words included, to paired devices that also sync them, and receive theirs"),
+    # A satellite (the Android app) keeps only the small datasets and asks a
+    # linked device for search, chat and transcription (ADR 0506).
+    Setting("sync.satellite", "IMPRINT_SYNC_SATELLITE", False, bool,
+            "This device is a satellite: it takes no memories, facts or source snapshots from paired devices and asks a linked one for search and chat"),
     Setting("sync.reembed_received", "IMPRINT_SYNC_REEMBED_RECEIVED", True, bool,
             "Replace vectors received from the other embedding runtime with this device's own during upkeep"),
 
