@@ -19,6 +19,19 @@ from contextlib import contextmanager
 from . import config, private_store
 
 
+# The phone supplies this from its own registration at startup and on
+# rotation. It belongs only in the authenticated paired exchange (ADR 0508).
+_local_push = None
+
+
+def set_push_subscription(value: dict | None) -> None:
+    """Offer this device's Web Push subscription, or withdraw it at the next handshake."""
+    global _local_push
+    from . import web_push
+    target = web_push.subscription(value)
+    _local_push = (config.get_data_dir(), target) if target else None
+
+
 @contextmanager
 def _database():
     directory = config.get_data_dir()
@@ -55,7 +68,8 @@ def pairs(*, public=False):
         records = _all(conn)
     if public:
         return [{'lets_peer_answer': False,
-                 **{k: v for k, v in record.items() if k not in {'secret', 'room', 'local_digest', 'remote_digest'}}}
+                 **{k: v for k, v in record.items()
+                    if k not in {'secret', 'room', 'local_digest', 'remote_digest', 'peer_push'}}}
                 for record in records]
     return records
 
@@ -343,6 +357,11 @@ async def exchange(channel, pair, peer, *, provider):
                 # Whether this device tags; a peer that does not leaves its memories to it (ADR 0138).
                 'tagging': tag_backlog.deferring() and not capabilities.get('satellite'),
                 'last_local_digest': pair.get('local_digest'), 'last_remote_digest': pair.get('remote_digest')}
+    own = _local_push
+    if own and own[0] == config.get_data_dir() and pair['direction'] in ('both', 'receive'):
+        from .config_schema import resolve
+        if resolve('sync.push')[0]:
+            snapshot['web_push'] = own[1]
     await channel.send(snapshot)
     remote_snapshot = await channel.recv(timeout=sync_delta.WAIT)
     local_digest = snapshot['digest']
@@ -356,6 +375,14 @@ async def exchange(channel, pair, peer, *, provider):
     pair['_delta'] = sync_delta.offered() is not None and remote_snapshot.get('delta') == sync_delta.offered()
     pair['_storing'] = remote_snapshot.get('storing') is True
     pair['_extras'] = sync_delta.extras_of(remote_snapshot)
+    # Rotation and withdrawal also matter on an otherwise idle exchange.
+    peer_push = None
+    if 'web_push' in pair['_extras'] and pair['direction'] in ('both', 'send'):
+        from . import web_push
+        peer_push = web_push.subscription(remote_snapshot['web_push'], paired=True)
+    if pair.get('peer_push') != peer_push:
+        update(pair['id'], peer_push=peer_push)
+        pair['peer_push'] = peer_push
     # A satellite takes no memories, so nothing is left to it to tag.
     peer_tags = remote_snapshot.get('tagging') is True and 'satellite' not in pair['_extras']
     if pair.get('peer_tags') is not peer_tags:
