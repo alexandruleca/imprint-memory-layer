@@ -32,7 +32,7 @@ sys.meta_path.insert(0, Refuse())
 sys.path.insert(0, sys.argv[2])
 os.environ['IMPRINT_SYNC_SATELLITE'] = 'true'
 
-from imprint import person_notes, sync_delta, tasks  # noqa: E402
+from imprint import person_notes, schedule, sync_delta, tasks  # noqa: E402
 
 
 class End:
@@ -73,6 +73,7 @@ async def main():
         'received': result.get('received') or {},
         'tasks': sorted(task['title'] for task in tasks.listing(workspace='default')),
         'notes': sorted(person_notes.get(note['id'], 'default')['body'] for note in person_notes.list_notes('default')['notes']),
+        'reminders': sorted(entry['title'] for entry in schedule.list_entries('upcoming', limit=100)['entries']),
         'held': {dataset: len(keys) for dataset, keys in held.items()},
         'attempted': attempted,
         'loaded': sorted(name for name in sys.modules if name.partition('.')[0] in BLOCKED),
