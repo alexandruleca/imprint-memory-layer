@@ -24,7 +24,9 @@ Native libraries are stored uncompressed and 16 KB aligned.
 
 ## Pair with a laptop (spike)
 
-The spike still needs the throwaway satellite flag on both devices, so the laptop must run code from the spike branch.
+The laptop runs this branch's code, which learns from the paired handshake that the phone is a satellite ([ADR 0508](../docs/adr/0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
+The spike measured the app against its own throwaway switch; a run against that handshake is still open.
+Only a debug build takes the `adb` extras below: the Activity is exported, so a release build ignores them.
 
 ```bash
 # Laptop: a relay and a pairing offer

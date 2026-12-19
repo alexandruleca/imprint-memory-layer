@@ -2,6 +2,7 @@ package com.istaryo.satellite
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,9 @@ import java.util.concurrent.Executors
  *   am start -n com.istaryo.satellite/.MainActivity --es code ws://10.0.2.2:8430/<room>-<pin>
  *   am start -n com.istaryo.satellite/.MainActivity --es task "A Task made on the phone"
  *   am start -n com.istaryo.satellite/.MainActivity --ez dump true   (also: modules, tls, bench, profile, exchange)
+ *
+ * Only a debuggable build reads them. The Activity is exported, so in any
+ * other build an app on the phone could pair it with a laptop of its own.
  */
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
@@ -59,6 +63,7 @@ class MainActivity : Activity() {
     private fun handle(intent: Intent?) {
         val module = bridge ?: return
         intent ?: return
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
         try {
             intent.getStringExtra("code")?.let { module.callAttr("pair", it) }
             intent.getStringExtra("task")?.let { module.callAttr("create_task", it) }
