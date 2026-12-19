@@ -621,6 +621,14 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The workspace (a separate set of memories) used by agent sessions that no project assigns one, such as desktop app chats, or folders without an approved .imprint/workspace.json or workspace root. Empty (the default) uses whichever workspace is active in the CLI and dashboard at the time; set it to keep such sessions in one fixed workspace. It resets to empty if that workspace is removed.",
         "example": "\"personal\": so Claude Desktop chats always use your personal workspace, not whichever work workspace is active.",
     },
+    "sync.push": {
+        "help": "Send an encrypted notification when a Question, a Task waiting for your review or a comment to you originates here. Only paired devices that asked for notifications and receive this workspace can get one. Turning this off also withdraws this device's request for notifications at the next sync.",
+        "example": "false to silence notifications from this device.",
+    },
+    "sync.push_hosts": {
+        "help": "The exact HTTPS host names this device trusts for paired notifications. Include a port for a nonstandard port. Enter only hosts, never subscription URLs. A paired phone can use your own gateway or a UnifiedPush distributor after you add its host and sync again.",
+        "example": "push.quentistaryo.com,push.example.org to allow both gateways.",
+    },
     "sync.recordings": {
         "help": "Whether this device exchanges meeting recordings with paired devices: the audio, the details and the transcript, end-to-end encrypted like the rest of sync. Both devices must turn it on, since recordings hold other people's voices. Once on, finished recordings travel by themselves; the audio goes in 1 MiB pieces, so an interrupted transfer resumes. A recording deleted on one device, or its audio deleted, is deleted on the other too. The transcript's memories sync either way, like any memories. Recordings larger than audio.max_file_size_mb are not received.",
         "example": "true on your laptop and your desktop: record a call on the laptop, listen to it or transcribe it again on the desktop.",

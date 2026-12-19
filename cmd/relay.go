@@ -134,6 +134,7 @@ var (
 		"--port": true, "--ga4-id": true, "--privacy-url": true, "--trusted-proxy": true, "--cloudflare": true,
 		"--public-links": true, "--public-links-tokens": true, "--public-links-block": true,
 		"--peers": true, "--peer-port": true, "--peer-secret": true, "--presentation-visitors": true,
+		"--push-credentials": true, "--push-key": true, "--push-host": true,
 	}
 	relayShareFlags = map[string]bool{
 		"--public-links": true, "--public-links-tokens": true, "--public-links-open": true, "--public-links-block": true,
@@ -146,10 +147,13 @@ const RelayUsage = `  istaryo relay [--port N] [--ga4-id G-…] [--privacy-url U
                 [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]
                  [--presentation-visitors N]]
                 [--peers DNS-NAME --peer-secret FILE [--peer-port N]]
+                [--push-credentials FILE [--push-key FILE] [--push-host HOST]]
                              Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
                              banner, to its browser page; --privacy-url is the policy the banner links;
                              --trusted-proxy counts the clients behind those proxies by X-Forwarded-For;
                              --cloudflare counts a client at one of Cloudflare's ranges by CF-Connecting-IP;
+                             --push-credentials enables Web Push with a Firebase service account and a
+                             32-byte hex key in --push-key or IMPRINT_PUSH_KEY (host push.quentistaryo.com);
                              --public-links serves Public links at https://<id>.HOST/ (wildcard DNS + TLS);
                              HOST is a domain of its own, such as examplelinks.net, on the Public Suffix List;
                              --public-links-tokens lets only devices with a token from FILE ("<label> <token>"
@@ -219,6 +223,10 @@ func Relay(args []string, version string) {
 		return
 	}
 	args, err := relayArgs(args)
+	if err != nil {
+		output.Fail(err.Error())
+	}
+	relayPush, err = loadRelayPush(args)
 	if err != nil {
 		output.Fail(err.Error())
 	}
@@ -469,6 +477,7 @@ func relayServer(version string, page []byte, share *shareRelay) http.Handler {
 func relayMux(version string, page []byte, share *shareRelay) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", relayHealthFor(version, share))
+	mux.Handle("/v1/", relayPush)
 	mux.HandleFunc("/", relayHandler(page))
 	return mux
 }
@@ -571,7 +580,8 @@ func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
 			Peers       *int      `json:"peers,omitempty"`
 			PublicLinks string    `json:"public_links,omitempty"`
 			Access      string    `json:"public_links_access,omitempty"`
-		}{status, version, count, relayedSessions.Load(), relayStarted, instance, peers, publicLinks, access})
+			Push        bool      `json:"push"`
+		}{status, version, count, relayedSessions.Load(), relayStarted, instance, peers, publicLinks, access, relayPush != nil})
 	}
 }
 

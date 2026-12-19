@@ -68,7 +68,8 @@ Reminders need no push: the phone schedules them itself ([ADR 0510](0510-reminde
 - A waiting agent or Task reaches the phone in seconds, also from Doze, when the notification is visible.
 - Google sees when a message arrives, its size and the app's token. The relay sees the same, plus the sending device's address. Neither sees the content.
 - The relay gains a stateless HTTP endpoint, a sealing key and a Firebase credential to keep secret, shared by its instances.
-- FCM must cost nothing. Task T-qb5tt confirms that on the Firebase project before the gateway goes live; until then, polling and UnifiedPush are the only paths.
+- Checked on 2026-12-19 against [Firebase pricing](https://firebase.google.com/pricing) and the [HTTP v1 service account instructions](https://firebase.google.com/docs/cloud-messaging/send/v1-api).
+  FCM sending has no charge on the Spark (no-cost) plan, and sending through the HTTP v1 API with a service account needs no billing account.
 - The remote control Feature (Task T-cm4yh) reuses the same sender on the desktop (`imprint/web_push.py`).
 
 ## Invalidation conditions
@@ -79,7 +80,7 @@ Reminders need no push: the phone schedules them itself ([ADR 0510](0510-reminde
 
 ## Validation
 
-Proposed: nothing is built yet.
 The constraints come from the Android and FCM documentation cited in Artifact A-xsvhq, read on 2026-12-19.
-That FCM costs nothing is not yet checked on Istaryo's Firebase project.
-Task T-qb5tt builds and tests the gateway and the sender; Task T-sc9dn builds the phone's side.
+Task T-qb5tt covers the relay and sender with local substitutes for OAuth and FCM and the RFC 8291 example.
+Delivery on Istaryo's Firebase project and on a sleeping phone remains unverified.
+Task T-sc9dn builds the phone's side.

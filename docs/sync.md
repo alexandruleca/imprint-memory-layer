@@ -70,7 +70,16 @@ A paired room passes each message on as it arrives, in 64 KiB pieces, so a conne
 An unpaired room expires after an hour. A paired room stays open until a peer disconnects or a transfer stalls, so a one-shot pull whose silent side only receives can finish.
 HTTP headers have a ten-second deadline, and idle HTTP keep-alive connections close after one minute. See [ADR 0383](adr/0383-relay-work-is-bounded-by-connection-and-message-limits.md) and [ADR 0388](adr/0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md).
 
-Only WebSocket requests reach rooms, so protocol errors go to sync clients alone; a browser on any address of the relay gets a static page that explains it ([`cmd/relay.html`](../cmd/relay.html), 404 off the root). The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner: Google Analytics loads only after a visitor accepts, then reports page views as `/` or `/not-found`, never the address itself, since a path may carry a share code; `--privacy-url https://…` gives the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)). `GET /health` returns `{"status","version","rooms","sessions","since"}`: open rooms, rooms both peers joined since the relay started (paired devices reconnect about once a minute, and each reconnect counts), and that start time. Counters live in memory and reset on restart. Any origin may read it, so the website can show the public relay's status.
+Only WebSocket requests reach rooms, so protocol errors go to sync clients alone.
+The relay serves a static [explanation](../cmd/relay.html) at the root and a 404 for unknown paths.
+The page has no scripts or third-party requests unless the operator starts the relay with `--ga4-id G-…`, which adds the website's consent banner.
+Google Analytics loads only after a visitor accepts and reports page views as `/` or `/not-found`, since a path may carry a share code.
+Use `--privacy-url https://…` to give the banner a policy to link ([ADR 0194](adr/0194-website-and-relay-analytics-load-only-after-consent.md)).
+
+`GET /health` returns the relay's `status`, `version`, number of open `rooms`, paired `sessions`, start time (`since`) and whether [push](#encrypted-board-notifications) is configured (`push`).
+Each time both peers join a room counts as a session, including automatic reconnects about once a minute.
+Counters live in memory and reset on restart.
+Any origin may read it, so the website can show the public relay's status.
 
 `istaryo relay --public-links <share host>` also serves Public links at `https://<id>.<share host>/` ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)), and `/health` then adds `"public_links": "<share host>"`.
 It also needs to know who may share through it ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)), and refuses to start with neither of these:
@@ -364,6 +373,33 @@ small one); a larger request is kept, not applied, and the paired device line
 says so. The dashboard's paired devices list what the last sync deleted. The
 digest check scans local exported records, and imports can cause one extra
 deduplicating pass. See [ADR 0020](adr/0020-explicit-pairing-and-automatic-workspace-sync.md).
+
+### Encrypted Board notifications
+
+The device where a Question was asked, a Task entered Review for the person, or an agent or Istaryo addressed a comment to `user` sends the notification after the Board commits the change.
+Review follows Needs you and skips Tasks a Dispatcher will review here or on another device.
+Importing the same events by sync or live link sends nothing.
+Run `istaryo config set sync.push false` on a sending device to silence it while keeping sync on.
+On a phone this also withdraws the request for notifications at its next exchange with each device.
+
+The phone supplies its current subscription to `sync_pairs.set_push_subscription` at startup and on rotation.
+The encrypted paired snapshot then includes `web_push` with an HTTPS `endpoint` and `keys` containing the uncompressed P-256 public key `p256dh` and 16-byte secret `auth`, both base64url.
+An absent field withdraws a previous subscription even when the workspace has no changes.
+Devices without push support omit it and sync as before.
+Only active, unpaused pairs that send this workspace to the phone can notify it.
+The subscription stays with the other pair credentials in the private pairing database and is omitted from the dashboard, CLI listings and snapshot exports.
+Exclude that database and the device's private VAPID signing key `data/vapid.pem` from portable backups.
+
+The [sender](../imprint/web_push.py) encrypts the kind, redacted Task title, Task id, stable Task uid and event id with [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and authenticates the request with VAPID.
+It sends only visible notifications at high urgency, with a five-minute lifetime.
+Delivery runs in the background and can be missed if the service is unreachable, the queue fills or the sending process exits.
+The phone can still catch up by sync.
+
+The optional [relay gateway](docker.md#encrypted-web-push-on-your-relay) uses `--push-credentials FILE`, `--push-key FILE` and `--push-host HOST` and reports `"push": true` or `false` on `/health`.
+It opens the sealed FCM token and forwards ciphertext without retaining the registration or learning the title ([ADR 0508](adr/0508-a-phone-is-woken-by-encrypted-web-push-through-a-stateless-gateway-on-the-relay.md)).
+Only `push.quentistaryo.com` is trusted by default.
+For a private gateway or a UnifiedPush distributor, set `sync.push_hosts` on each sender to the exact trusted hosts, for example `istaryo config set sync.push_hosts push.example.org,ntfy.example.org`, then sync again.
+UnifiedPush receives the same encrypted POST directly and needs no Firebase gateway.
 
 ### Live link between paired devices
 

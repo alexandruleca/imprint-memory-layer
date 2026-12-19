@@ -102,6 +102,9 @@ def extras_of(snapshot: dict) -> frozenset:
     if snapshot.get('core_tiers') is not True:
         offered.discard('core')
     offered.update(feature for feature in ('deletions', 'fact_ends', 'satellites') if snapshot.get(feature) is True)
+    # Only the name, never the subscription, travels with dataset flags.
+    if isinstance(snapshot.get('web_push'), dict):
+        offered.add('web_push')
     if snapshot.get('satellite') is True:
         # A satellite is sent only the small datasets, whatever else it lists.
         offered = {name for name in offered if name not in EXTRAS or name in SATELLITE_EXTRAS} | {'satellite'}

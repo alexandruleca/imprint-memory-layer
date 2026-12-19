@@ -804,6 +804,10 @@ SETTINGS: list[Setting] = [
             choices=_workspaces),
 
     # ── Device sync (ADR 0177) ────────────────────────────────
+    Setting("sync.push", "IMPRINT_SYNC_PUSH", True, bool,
+            "Send and request encrypted Board notifications on paired devices"),
+    Setting("sync.push_hosts", "IMPRINT_SYNC_PUSH_HOSTS", "push.quentistaryo.com", str,
+            "HTTPS hosts allowed to receive a paired device's encrypted notifications, comma-separated"),
     # Recordings hold other people's voices: they travel only between devices
     # where the user turned this on, both of them.
     Setting("sync.recordings", "IMPRINT_SYNC_RECORDINGS", False, bool,
