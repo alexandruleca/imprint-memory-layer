@@ -137,6 +137,7 @@ class Join:
         self._gone = False   # its controller was revoked or expired: the join ends after the answer
         self.opened = time.monotonic()
         self.ended = False
+        self._proved = False   # a pairing join, once a sealed frame showed the browser holds the token
 
     # The relay passes our frames to the browser in order: one lock keeps the
     # cipher's counter and the socket in step.
@@ -162,10 +163,15 @@ class Join:
             await self._hello(payload)
             return
         try:
-            message = json.loads(self.session.cipher.open(payload))
+            plain = self.session.cipher.open(payload)
         except FrameError:
             await self.end('a frame did not open')
             return
+        if self.kind == 'pairing' and not self._proved:
+            if not await self._prove():
+                return
+        try:
+            message = json.loads(plain)
         except ValueError:
             return
         if not isinstance(message, dict) or not live_link._an_id(message.get('id')) or \
@@ -199,9 +205,8 @@ class Join:
                                              controller_nonce=nonce, token=token)
         welcome = {'remote': remote_crypto.VERSION, 'device': self.host.device(), 'controller': None, 'pairing': None}
         if self.kind == 'pairing':
-            if not await asyncio.to_thread(remote_controllers.arrive, self.record, key, self.session.code):
-                await self.end('another browser took this pairing code first')
-                return
+            # The welcome is sealed with the token. The pairing is taken only
+            # when a later frame opens, which a browser without the token cannot send.
             state = await asyncio.to_thread(remote_controllers.pairing_state, self.record)
             welcome['pairing'] = {'id': self.record, 'expires_at': state['expires_at']}
         else:
@@ -212,6 +217,14 @@ class Join:
             welcome['controller'] = _public(controller)
             await self._mark_seen()
         await self._send_sealed(welcome)
+
+    async def _prove(self) -> bool:
+        """Take the pairing now that a frame opened on the token's keys."""
+        if not await asyncio.to_thread(remote_controllers.arrive, self.record, self.key, self.session.code):
+            await self.end('another browser took this pairing code first')
+            return False
+        self._proved = True
+        return True
 
     async def _mark_seen(self) -> None:
         if time.monotonic() - self._seen >= SEEN_EVERY:
@@ -234,8 +247,13 @@ class Join:
                     self.kind, self.record = 'controller', state['controller']
                     await self._send_sealed({'push': 'paired', 'controller': _public(controller)})
                     return
-            if state['state'] != 'arrived':
-                await self.end(f"the pairing was {state['state'] if state['state'] != 'paired' else 'given to another browser'}")
+            if state['state'] == 'waiting':
+                if time.monotonic() - self.opened > HELLO_WAIT:
+                    await self.end('the browser did not prove the pairing token')
+                return
+            if state['state'] == 'arrived' and self._proved:
+                return
+            await self.end(f"the pairing was {state['state'] if state['state'] != 'paired' else 'given to another browser'}")
             return
         if await asyncio.to_thread(remote_controllers.secret, self.record) is None:
             await self.end('this controller was revoked or expired')

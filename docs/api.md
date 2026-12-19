@@ -601,9 +601,10 @@ Every route below acts for the person and takes the dashboard's secret, reading 
   Each controller has `id`, `name`, `permissions`, `workspaces`, `relay`, `paired_at`, `last_seen`, `revoked_at`, `expired` (unused for 30 days), `passkey` (registered or not) and `usable`.
 - `POST /api/remote/pairings` starts a pairing through the first relay this device syncs through, else the default relay (`istaryo rc pair --relay` names another), and returns `{pairing}` with its `url`, whose fragment holds the one-time token, and `qr`, that URL's QR code as SVG.
   It ends any pairing still waiting.
-- `GET /api/remote/pairings/{id}` returns its `state`: `waiting`, `arrived` once a browser scanned it, then `paired`, `cancelled` or `expired` after 10 minutes; `code` while it has arrived, `suggested_name`, `expires_at` and, once paired, `controller`.
+- `GET /api/remote/pairings/{id}` returns its `state`: `waiting`, `arrived` once a browser proved it holds the token, then `paired`, `cancelled` or `expired` after 10 minutes; `code` while it has arrived, `suggested_name`, `expires_at` and, once paired, `controller`.
 - `POST /api/remote/pairings/{id}/confirm` takes `{code, name, permissions?, workspaces?}`: the code both screens show.
   A new controller holds `see`, `write`, `approve` and `stop` unless `permissions` says otherwise, and the active workspace unless `workspaces` does.
+  Confirming a browser whose controller was revoked or expired pairs that same controller again; a usable controller's browser is refused.
   `POST /api/remote/pairings/{id}/cancel` ends it.
 - `PATCH /api/remote/controllers/{id}` changes `name`, `permissions` or `workspaces`; `POST /api/remote/controllers/{id}/revoke` ends it at once.
 

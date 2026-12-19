@@ -122,9 +122,11 @@ A controller is a browser the person pairs with one device; it acts for the pers
   Both screens show the same 6-character code, and the device pairs only when the person confirms it there, so a stranger who scans a leaked QR is stopped as long as the person compares the codes.
   `istaryo rc pair` asks the person to type the code the browser shows; Devices shows it and asks them to compare.
   The token joins the key exchange, so a relay that saw only the announced hash derives another code and keys that open nothing.
+  A hello without the token does not take the pairing: the QR stays valid until a sealed frame proves the token.
   What is left: a person who confirms without comparing, within those 10 minutes, pairs the stranger's browser; Devices then lists it, and Revoke ends it.
 - **A stolen phone or browser key.** The controller's P-256 key is non-extractable and stays in the browser's IndexedDB, so a script cannot copy it out, but whoever uses that browser uses the key.
   Allow, Allow always and starting a session each need the person's passkey with user verification, every time; the device verifies its signature over the prompt's id and the decision before it acts ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+  The passkey registered at pairing is the one in that registration's authenticator data, kept only when the ceremony verified the person. A key the page names on its own is not stored.
   Revoking the controller on the device takes effect at once, and a controller unused for 30 days expires.
   What is left: until it is revoked, the thief sees the switched-on sessions in its scope and, with the `write` and `stop` permissions, sends messages and prompts and stops turns without a passkey.
   A prompt to a remote-ready session is the person's turn, so the agent may do whatever its client allows without asking ([ADR 0512](adr/0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).

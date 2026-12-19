@@ -39,8 +39,10 @@ The person decided on 2026-12-19:
 2. The phone opens the controller page from the viewer's origin.
    The browser generates a P-256 ECDH key pair, non-extractable, and keeps it in IndexedDB.
 3. Both screens show the same 6-character code.
-   The person compares them, confirms on the device and names the controller.
+   The pairing is taken only when the browser proves it holds the token: a hello alone leaves the QR valid.
+   The person compares the codes, confirms on the device and names the controller.
 4. The phone registers a passkey (WebAuthn with user verification: a fingerprint, a face or the phone's PIN) for approvals.
+   The device keeps the public key from that registration's authenticator data, and only when the ceremony verified the person.
 5. Optionally, the person adds the page to the home screen and allows notifications.
 
 After the confirmation the token opens nothing; access lives in the phone's key.
@@ -78,6 +80,7 @@ No MCP tool can ([ADR 0509](0509-remote-control-is-a-switch-on-each-agent-sessio
 **Revocation and expiry.**
 - **Devices → Controllers** lists the controllers, and Revoke takes effect at once: the device stops announcing the controller on the relay and refuses its requests.
 - A controller unused for 30 days expires.
+- A revoked or expired controller pairs again with the same browser key, when the person confirms a new pairing. A controller that is still usable is not paired twice.
 - `istaryo rc controllers` and `istaryo rc revoke` do the same from the CLI.
 
 **Sessions on the person's other devices.**

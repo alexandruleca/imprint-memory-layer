@@ -61,7 +61,8 @@ class RouteMatchTests(unittest.TestCase):
                 ('POST', '/api/tasks/T-abc12/move?x=1'), ('POST', '/api/agents/conv-1/messages'),
                 # ADR 0386: the person's answer to an agent's request to approve a project folder.
                 ('POST', '/api/workspace/requests/0123abcd/approve'),
-                ('POST', '/api/workspace/requests/0123abcd/decline'), ('POST', '/api/workspace/roots')):
+                ('POST', '/api/workspace/requests/0123abcd/decline'), ('POST', '/api/workspace/roots'),
+                ('GET', '/api/remote/controllers'), ('GET', '/api/remote/pairings/p-abc234')):
             with self.subTest(method=method, path=path):
                 self.assertTrue(dashboard_auth.person_action(method, path))
         for method, path in (

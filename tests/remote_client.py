@@ -32,12 +32,20 @@ class SoftwarePasskey:
         return json.dumps({'type': kind, 'challenge': remote_crypto.b64(challenge),
                            'origin': origin or self.origin, 'crossOrigin': False}).encode('utf-8')
 
-    def registration(self, controller_hash: str, *, origin: str | None = None) -> dict:
-        spki = self.key.public_key().public_bytes(serialization.Encoding.DER,
-                                                  serialization.PublicFormat.SubjectPublicKeyInfo)
+    def registration(self, controller_hash: str, *, origin: str | None = None, rp_id: str | None = None,
+                     flags: int = (remote_crypto.USER_PRESENT | remote_crypto.USER_VERIFIED
+                                   | remote_crypto.ATTESTED)) -> dict:
+        """A registration as the browser returns it: client data and an attestation object."""
+        numbers = self.key.public_key().public_numbers()
+        cose = _cbor_map({1: 2, 3: remote_crypto.ES256, -1: 1,
+                          -2: numbers.x.to_bytes(32, 'big'), -3: numbers.y.to_bytes(32, 'big')})
+        auth_data = (hashlib.sha256((rp_id or self.rp_id).encode('ascii')).digest() + bytes([flags])
+                     + (0).to_bytes(4, 'big') + bytes(16) + len(self.credential).to_bytes(2, 'big')
+                     + self.credential + cose)
+        attestation = _cbor_map({'fmt': 'none', 'attStmt': {}, 'authData': auth_data})
         data = self._client_data('webauthn.create', remote_crypto.registration_challenge(controller_hash), origin)
-        return {'credential': remote_crypto.b64(self.credential), 'public_key': remote_crypto.b64(spki),
-                'algorithm': remote_crypto.ES256, 'client_data': remote_crypto.b64(data)}
+        return {'credential': remote_crypto.b64(self.credential), 'algorithm': remote_crypto.ES256,
+                'client_data': remote_crypto.b64(data), 'attestation_object': remote_crypto.b64(attestation)}
 
     def assertion(self, challenge: bytes, *, flags: int = remote_crypto.USER_PRESENT | remote_crypto.USER_VERIFIED,
                   origin: str | None = None, rp_id: str | None = None, count: int | None = None,
@@ -50,6 +58,38 @@ class SoftwarePasskey:
         return {'credential': remote_crypto.b64(credential or self.credential),
                 'authenticator_data': remote_crypto.b64(authenticator), 'client_data': remote_crypto.b64(data),
                 'signature': remote_crypto.b64(signature)}
+
+
+def _cbor_head(major: int, value: int) -> bytes:
+    if value < 24:
+        return bytes([(major << 5) | value])
+    if value < 256:
+        return bytes([(major << 5) | 24, value])
+    if value < 65536:
+        return bytes([(major << 5) | 25]) + value.to_bytes(2, 'big')
+    raise ValueError('the test attestation is short')
+
+
+def _cbor(value) -> bytes:
+    if isinstance(value, bool) or value is None:
+        raise ValueError('the test attestation has no booleans')
+    if isinstance(value, int):
+        return _cbor_head(0, value) if value >= 0 else _cbor_head(1, -1 - value)
+    if isinstance(value, bytes):
+        return _cbor_head(2, len(value)) + value
+    if isinstance(value, str):
+        encoded = value.encode('utf-8')
+        return _cbor_head(3, len(encoded)) + encoded
+    if isinstance(value, dict):
+        return _cbor_map(value)
+    raise ValueError('the test attestation holds maps, strings, bytes and integers')
+
+
+def _cbor_map(items: dict) -> bytes:
+    out = _cbor_head(5, len(items))
+    for key, value in items.items():
+        out += _cbor(key) + _cbor(value)
+    return out
 
 
 def read_url(url: str) -> dict:
@@ -80,8 +120,10 @@ class Controller:
         """Scan the QR: join by the pairing token's hash."""
         found = read_url(url)
         self.relay, self.device = found['relay'], found['device']
-        token = found['token'] if token is None else token
-        return await self._join(remote_crypto.pairing_hash(token), token)
+        # The relay id is the QR token's hash. ``token`` overrides only the
+        # secret mixed into the keys, so a test can join without holding it.
+        secret = found['token'] if token is None else token
+        return await self._join(remote_crypto.pairing_hash(found['token']), secret)
 
     async def connect(self) -> dict:
         """Come back as the controller: join by this browser's own key hash."""
@@ -114,6 +156,11 @@ class Controller:
             raise Ended(welcome['reason'])
         self.welcome = welcome
         self._reader = asyncio.create_task(self._read())
+        if token:
+            # The device takes the pairing only once a sealed frame opens.
+            answer = await self.request('whoami')
+            if answer.get('ok') or 'Confirm the code' not in answer.get('error', ''):
+                raise Ended(answer.get('error') or 'the pairing was not taken')
         return welcome
 
     async def _read(self) -> None:

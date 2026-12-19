@@ -16,12 +16,16 @@ way, then every frame is sealed:
 
 The relay knows neither the token nor a private key, so it can neither read
 nor alter a join, and it cannot pair a browser of its own: the QR names the
-device's key hash, and a relay that answers with another key gets a code
-the person does not see on their phone.
+device's key hash, a hello without the token opens nothing the device
+sends, and the pairing stays free until a sealed frame proves the token.
+A relay that answers with another key gets a code the person does not see
+on their phone.
 
 Allow and Allow always need a passkey, every time: the controller signs
 ``approval_challenge`` with WebAuthn and the device checks the assertion
 with ``verify_assertion`` against the passkey registered at pairing.
+Registration takes the public key from the attestation's authenticator
+data, and only when that ceremony verified the person.
 """
 from __future__ import annotations
 
@@ -51,7 +55,8 @@ CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'  # Crockford's: no I, L, O or
 CODE_LENGTH = 6
 ES256 = -7  # the only passkey algorithm taken: P-256 with SHA-256, which every platform authenticator offers
 # WebAuthn's authenticator data flags (§6.1).
-USER_PRESENT, USER_VERIFIED = 0x01, 0x04
+USER_PRESENT, USER_VERIFIED, ATTESTED = 0x01, 0x04, 0x40
+_AUTH_DATA_LIMIT = 4096
 
 
 class RemoteCryptoError(ValueError):
@@ -222,24 +227,143 @@ def _client_data(text, kind: str, challenge: bytes, origin: str) -> bytes:
 
 def registered_passkey(given, *, controller_hash: str, rp_id: str, origin: str) -> dict:
     """The passkey a controller registers after pairing, as the device keeps
-    it: its credential id, its public key and where it signs. The browser
-    gives the key (``getPublicKey()``) and the creation's client data, which
-    must be for this controller on the controller's page."""
+    it: its credential id, its public key and where it signs.
+
+    The public key comes from the registration's authenticator data, inside
+    the attestation object the browser returns. A key the page merely names
+    is not that proof. The creation must be for this controller on the
+    controller's page, for this relying party, with the user present and
+    verified."""
     if not isinstance(given, dict):
         raise RemoteCryptoError('A passkey is an object')
-    if given.get('algorithm') != ES256:
-        raise RemoteCryptoError('Register a passkey that signs with ES256 (P-256)')
-    credential = unb64(given.get('credential'), limit=1366)  # at most 1023 bytes (WebAuthn §5.8.3)
-    spki = unb64(given.get('public_key'), limit=512)
-    try:
-        public = serialization.load_der_public_key(spki)
-    except ValueError as error:
-        raise RemoteCryptoError("The passkey's public key does not read") from error
-    if not isinstance(public, ec.EllipticCurvePublicKey) or not isinstance(public.curve, ec.SECP256R1):
+    if given.get('algorithm') not in (None, ES256):
         raise RemoteCryptoError('Register a passkey that signs with ES256 (P-256)')
     _client_data(given.get('client_data'), 'webauthn.create', registration_challenge(controller_hash), origin)
+    auth_data = _attested_auth_data(given.get('attestation_object'))
+    credential, spki, count = _registered_credential(auth_data, rp_id)
+    if given.get('credential') is not None and unb64(given.get('credential'), limit=1366) != credential:
+        raise RemoteCryptoError("That is not this controller's passkey")
     return {'credential': b64(credential), 'public_key': b64(spki), 'rp_id': rp_id, 'origin': origin,
-            'sign_count': 0}
+            'sign_count': count}
+
+
+def _attested_auth_data(text) -> bytes:
+    """Authenticator data from a WebAuthn attestation object."""
+    raw = unb64(text, limit=_AUTH_DATA_LIMIT * 2)
+    try:
+        decoded, end = _cbor(raw, 0)
+    except (RemoteCryptoError, IndexError, ValueError) as error:
+        raise RemoteCryptoError('The passkey sent no attestation') from error
+    if end != len(raw) or not isinstance(decoded, dict):
+        raise RemoteCryptoError('The passkey sent no attestation')
+    auth_data = decoded.get('authData')
+    if not isinstance(auth_data, bytes):
+        raise RemoteCryptoError('The passkey sent no attestation')
+    return auth_data
+
+
+def _registered_credential(data: bytes, rp_id: str) -> tuple[bytes, bytes, int]:
+    """The credential id, SPKI and signature count a registration attested."""
+    if len(data) < 37 or data[:32] != hashlib.sha256(rp_id.encode('ascii')).digest():
+        raise RemoteCryptoError('The passkey signed for another site')
+    flags = data[32]
+    if not flags & USER_PRESENT or not flags & USER_VERIFIED:
+        raise RemoteCryptoError('The passkey did not verify you: use your fingerprint, face or PIN')
+    if not flags & ATTESTED:
+        raise RemoteCryptoError('The passkey sent no credential')
+    count = int.from_bytes(data[33:37], 'big')
+    if len(data) < 55:
+        raise RemoteCryptoError('The passkey sent no credential')
+    length = int.from_bytes(data[53:55], 'big')
+    start = 55
+    end = start + length
+    if length < 1 or length > 1023 or end >= len(data):
+        raise RemoteCryptoError('The passkey sent no credential')
+    credential = data[start:end]
+    try:
+        cose, stopped = _cbor(data, end)
+        if stopped != len(data):
+            if not flags & 0x80:
+                raise RemoteCryptoError("The passkey's public key does not read")
+            _, stopped = _cbor(data, stopped)
+    except (RemoteCryptoError, IndexError, ValueError) as error:
+        raise RemoteCryptoError("The passkey's public key does not read") from error
+    if stopped != len(data):
+        raise RemoteCryptoError("The passkey's public key does not read")
+    return credential, _es256_spki(cose), count
+
+
+def _es256_spki(cose) -> bytes:
+    """The SPKI of a COSE EC2 P-256 key that signs with ES256."""
+    if not isinstance(cose, dict) or cose.get(1) != 2 or cose.get(3) != ES256 or cose.get(-1) != 1:
+        raise RemoteCryptoError('Register a passkey that signs with ES256 (P-256)')
+    x, y = cose.get(-2), cose.get(-3)
+    if not isinstance(x, bytes) or not isinstance(y, bytes) or len(x) != 32 or len(y) != 32:
+        raise RemoteCryptoError("The passkey's public key does not read")
+    try:
+        public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), b'\x04' + x + y)
+    except ValueError as error:
+        raise RemoteCryptoError("The passkey's public key does not read") from error
+    return public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+def _cbor(data: bytes, at: int, depth: int = 0):
+    """One definite-length CBOR item a WebAuthn attestation or COSE key uses.
+
+    Returns the value and the index after it. Maps, arrays, byte strings,
+    text, integers and the simple values false, true and null are read;
+    anything else is refused."""
+    if depth > 4 or at >= len(data):
+        raise RemoteCryptoError('The passkey sent no attestation')
+    initial = data[at]
+    major, extra = initial >> 5, initial & 31
+    at += 1
+    if extra >= 28:
+        raise RemoteCryptoError('The passkey sent no attestation')
+    if extra < 24:
+        value = extra
+    else:
+        width = 1 << (extra - 24)
+        if at + width > len(data):
+            raise RemoteCryptoError('The passkey sent no attestation')
+        value, at = int.from_bytes(data[at:at + width], 'big'), at + width
+    if major == 0:
+        return value, at
+    if major == 1:
+        return -1 - value, at
+    if major in (2, 3):
+        end = at + value
+        if value > _AUTH_DATA_LIMIT or end > len(data):
+            raise RemoteCryptoError('The passkey sent no attestation')
+        chunk = data[at:end]
+        if major == 3:
+            try:
+                chunk = chunk.decode('utf-8')
+            except UnicodeDecodeError as error:
+                raise RemoteCryptoError('The passkey sent no attestation') from error
+        return chunk, end
+    if major == 4:
+        if value > 16:
+            raise RemoteCryptoError('The passkey sent no attestation')
+        items = []
+        for _ in range(value):
+            item, at = _cbor(data, at, depth + 1)
+            items.append(item)
+        return items, at
+    if major == 5:
+        if value > 16:
+            raise RemoteCryptoError('The passkey sent no attestation')
+        items = {}
+        for _ in range(value):
+            key, at = _cbor(data, at, depth + 1)
+            item, at = _cbor(data, at, depth + 1)
+            if key in items or not isinstance(key, (int, str)):
+                raise RemoteCryptoError('The passkey sent no attestation')
+            items[key] = item
+        return items, at
+    if major == 7 and extra in (20, 21, 22):
+        return {20: False, 21: True, 22: None}[extra], at
+    raise RemoteCryptoError('The passkey sent no attestation')
 
 
 def verify_assertion(passkey: dict, assertion, challenge: bytes) -> int:

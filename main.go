@@ -205,6 +205,11 @@ Usage:
                              Turn remote control on or off for one session in this folder
   istaryo rc start <client> [folder]
                              Start a hosted session with remote control on (cursor, grok or opencode)
+  istaryo rc pair [--relay <url>]
+                             Show a QR code that pairs a phone's browser as a controller
+  istaryo rc controllers     List the browsers that control this device
+  istaryo rc revoke <controller>
+                             End a controller at once
   istaryo artifacts [list|show|open|export|delete] [--workspace <n>]
                              What agents made for you to look at: list them, show one's Versions,
                              open one in the dashboard, export a Version's files (folder or .zip), delete one

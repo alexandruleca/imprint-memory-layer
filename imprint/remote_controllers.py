@@ -3,11 +3,12 @@ under way (ADR 0510). Never synced: a controller pairs with one device.
 
 A pairing starts from Devices → Add a controller or ``istaryo rc pair``: it
 holds a one-time token, shown only in the QR, valid for ``PAIRING_SECONDS``.
-The first browser that joins by it takes it: the pairing ``arrived``, with
-the 6-character code both screens show. The person compares the codes and
-confirms on this device, naming the controller and choosing its permissions
-and workspaces; only then is it a controller. A token that a browser took,
-or that expired, opens nothing.
+The first browser that proves it holds the token takes it: the pairing
+``arrived``, with the 6-character code both screens show. A hello alone
+does not take it. The person compares the codes and confirms on this
+device, naming the controller and choosing its permissions and workspaces;
+only then is it a controller. A token that a browser took, or that
+expired, opens nothing.
 
 A controller keeps its public key, never a private one: its key stays in
 the browser. Within ``PASSKEY_SECONDS`` of pairing it registers the passkey
@@ -296,12 +297,23 @@ def confirm(pairing: str, code: str, name: str, *, permissions=DEFAULT_PERMISSIO
             raise ValueError('That is not the code this pairing shows: compare both screens again')
         raw = remote_crypto.unb64(row['key'], size=remote_crypto.PUBLIC_BYTES)
         hashed = remote_crypto.key_hash(raw)
-        if conn.execute('SELECT 1 FROM controllers WHERE key_hash = ?', (hashed,)).fetchone():
-            raise ValueError('That browser is a controller already')
-        conn.execute('INSERT INTO controllers (id, name, key, key_hash, relay, origin, permissions, workspaces,'
-                     ' paired_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                     (controller, name, row['key'], hashed, row['relay'], row['origin'], json.dumps(permissions),
-                      json.dumps(workspaces), now, now))
+        existing = conn.execute('SELECT * FROM controllers WHERE key_hash = ?', (hashed,)).fetchone()
+        if existing is not None:
+            # The browser keeps its key. A revoked or expired controller pairs
+            # again with that key; a usable one is refused.
+            if _view(existing, now)['usable']:
+                raise ValueError('That browser is a controller already')
+            controller = existing['id']
+            conn.execute('UPDATE controllers SET name = ?, key = ?, relay = ?, origin = ?, permissions = ?,'
+                         ' workspaces = ?, passkey = NULL, push = NULL, paired_at = ?, last_seen = ?, revoked_at = NULL'
+                         ' WHERE id = ?',
+                         (name, row['key'], row['relay'], row['origin'], json.dumps(permissions),
+                          json.dumps(workspaces), now, now, controller))
+        else:
+            conn.execute('INSERT INTO controllers (id, name, key, key_hash, relay, origin, permissions, workspaces,'
+                         ' paired_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                         (controller, name, row['key'], hashed, row['relay'], row['origin'], json.dumps(permissions),
+                          json.dumps(workspaces), now, now))
         conn.execute("UPDATE pairings SET state = 'paired', controller = ? WHERE id = ?", (controller, pairing))
     return get(controller, now=now)
 

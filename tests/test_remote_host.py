@@ -22,6 +22,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from cryptography.hazmat.primitives import serialization
+
 from imprint import config, live_link, remote_controllers, remote_crypto, remote_host
 from imprint.sync_crypto import FrameError
 
@@ -98,6 +100,35 @@ class StoreTests(DataCase):
         self.assertEqual(remote_controllers.by_hash(key_hash), controller['id'])
         with self.assertRaisesRegex(LookupError, 'done'):
             remote_controllers.confirm(pairing['id'], 'ABC123', 'Again')
+
+    def test_a_revoked_or_expired_controller_pairs_again_with_the_same_key(self):
+        start = time.time()
+        controller, key = self.paired(now=start)
+        remote_controllers.register_passkey(
+            controller['id'], {'credential': 'AA', 'public_key': 'BB', 'rp_id': RP_ID, 'origin': ORIGIN, 'sign_count': 0},
+            now=start + 10)
+        remote_controllers.revoke(controller['id'], now=start + 20)
+        again = self._pair_key(key, name='Pixel', now=start + 30)
+        self.assertEqual(again['id'], controller['id'])
+        self.assertTrue(again['usable'])
+        self.assertFalse(again['passkey'])
+        self.assertEqual(again['name'], 'Pixel')
+        self.assertIsNone(again['revoked_at'])
+
+        quiet, quiet_key = self.paired(now=start, name='Tablet')
+        month = start + remote_controllers.EXPIRES_AFTER
+        self.assertTrue(remote_controllers.get(quiet['id'], now=month)['expired'])
+        renewed = self._pair_key(quiet_key, name='Tablet', now=month)
+        self.assertEqual(renewed['id'], quiet['id'])
+        self.assertTrue(renewed['usable'])
+
+        with self.assertRaisesRegex(ValueError, 'controller already'):
+            self._pair_key(key, name='Again', now=start + 40)
+
+    def _pair_key(self, key, *, name, now):
+        pairing = remote_controllers.start_pairing('dashboard', relay=RELAY, now=now)
+        self.assertTrue(remote_controllers.arrive(pairing['id'], remote_crypto.public_raw(key), 'ABC123', now=now))
+        return remote_controllers.confirm(pairing['id'], 'ABC123', name, now=now)
 
     def test_a_pairing_ends_after_ten_minutes_or_when_another_starts(self):
         pairing = remote_controllers.start_pairing('dashboard', relay=RELAY, now=1000)
@@ -229,7 +260,8 @@ class RemoteApiTests(DataCase):
         pairing = self.api.post('/api/remote/pairings').json()['pairing']
         route = f"/api/remote/pairings/{pairing['id']}"
         for method, path in (('post', '/api/remote/pairings'), ('get', route), ('post', f'{route}/confirm'),
-                             ('post', f'{route}/cancel'), ('patch', '/api/remote/controllers/c-abc234'),
+                             ('post', f'{route}/cancel'), ('get', '/api/remote/controllers'),
+                             ('patch', '/api/remote/controllers/c-abc234'),
                              ('post', '/api/remote/controllers/c-abc234/revoke')):
             with self.subTest(method=method, path=path):
                 self.assertEqual(getattr(self.stranger, method)(path).status_code, 403)
@@ -288,8 +320,22 @@ class CryptoTests(unittest.TestCase):
         with self.assertRaisesRegex(remote_crypto.RemoteCryptoError, 'outside'):
             remote_crypto.registered_passkey(authenticator.registration(controller_hash, origin='https://evil.example'),
                                              controller_hash=controller_hash, rp_id=RP_ID, origin=ORIGIN)
+        bare = authenticator.registration(controller_hash)
+        with self.assertRaisesRegex(remote_crypto.RemoteCryptoError, 'base64url|attestation'):
+            remote_crypto.registered_passkey({key: bare[key] for key in ('credential', 'algorithm', 'client_data')},
+                                             controller_hash=controller_hash, rp_id=RP_ID, origin=ORIGIN)
+        with self.assertRaisesRegex(remote_crypto.RemoteCryptoError, 'did not verify you'):
+            remote_crypto.registered_passkey(
+                authenticator.registration(controller_hash, flags=remote_crypto.USER_PRESENT | remote_crypto.ATTESTED),
+                controller_hash=controller_hash, rp_id=RP_ID, origin=ORIGIN)
+        with self.assertRaisesRegex(remote_crypto.RemoteCryptoError, 'another site'):
+            remote_crypto.registered_passkey(authenticator.registration(controller_hash, rp_id='evil.example'),
+                                             controller_hash=controller_hash, rp_id=RP_ID, origin=ORIGIN)
         passkey = remote_crypto.registered_passkey(authenticator.registration(controller_hash),
                                                    controller_hash=controller_hash, rp_id=RP_ID, origin=ORIGIN)
+        spki = authenticator.key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        self.assertEqual(passkey['public_key'], remote_crypto.b64(spki))
         challenge = remote_crypto.approval_challenge(device, 'prompt-1', 'allow')
         refused = {
             'another request': authenticator.assertion(remote_crypto.approval_challenge(device, 'prompt-1', 'allow_always')),
@@ -421,6 +467,31 @@ class RemoteHostTests(DataCase):
                 self.assertNotIn(form, stored)
             with self.assertRaises(Ended):
                 await Controller().pair(pairing['url'])
+        self.run_host(scenario)
+
+    def test_a_hello_without_the_token_does_not_take_the_pairing(self):
+        async def scenario():
+            pairing = await asyncio.to_thread(remote_controllers.start_pairing, 'dashboard', relay=self.relay)
+            stranger = Controller()
+            self.controllers.append(stranger)
+
+            async def tokenless():
+                try:
+                    await stranger.pair(pairing['url'], token=b'')
+                except Ended as error:
+                    if str(error).startswith('refused'):
+                        raise
+                    return str(error)
+                self.fail('a tokenless hello took the pairing')
+
+            await self.until(tokenless, 'a tokenless hello')
+            await stranger.close()
+            hashed = remote_crypto.pairing_hash(read_url(pairing['url'])['token'])
+            self.assertEqual(remote_controllers.pairing_state(pairing['id'])['state'], 'waiting')
+            self.assertIsNotNone(remote_controllers.pairing_secret(hashed))
+            browser, _ = await self.scan(pairing['url'])
+            self.assertEqual(remote_controllers.pairing_state(pairing['id'])['state'], 'arrived')
+            self.assertEqual(remote_controllers.pairing_state(pairing['id'])['code'], browser.code)
         self.run_host(scenario)
 
     def test_an_expired_or_cancelled_pairing_opens_nothing(self):
