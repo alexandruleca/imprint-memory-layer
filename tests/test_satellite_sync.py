@@ -258,6 +258,26 @@ class DispatcherTests(unittest.TestCase):
             self.assertIsNone(claimcheck.hold_reason('default'))
             self.assertIsNone(claimcheck.exchange('default', time.time(), task='T-aaaaa', wait=2))
 
+    def test_a_satellite_whose_hello_was_not_written_stays_left_out_once_its_link_drops(self):
+        """The hello said satellite, writing that into its pairs failed, and the
+        phone slept: its link is down, seen_at recent, the pair unmarked."""
+        self.pair('phone', last_seen=time.time() - 30, last_error='The other device has not answered')
+        plan = live_link.Plan('device-phone', 'room', 'secret', 'ws://127.0.0.1', False, 'phone')
+        link = live_link.Link(plan, live_link.Scope(), {})
+        link.online, link.claims, link.peer_satellite, link.seen_at = True, False, True, time.time()
+        link._down()
+        self.assertFalse(link.online)
+        with patch.dict(live_link._links, {'device-phone': link}), \
+                patch.object(sync_pairs, 'request_exchange', side_effect=AssertionError('an exchange was asked')):
+            self.assertTrue(live_link.peer_is_satellite('device-phone'))
+            self.assertFalse(live_link.takes_claims('device-phone', 'phone'))
+            self.assertEqual(claimcheck.peers('default'), [])
+            self.assertIsNone(claimcheck.hold_reason('default'))
+            self.assertIsNone(claimcheck.exchange('default', time.time(), task='T-aaaaa', wait=2))
+        link.peer_satellite = False  # a later hello from a laptop replaces it
+        with patch.dict(live_link._links, {'device-phone': link}):
+            self.assertEqual([pair['id'] for pair in claimcheck.peers('default')], ['phone'])
+
     def test_a_live_hello_writes_whether_the_device_is_a_satellite_into_its_pairs(self):
         self.pair('phone')
         self.pair('phone-other', peer={'fingerprint': 'device-phone', 'hostname': 'phone', 'user': 'u', 'os': 'linux'},
