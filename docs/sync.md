@@ -367,7 +367,8 @@ deduplicating pass. See [ADR 0020](adr/0020-explicit-pairing-and-automatic-works
 
 ### Live link between paired devices
 
-While the dashboard server runs, it keeps a live link with each paired device it both sends to and receives from ([`live_link.py`](../imprint/live_link.py), [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md)). It carries what changes second by second and a sync would bring too late: another device's agents for the Agents page.
+While the dashboard server runs, it keeps a live link with each paired device it both sends to and receives from ([`live_link.py`](../imprint/live_link.py), [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md)).
+It carries another device's agents for the Agents page, claims and requests from a satellite.
 
 - **A room of its own.** The link meets in a relay room whose id is an HMAC of the pair's room keyed by its secret. It is the room of the active pair with the lowest id, so a device paired in several workspaces has one link with that device. The same key exchange on the pair's secret seals it end to end, the lower fingerprint opening the room; a device that answers there under another identity closes it.
 - **Which devices.** A link needs active, enabled pairs in both directions. A pair set to receive only or send only, a paused pair and a forgotten or removed one open none, and pausing, forgetting or removing closes a running link at once. Pausing one of several pairs keeps the link and hides that pair's workspace on both devices.
@@ -380,6 +381,42 @@ While the dashboard server runs, it keeps a live link with each paired device it
 Pushes and `live` answers are filtered against the current pair scope under the send lock, immediately before the frame is sealed and written. Pausing a workspace while its report waits behind another frame removes its agents from that queued report too; the peer's pause has the same effect once received.
 
 The dashboard renews its watch for 15 seconds while the Agents page polls. A failed or timed-out watch request leaves the remote watch state unknown; the link retries the current wish every 2 seconds until acknowledged, including off when the page closed while the request waited. A late answer to an expired request is ignored.
+
+#### Requests from a satellite
+
+A device with `sync.satellite` on includes `satellite: true` in its live hello.
+A home device names the operations it offers in `serves` and answers them only for a peer whose hello said it was a satellite ([ADR 0507](adr/0507-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)).
+An older device ignores the extra hello fields and refuses an unknown operation without dropping the link.
+
+The satellite asks one home device for each request.
+It prefers the fingerprint in [`sync.home_device`](configuration.md#all-settings) when that device is linked and offers the operation for the workspace.
+Otherwise it asks the most recently seen linked device that can answer.
+It never retries a request on a second device, even if the answer to a capture is lost.
+
+The Python calls `home_request(op, body)` and `home_chat(body)` take the satellite's `workspace` in the body, defaulting to its active one.
+They send the corresponding home workspace over the link.
+The home device checks that both devices have a pair on that sends this workspace to the satellite, and checks again under the send lock before sealing each reply frame.
+A pause while an answer waits turns it into a refusal.
+The home device records the time, operation, workspace and asking device's name from the authenticated pair in `data/live-requests.jsonl`.
+The request text and reply stay out of this log.
+
+- `search` takes the [MCP search arguments](mcp.md#search--retrieval) and returns ranked, redacted results.
+- `recall` takes a question and an optional [recall plan](mcp.md#recall-several-reads-in-one-call), including `kg_query` for facts.
+  Every step uses the same workspace.
+- `chat` takes a `message` for one turn with the home device's Chat model and fallback settings, and the conversation's earlier turns in `history` (at most 200 `user` and `assistant` messages, redacted on arrival); the phone keeps the conversation.
+  The model can look up memories and facts in the shared workspace with read tools only.
+  `home_chat` yields Chat events: `token` events with the reply text, and a `tool_call` with only the tool's name while the model looks something up.
+  Each part has its own frame with `more: true`, followed by a final answer or refusal.
+  The first part has the usual 10 seconds, then each part renews the 120-second inactivity limit shared with Echo.
+  Closing the iterator or cancelling a pending read sends `cancel` with the request id and stops generation.
+  Two streams per link run separately from the eight ordinary requests.
+- `ingest` takes one `url`, `text` or `file` (a name and base64-encoded bytes in `{name, base64, mime?}`) within the 4 MiB frame limit.
+  The home device checks that the same pair is active both ways before ingestion and again before storage.
+  It uses its own fetch, extraction, redaction and embedding paths and returns the status, source, project, workspace and count of new chunks.
+  A URL, and each redirect it follows, must resolve only to public addresses, so a phone cannot reach the home device's router, local services or cloud metadata.
+- `notes_assist` takes a `note` (text or a Note with a `body`) and an `action` of `title`, `summarize` or `tidy`.
+  The [Notes model](notes.md#the-local-model) returns a `suggestion` for the satellite to apply.
+  The home device leaves its Notes unchanged.
 
 ### The share code
 

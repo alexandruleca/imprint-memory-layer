@@ -19,6 +19,8 @@ from typing import Callable, Iterable
 
 # The longest answer the user can give to a question (ADR 0159).
 MAX_ANSWER = 2000
+# How long Echo and a linked satellite wait without progress on a Chat turn.
+TURN_TIMEOUT = 120
 
 
 class Question:

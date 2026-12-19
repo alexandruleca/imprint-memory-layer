@@ -211,7 +211,7 @@ class DroppingRelay(Relay):
             ws.transport.abort()
 
 
-class LinkTests(unittest.IsolatedAsyncioTestCase):
+class LinkHarness(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.relay = DroppingRelay()
         self.server = await serve(self.relay.handler, '127.0.0.1', 0)
@@ -251,6 +251,8 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         link._dispatch = record
         return frames
 
+
+class LinkTests(LinkHarness):
     async def test_a_watching_device_gets_reports_and_a_request_gets_an_answer(self):
         a, b = await self.linked()
         self.assertEqual((a.version, b.version), (1, 1))
@@ -853,7 +855,7 @@ class PlanTests(unittest.TestCase):
         # Sending one workspace and receiving another is a link both ways.
         found = plans([pair('p2', B, 'receive', workspace='theirs'), pair('p1', B, 'send', workspace='mine')], A)
         self.assertEqual(found[B][0].room, room_for(pair('p1', B)))
-        self.assertEqual(found[B][1], Scope((('p1', 'mine'),), (('p2', 'default'),)))
+        self.assertEqual(found[B][1], Scope((('p1', 'mine'),), (('p2', 'default'),), receive_only=(('p2', 'theirs'),)))
         self.assertEqual(found[B][1].told(), {'sends': ['p1'], 'receives': ['p2'], 'answers': []})
         # A paused pair keeps the room (the other device may not know of the pause) but shares nothing.
         found = plans([pair('p1', B, enabled=False, workspace='one'), pair('p2', B, workspace='two'),

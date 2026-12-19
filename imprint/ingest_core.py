@@ -10,6 +10,7 @@ handles per-doc chunk_mode + HTTP-specific provenance (etag, last_modified).
 from __future__ import annotations
 
 import time
+from typing import Callable
 
 from . import tagger, vectorstore as vs
 from .chunker import chunk_file
@@ -29,6 +30,8 @@ def store_inline_content(
     replace: bool = True,
     extra_fields: dict | None = None,
     workspace: str | None = None,
+    *,
+    before_store: Callable[[], None] | None = None,
 ) -> tuple[int, str]:
     """Chunk, tag, embed, and upsert an inline content blob.
 
@@ -102,6 +105,8 @@ def store_inline_content(
             **extras,
         })
 
+    if before_store is not None:
+        before_store()  # a linked pair can be paused while we prepare the chunks
     if replace:
         source_memory.attach(document, records, prefix=f'[{path_for_chunk}]\n', code=chunk_mode == 'code')
         inserted, _ = vs.replace_source(records, source_key, project, workspace=workspace)
