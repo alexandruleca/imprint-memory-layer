@@ -338,6 +338,12 @@ def place(project: str, workspace: str | None) -> dict:
     if not path:
         raise LookupError(f'No folder is known for {project} on this device: map one with '
                           f'`istaryo workspace map {project} <dir>`')
+    return at(path, project)
+
+
+def at(path: str, project: str) -> dict:
+    """A hosted session's place in one folder, as :func:`place` gives it:
+    a terminal conversation continues where it ran (``sessions.carry_on``)."""
     if not os.path.isdir(path):
         raise LookupError(f'{path} is not a folder on this device')
     distro, cwd = _located(path)

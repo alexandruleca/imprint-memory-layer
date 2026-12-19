@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/split-page";
 import { Timestamp, useNow } from "@/components/timestamp";
 import { clientName, folderName, isHosted, plural, sessionLength, whenInGroup } from "@/components/agents/format";
-import { HostedPanel } from "@/components/agents/hosted";
+import { ContinueHosted, HostedPanel } from "@/components/agents/hosted";
 import { LoadMore } from "@/components/agents/load-more";
 import { BoardView } from "@/components/agents/board/board";
 import { FeaturesView } from "@/components/agents/board/features";
@@ -392,6 +392,7 @@ function SessionRow({ session: s, group, now, onOpen, onRead, onReopened }: {
   onReopened?: (id: string) => void;
 }) {
   const [reopening, setReopening] = useState(false);
+  const [continuing, setContinuing] = useState(false);
   const name = clientName(s.client);
   const folder = folderName(s.directory) || s.project || "Hosted session";
   const errors = s.errors > 0 ? `, ${plural(s.errors, "error")}` : "";
@@ -419,7 +420,7 @@ function SessionRow({ session: s, group, now, onOpen, onRead, onReopened }: {
           {s.tokens && <span title="New input, cached input and output tokens">{" · "}{tokens(s.tokens.new_input + s.tokens.cached_input + s.tokens.output)} tokens</span>}
           {s.last_tool && <span className="hidden md:inline">{" · last "}<span className="font-mono">{s.last_tool}</span></span>}
         </span>
-        {(tasks.length > 0 || s.conversation || hosted) && (
+        {(tasks.length > 0 || s.conversation || hosted || s.continuable) && (
           <span className="relative z-10 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
             {tasks.length > 0 && <SessionTasks tasks={tasks} />}
             {(hosted || s.conversation) && (
@@ -443,6 +444,16 @@ function SessionRow({ session: s, group, now, onOpen, onRead, onReopened }: {
               }} className="rounded underline decoration-muted-foreground/40 underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50">
                 {reopening ? "Reopening…" : "Reopen"}
               </button>
+            )}
+            {s.continuable && !s.connected && (
+              <>
+                <button type="button" data-testid={`continue-hosted-${s.id}`} onClick={(e) => { e.stopPropagation(); setContinuing(true); }}
+                  className="rounded underline decoration-muted-foreground/40 underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+                  Continue in a hosted session
+                </button>
+                <ContinueHosted session={s.id} folder={folder} open={continuing} onOpenChange={setContinuing}
+                  onStarted={(id) => onReopened?.(id)} />
+              </>
             )}
           </span>
         )}

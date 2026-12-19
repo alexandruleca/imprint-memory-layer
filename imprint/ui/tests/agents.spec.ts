@@ -235,6 +235,39 @@ test.describe('session history', () => {
     await expect(rows).toHaveCount(2);
   });
 
+  test('an ended terminal Claude Code conversation continues as a hosted session from its row', async ({ page }) => {
+    await page.clock.setFixedTime(noon * 1000);
+    await mockApi(page, [
+      ended('term', noon - 100, { directory: '/code/shop', continuable: true }),
+      ended('other', noon - 200, { directory: '/code/blip', client: 'codex' }),
+    ]);
+    const posts: unknown[] = [];
+    let refuse = true;
+    await page.route('**/api/agents/hosted', route => {
+      posts.push(route.request().postDataJSON());
+      return refuse
+        ? route.fulfill({ status: 409, json: { error: 'This conversation is still open in its terminal: end it there first' } })
+        : route.fulfill({ json: { session: { id: 'h1', client: 'claude-code-hosted', state: 'starting' } } });
+    });
+    await page.goto('/agents/#history');
+    const row = (name: RegExp) => page.getByRole('listitem').filter({ has: page.getByRole('button', { name }) });
+    await expect(row(/^blip/).getByRole('button', { name: 'Continue in a hosted session' })).toHaveCount(0);
+    await row(/^shop/).getByRole('button', { name: 'Continue in a hosted session' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Continue in a hosted session' });
+    await expect(dialog).toContainText('opens this Claude Code conversation again in shop');
+    const go = dialog.getByRole('button', { name: 'Continue' });
+    await expect(go).toBeDisabled();  // it goes on with the person's message
+    await dialog.getByLabel('Your next message').fill('Finish the tests');
+    await go.click();
+    // A refusal says why and keeps what was written.
+    await expect(page.getByText('This conversation is still open in its terminal: end it there first')).toBeVisible();
+    await expect(dialog.getByLabel('Your next message')).toHaveValue('Finish the tests');
+    refuse = false;
+    await go.click();
+    await expect(dialog).toBeHidden();
+    expect(posts).toEqual([{ continue: 'term', text: 'Finish the tests' }, { continue: 'term', text: 'Finish the tests' }]);
+  });
+
   test('a failed first load offers a retry', async ({ page }) => {
     await mockApi(page, []);
     let fail = true;

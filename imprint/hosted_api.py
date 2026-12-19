@@ -97,15 +97,22 @@ async def hosted_start(request: Request):
     plan or ask, where the client has it) and ``remote_control: true``
     to start with the switch on (ADR 0509); or, with
     ``task``, a session on that Task in its project, the Task its first
-    message and ``text`` an optional note after it (ADR 0297). 409 when the
-    cap is reached, it cannot start where the project lives, or the Task
-    cannot be worked on now."""
+    message and ``text`` an optional note after it (ADR 0297); or, with
+    ``continue``, the id of an ended terminal Claude Code session, that
+    conversation continued as a hosted one, ``text`` its next message (ADR
+    0512). 409 when the cap is reached, it cannot start where the project
+    lives, or the Task or the conversation cannot be taken up now."""
     try:
         body = await _body(request)
         remote = body.get("remote_control", False)
         if not isinstance(remote, bool):
             raise ValueError("remote_control must be a boolean")
-        if body.get("task") not in (None, ""):
+        carried = body.get("continue")
+        if carried not in (None, ""):
+            if body.get("task") not in (None, ""):
+                raise ValueError("Continue a conversation or work on a Task, not both")
+            session = await asyncio.to_thread(hosted.carry_on, carried, body.get("text"), remote_control=remote)
+        elif body.get("task") not in (None, ""):
             if remote:
                 raise ValueError("Start remote control with a project and a first message")
             session = await asyncio.to_thread(from_task.start, body.get("task"), text=body.get("text"),

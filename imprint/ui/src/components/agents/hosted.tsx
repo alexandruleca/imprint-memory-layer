@@ -19,8 +19,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useNow } from "@/components/timestamp";
 import {
-  getHostedClients, getHostedConversation, getHostedModels, getHostedOptions, getHostedSessions, sendHostedMessage, startHosted,
-  stopHosted,
+  continueHosted, getHostedClients, getHostedConversation, getHostedModels, getHostedOptions, getHostedSessions, sendHostedMessage,
+  startHosted, stopHosted,
   type BoardTask, type HostedClient, type HostedEntry, type HostedList, type HostedOffer, type HostedOptions, type HostedSession,
 } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
@@ -374,6 +374,60 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
             <Button type="submit" disabled={busy || !options || full || !project || !ready}>
               {busy ? <Spinner /> : <Send aria-hidden />} Start
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** History's "Continue in a hosted session": an ended terminal Claude Code conversation opens again in the folder it ran in,
+ * and the person's message goes on from it (ADR 0512). */
+export function ContinueHosted({ session, folder, open, onOpenChange, onStarted }: {
+  session: string; folder: string; open: boolean; onOpenChange: (open: boolean) => void; onStarted: (id: string) => void;
+}) {
+  const textId = useId();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function start() {
+    if (busy || !text.trim()) return;
+    setBusy(true);
+    try {
+      const { session: started } = await continueHosted(session, text);
+      setText("");
+      onOpenChange(false);
+      onStarted(started.id);
+    } catch (e) {
+      toast.error("Not continued", { description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Continue in a hosted session</DialogTitle>
+          <DialogDescription>
+            Istaryo opens this Claude Code conversation again in {folder}, so it knows what was said in the terminal, and sends your
+            message. It keeps running while this page is closed, until you stop it. Resuming it in a terminal meanwhile would split it.
+          </DialogDescription>
+        </DialogHeader>
+        <form className="grid gap-3.5" aria-label="Continue in a hosted session"
+          onSubmit={(e) => { e.preventDefault(); void start(); }}>
+          <div className="grid gap-1.5">
+            <Label htmlFor={textId}>Your next message</Label>
+            <Textarea id={textId} value={text} onChange={(e) => setText(e.target.value)} rows={4} maxLength={20000}
+              placeholder="What should it do next?"
+              onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void start(); } }} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit" disabled={busy || !text.trim()}>
+              {busy ? <Spinner /> : <Send aria-hidden />} Continue
             </Button>
           </DialogFooter>
         </form>

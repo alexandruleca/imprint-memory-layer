@@ -949,6 +949,7 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
     the running sessions' transcripts are found as Live finds them, so a
     running session's is never saved on it (ADR 0262)."""
     from . import source_snapshots, tasks
+    from .hosted import sessions as hosted_sessions
     from .tasks.sessions import conversation_id
     now = now if now is not None else time.time()
     boards = {s['id']: s.get('board_session') or f"process:{s['id']}" for s in sessions}
@@ -1021,6 +1022,8 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         session['tasks'] = claims.get(board, [])
         session['outcome'] = (run or {}).get('outcome')
         session['dispatched_role'] = (run or {}).get('role')
+        # An ended terminal Claude Code conversation can go on as a hosted one (ADR 0512).
+        session['continuable'] = hosted_sessions.continuable(session)
         if hosted:
             # History opens the panel from Imprint's record; no transcript totals.
             session['tokens'] = None

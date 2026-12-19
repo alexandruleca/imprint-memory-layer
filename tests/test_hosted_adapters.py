@@ -1,14 +1,17 @@
 """Claude Code and Codex as hosted sessions through their ACP adapters (ADR
 0512): how each starts, the modes it is set to and those it is never run in,
-and the questions it asks as ACP elicitation forms. Sessions are driven
+the questions it asks as ACP elicitation forms, and a terminal Claude Code
+conversation continued as a hosted one. Sessions are driven
 against the fake ACP agent of ``test_hosted_sessions``."""
 import os
 import sys
+import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from imprint import hook_entry, permission_prompts as pp
-from imprint.hosted import adapters, clients
+from imprint import agent_activity, hook_entry, hosted, permission_prompts as pp
+from imprint.hosted import adapters, clients, sessions
 from test_hosted_sessions import FAKE, PromptCase, wait_until
 
 CLAUDE_FORM = {'mode': 'form', 'sessionId': 's', 'toolCallId': 't', 'message': 'Which greeting?', 'requestedSchema': {
@@ -281,3 +284,96 @@ class CodexSessionTests(AdapterSessionCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+CONVERSATION = '0b6f2c1e-9d4a-4e51-8f3b-2a7c6d5e4f10'
+
+
+class CarryOnTests(AdapterSessionCase):
+    """An ended terminal Claude Code conversation goes on as a hosted session
+    in the folder it ran in, which Claude Code finds it by."""
+
+    def setUp(self):
+        super().setUp()
+        root = self.project_dir.parent
+        self.folder = root / 'shop-feature'   # not the project's mapped folder: the session runs where it ran
+        self.folder.mkdir()
+        self.transcript = root / 'claude-projects' / f'{CONVERSATION}.jsonl'
+        self.transcript.parent.mkdir()
+        self.transcript.write_text('{}\n', encoding='utf-8')
+
+    def terminal(self, sid='term-1', *, client='claude-code', directory=None, transcript=None, ended=True, pid=None, hosted_id=None):
+        now = time.time()
+        agent_activity._write(
+            'INSERT INTO agent_sessions (id, pid, client, directory, workspace, started_at, last_seen, ended_at, transcript,'
+            ' hosted_id, totals_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',   # its transcript found and saved, as History does
+            (sid, pid or 999_999_999, client, str(directory or self.folder), 'default', now - 600, now - 60,
+             now - 60 if ended else None, str(transcript or self.transcript), hosted_id, now - 30))
+        return sid
+
+    def test_it_loads_the_conversation_where_it_ran_and_sends_the_next_message(self):
+        view = hosted.carry_on(self.terminal(), 'What was left to do?')
+        session = hosted.get(view['id'])
+        self.wait_state(session, 'waiting')
+        load = next(m for m in self.received() if m.get('method') == 'session/load')
+        self.assertEqual((load['params']['sessionId'], load['params']['cwd']), (CONVERSATION, str(self.folder)))
+        self.assertIs(load['params']['_meta']['claudeCode']['options']['allowDangerouslySkipPermissions'], False)
+        self.assertEqual(self.prompts_sent(), ['What was left to do?'])
+        self.assertEqual([m['params']['modeId'] for m in self.received() if m.get('method') == 'session/set_mode'], ['default'])
+        # Its record begins with what it continues; the replayed terminal turns stay out of it.
+        kinds = [(e['kind'], e.get('text')) for e in self.entries(session)]
+        self.assertEqual(kinds[0], ('notice', sessions.CARRIED))
+        self.assertNotIn('Loaded prior conversation.', str(kinds))
+        meta = sessions._read(sessions.folder() / f'{session.id}.json')
+        self.assertEqual((meta['directory'], meta['carried_from'], meta['acp_session'], meta['project']),
+                         (str(self.folder), 'term-1', CONVERSATION, 'shop-feature'))
+
+    def test_reopening_it_later_loads_it_in_that_folder_again(self):
+        view = hosted.carry_on(self.terminal(), 'Hello again')
+        session = hosted.get(view['id'])
+        self.wait_state(session, 'waiting')
+        hosted.stop(session.id)
+        session.finished.wait(10)
+        again = hosted.get(hosted.reopen(session.id)['id'])
+        self.wait_state(again, 'waiting')
+        loads = [m['params']['cwd'] for m in self.received() if m.get('method') == 'session/load']
+        self.assertEqual(loads, [str(self.folder), str(self.folder)])
+
+    def test_one_conversation_runs_in_one_hosted_session_at_a_time(self):
+        sid = self.terminal()
+        first = hosted.get(hosted.carry_on(sid, 'One')['id'])
+        with self.assertRaisesRegex(ValueError, 'already runs as a hosted session'):
+            hosted.carry_on(sid, 'Two')
+        self.wait_state(first, 'waiting')
+
+    def test_what_cannot_continue_is_refused_with_why(self):
+        cases = [
+            (self.terminal('open', ended=False, pid=os.getpid()), ValueError, 'still open in its terminal'),
+            (self.terminal('codex', client='codex'), ValueError, 'Only a Claude Code conversation'),
+            (self.terminal('hosted', client='claude-code-hosted', hosted_id='abc'), ValueError, 'reopen it instead'),
+            (self.terminal('worktree', directory='/home/a/.imprint/worktrees/shop/T-abcde'), ValueError, 'worktree Istaryo keeps'),
+            (self.terminal('gone', transcript=self.transcript.parent / f'{CONVERSATION[:-1]}9.jsonl'), LookupError, 'no longer on this device'),
+            (self.terminal('odd', transcript=self.transcript.parent / 'notes.txt'), ValueError, 'transcript Istaryo found'),
+            ('nobody', LookupError, 'No such agent session'),
+        ]
+        for sid, kind, why in cases:
+            with self.subTest(sid), self.assertRaisesRegex(kind, why):
+                hosted.carry_on(sid, 'Go on')
+        self.assertEqual(sessions.running(), [])
+        self.assertEqual([sid for sid, *_ in cases if sid != 'nobody' and sessions.continuable(agent_activity.get_session(sid))],
+                         ['gone'])   # History offers it from the record; the file is checked when asked
+
+    def test_the_api_continues_it_and_history_offers_it(self):
+        from dashboard_client import dashboard_client
+        from imprint.api import app
+        api = dashboard_client(app)
+        sid = self.terminal()
+        started = api.post('/api/agents/hosted', json={'continue': sid, 'text': 'Carry on', 'remote_control': False})
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertEqual(started.json()['session']['client'], 'claude-code-hosted')
+        both = api.post('/api/agents/hosted', json={'continue': sid, 'task': 'T-abcde', 'text': 'x'})
+        self.assertEqual((both.status_code, both.json()['error']), (400, 'Continue a conversation or work on a Task, not both'))
+        self.assertEqual(api.post('/api/agents/hosted', json={'continue': 'nobody', 'text': 'x'}).status_code, 409)
+        from imprint import agents_live
+        rows = agents_live.history([agent_activity.get_session(sid), agent_activity.get_session(self.terminal('codex', client='codex'))])
+        self.assertEqual([(r['id'], r['continuable']) for r in rows], [(sid, True), ('codex', False)])

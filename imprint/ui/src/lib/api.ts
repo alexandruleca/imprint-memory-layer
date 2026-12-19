@@ -1329,6 +1329,8 @@ export type AgentSession = {
   conversation?: { source: string; project: string } | null;
   /** A Cursor session Imprint hosted: History opens its record and can reopen it (ADR 0283). */
   hosted?: boolean; reopenable?: boolean;
+  /** An ended terminal Claude Code conversation that can go on as a hosted session (ADR 0512). */
+  continuable?: boolean;
 };
 export type AgentClient = { client: string; sessions: number; connected: number; calls: number; errors: number; last_seen: number };
 export type AgentCall = {
@@ -1593,6 +1595,11 @@ export function stopHosted(id: string) {
 /** Reopen an ended hosted session: a new process loads its client's ACP session (ADR 0283). */
 export function reopenHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/reopen`, { method: "POST" });
+}
+/** Continue an ended terminal Claude Code conversation as a hosted session, `text` its next message (ADR 0512). */
+export function continueHosted(agentSession: string, text: string) {
+  return fetchAPI<{ session: HostedSession }>("/api/agents/hosted", {
+    method: "POST", body: JSON.stringify({ continue: agentSession, text }) });
 }
 
 export function getAgents({ limit = 50, before, client, q, project, agent, substantial }: {

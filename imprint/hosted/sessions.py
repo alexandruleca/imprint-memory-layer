@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -141,10 +142,14 @@ class Session:
 
     def __init__(self, client: clients.HostedClient, project: str, workspace: str, model: str | None, mode: str,
                  *, task: dict | None = None, session_id: str | None = None, load_id: str | None = None,
-                 started_at: float | None = None, title: str | None = None):
+                 started_at: float | None = None, title: str | None = None, directory: str | None = None,
+                 carried_from: str | None = None):
         self.id = session_id or uuid.uuid4().hex[:12]
         self.client, self.project, self.workspace, self.model, self.mode = client, project, workspace, model, mode
         self.task = task                # {'id', 'title'}: started from this Task to work on it (ADR 0297)
+        # A terminal conversation it continues (``carry_on``): the folder it ran in, which the client
+        # finds it by, and the agent session it was; the project's own folder otherwise.
+        self.directory, self.carried_from = directory, carried_from
         # Called once, holding the lock, when the ACP session has opened and just
         # before the first message goes out: never when the start fails first.
         self.before_first: Callable[[], None] | None = None
@@ -202,7 +207,7 @@ class Session:
             self.end(*asked)
 
     def _launch(self) -> None:
-        place = clients.place(self.project, self.workspace)
+        place = clients.at(self.directory, self.project) if self.directory else clients.place(self.project, self.workspace)
         distro = place['distro']
         reason = self.client.unsupported(distro)
         if reason:
@@ -655,7 +660,7 @@ class Session:
                 'path': self.place.get('path'), 'distro': self.place.get('distro'), 'cwd': self.place.get('cwd'),
                 'model': self.model, 'mode': self.mode, 'title': self.title, 'task': self.task,
                 'acp_session': self.acp_session or self.load_id, 'own_folder': self.own_folder, 'task_tree': self.tree,
-                'run_id': self.run_id, 'pid': self.proc.pid if self.proc else None, 'pid_started': self.identity,
+                'directory': self.directory, 'carried_from': self.carried_from, 'run_id': self.run_id, 'pid': self.proc.pid if self.proc else None, 'pid_started': self.identity,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
                 'active_at': self.active_at, 'hosted': True, **self._sandbox()}
 
@@ -815,15 +820,7 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
     session = Session(hosted, project.strip(), workspace, model, mode, task=task)
     session.start_remote = remote_control
     session.before_first = before_first
-    with _lock:
-        cap = limit()
-        if len([s for s in _sessions.values() if s.state != 'ended']) >= cap:
-            raise Full(f'{cap} hosted session{"s run" if cap != 1 else " runs"} already, the most agents.hosted_max '
-                       'allows on this device: stop one first, or raise the limit in Settings')
-        _sessions[session.id] = session   # the slot is taken while it starts
-        ended = sorted((s for s in _sessions.values() if s.state == 'ended'), key=lambda s: s.ended_at or 0)
-        for old in ended[:max(0, len(ended) - ENDED_KEPT)]:
-            del _sessions[old.id]
+    _take_slot(session)
     _ensure_idle_watcher()
     # Waiting before its process starts: a client that exits at once is ended by
     # the watch thread, maybe before launch returns, and that end must count the
@@ -847,6 +844,23 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
     if session.state == 'starting':
         threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
     return session.view()
+
+
+def _take_slot(session: Session) -> None:
+    """Count a new session among this server's while it starts; Full at the
+    cap, ValueError when the conversation it loads runs here already."""
+    with _lock:
+        if session.load_id and any(s.load_id == session.load_id and s.client is session.client and s.state != 'ended'
+                                   for s in _sessions.values()):
+            raise ValueError('This conversation already runs as a hosted session')
+        cap = limit()
+        if len([s for s in _sessions.values() if s.state != 'ended']) >= cap:
+            raise Full(f'{cap} hosted session{"s run" if cap != 1 else " runs"} already, the most agents.hosted_max '
+                       'allows on this device: stop one first, or raise the limit in Settings')
+        _sessions[session.id] = session   # the slot is taken while it starts
+        ended = sorted((s for s in _sessions.values() if s.state == 'ended'), key=lambda s: s.ended_at or 0)
+        for old in ended[:max(0, len(ended) - ENDED_KEPT)]:
+            del _sessions[old.id]
 
 
 def reopen(session_id: str) -> dict:
@@ -879,7 +893,9 @@ def reopen(session_id: str) -> dict:
     task = meta.get('task') if isinstance(meta.get('task'), dict) else None
     session = Session(hosted, project.strip(), workspace, model, mode, task=task, session_id=session_id, load_id=acp_id,
                       started_at=meta.get('started_at') if isinstance(meta.get('started_at'), (int, float)) else None,
-                      title=meta.get('title') if isinstance(meta.get('title'), str) else None)
+                      title=meta.get('title') if isinstance(meta.get('title'), str) else None,
+                      directory=meta.get('directory') if isinstance(meta.get('directory'), str) else None,
+                      carried_from=meta.get('carried_from') if isinstance(meta.get('carried_from'), str) else None)
     session.previous_tree = meta.get('task_tree')
     with _lock:
         # Re-check under the same lock that inserts: two concurrent reopens must not both pass.
@@ -907,6 +923,81 @@ def reopen(session_id: str) -> dict:
         raise
     if session.state == 'starting':
         session.record.notice('Reopened from History.')
+        threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
+    return session.view()
+
+
+# ── Continuing a terminal conversation ────────────────────────────────
+
+# Claude Code names a conversation's transcript by its session id, which ``session/load`` takes.
+CONVERSATION_ID = re.compile(r'[0-9A-Za-z][0-9A-Za-z-]{7,63}')
+CARRIED = ('Continues the Claude Code conversation you had in your terminal. Claude Code loaded it, so it knows '
+           'what was said there; that part shows in History under the terminal session.')
+
+
+def _conversation(transcript: str) -> str | None:
+    """Claude Code's id of the conversation a transcript holds: its file name."""
+    stem, dot, kind = re.split(r'[\\/]', transcript)[-1].rpartition('.')
+    return stem if dot and kind == 'jsonl' and CONVERSATION_ID.fullmatch(stem) else None
+
+
+def continuable(session: dict) -> bool:
+    """Whether History offers to continue an agent session as a hosted one
+    (``carry_on``): an ended terminal Claude Code conversation whose
+    transcript Istaryo found, outside the worktrees agents keep. Read from
+    its record alone, so History opens no file: ``carry_on`` checks them."""
+    from .. import agent_activity
+    from ..dispatch import folders
+    from ..tasks import client_id
+    transcript, directory = session.get('transcript'), session.get('directory')
+    return (client_id(session.get('client')) == 'claude-code' and not agent_activity.is_hosted(session)
+            and not session.get('connected') and isinstance(transcript, str) and _conversation(transcript) is not None
+            and isinstance(directory, str) and bool(directory) and not folders._agent_worktree(directory))
+
+
+def carry_on(agent_session: str, text: str, *, remote_control: bool = False) -> dict:
+    """Continue an ended terminal Claude Code conversation as a hosted
+    session (ADR 0512): a new process ``session/load``s it in the folder it
+    ran in, which Claude Code finds it by, and ``text`` goes on from it as
+    the person's next message. Full at the cap; LookupError or ValueError
+    with why it cannot."""
+    from .. import agent_activity, config
+    from ..dispatch import folders
+    if not isinstance(agent_session, str) or not agent_session.strip():
+        raise ValueError('Choose the conversation to continue')
+    row = agent_activity.get_session(agent_session.strip())
+    if row is None:
+        raise LookupError('No such agent session on this device')
+    if not continuable(row):
+        if agent_activity.is_hosted(row):
+            raise ValueError('It is a hosted session already: reopen it instead')
+        if row.get('connected'):
+            raise ValueError('This conversation is still open in its terminal: end it there first')
+        if isinstance(row.get('directory'), str) and folders._agent_worktree(row['directory']):
+            raise ValueError('It ran in a worktree Istaryo keeps for its agents, which may be gone or in use by now')
+        raise ValueError('Only a Claude Code conversation whose transcript Istaryo found can continue as a hosted session')
+    transcript, directory = row['transcript'], row['directory']
+    if not os.path.isfile(transcript):
+        raise LookupError(f'Its transcript, {transcript}, is no longer on this device')
+    text = _message(text)
+    project = folders._session_project(directory) or os.path.basename(directory.rstrip('\\/')) or 'project'
+    workspace = row.get('workspace') or config.get_active_workspace()
+    session = Session(clients.get('claude-code'), project, workspace, None, 'agent', load_id=_conversation(transcript),
+                      directory=directory, carried_from=row['id'])
+    session.start_remote = remote_control
+    _take_slot(session)
+    _ensure_idle_watcher()
+    session.queue.append({'id': secrets.token_hex(6), 'text': text, 'sent_at': time.time()})
+    try:
+        session.launch()
+    except BaseException:
+        with _lock:
+            _sessions.pop(session.id, None)
+        session._kill()
+        session.finished.set()
+        raise
+    if session.state == 'starting':
+        session.record.notice(CARRIED)
         threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
     return session.view()
 

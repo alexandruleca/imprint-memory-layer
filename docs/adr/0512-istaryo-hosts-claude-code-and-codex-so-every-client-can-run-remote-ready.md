@@ -50,6 +50,25 @@ The person decided on 2026-12-19 (decision 5) to have both modes: terminal sessi
 - The route for each follows Remote control 02's finding: the ACP adapter or `codex app-server`.
   This record decides what is guaranteed, not the route.
 
+**How Claude Code and Codex are hosted (Remote control 08, Task T-7w7p7).**
+- Claude Code runs through `@agentclientprotocol/claude-agent-acp` and Codex through `@agentclientprotocol/codex-acp`, at pinned versions started with `npx`, on the person's own `claude` or `codex` (`CLAUDE_CODE_EXECUTABLE`, `CODEX_PATH`), checked by `runners.check`; both need Node.js 22 (`imprint/hosted/adapters.py`).
+  Codex's adapter was chosen over `codex app-server` because it speaks ACP like every other hosted client, so the session code keeps one protocol.
+  The cost: its presets have no `untrusted`, so in `workspace-write` Codex runs a command its sandbox allows without asking, where `codex app-server` could have every command ask.
+- They run on the person's own sign-in, a subscription included: Istaryo adds no key.
+- Confinement: Claude Code runs as in the person's terminal, without a sandbox, with their settings, hooks, MCP servers and permission rules, and the panel says so; Codex runs in its own `workspace-write` sandbox.
+  [ADR 0477](0477-hosted-grok-and-opencode-run-in-istaryos-sandbox-and-keep-only-the-conversation.md)'s sandbox is not used: what confines them is that neither ever runs in a mode that acts without asking.
+  Istaryo sets Claude Code's `default` (or `plan`) and Codex's `workspace-write`, asks Claude's adapter to leave `bypassPermissions` out of its modes, leaves out the plan-exit choices that switch to `bypassPermissions`, `auto` or `acceptEdits`, and ends a session whose client reports a switch to one of those or to Codex's `agent` or `agent-full-access`.
+- Questions come as ACP `elicitation/create` forms, which Istaryo offers in `initialize`; without that offer Claude Code turns its question tool off.
+  A form with choices waits in the prompt store like Cursor's questions ([ADR 0281](0281-a-hosted-sessions-requests-and-questions-wait-in-the-prompt-store-with-cursors-own-choices.md)); one that needs a typed answer is refused with an error.
+- Istaryo's own Claude Code and Codex hooks step aside in a hosted session (`IMPRINT_HOSTED_SESSION`), so a request waits once, in the prompt store, and the session's transcript is not learned twice.
+
+**A terminal Claude Code conversation can continue as a hosted session.**
+- History offers **Continue in a hosted session** on an ended terminal Claude Code session whose transcript Istaryo found, outside the worktrees agents keep.
+  The person writes the next message; a new hosted session `session/load`s the conversation, named by its transcript's file, in the folder it ran in, and sends it.
+- It is the person's action, through `POST /api/agents/hosted` as any start is.
+  `istaryo rc take` from a terminal is left to a later Task.
+- A Codex conversation does not continue this way: thread resume of a terminal conversation is unchecked.
+
 **`istaryo rc start <client>` starts a remote-ready session.**
 - It starts a new hosted session of that client in the current folder, with its remote-control switch on ([ADR 0509](0509-remote-control-is-a-switch-on-each-agent-session.md)), as `claude remote-control` does for Claude Code.
 - It works for every hosted client: for Cursor, Grok and OpenCode from Remote control 03 (Task T-cz49p), and for Claude Code and Codex from Remote control 08 (Task T-7w7p7).
@@ -76,9 +95,12 @@ The person decided on 2026-12-19 (decision 5) to have both modes: terminal sessi
 - All five clients get full control when started remote-ready; a terminal session keeps what its client allows.
 - ADR 0278's "only the person starts one" now has two doors, the dashboard and `istaryo rc start`; both are the person's, and no agent tool is added.
 - A paired device holding ADR 0252's grant can now also prompt and cancel a hosted session, not only answer and message it.
-- Whether a conversation begun in a terminal can continue as a hosted session, as `/remote-control` takes over the current conversation, is open; the spike checks it.
-- Whether hosted Claude Code runs on the person's subscription rather than an API key is open; the spike checks it.
-- How hosted Claude Code and Codex are confined, as [ADR 0477](0477-hosted-grok-and-opencode-run-in-istaryos-sandbox-and-keep-only-the-conversation.md) confines Grok and OpenCode, is open; Remote control 02 and 08 settle it.
+- A Claude Code conversation begun in a terminal can continue as a hosted session once the terminal session has ended; a Codex one cannot yet.
+  Resuming it in the terminal while it runs hosted would split the conversation, which the dialog says.
+- Hosted Claude Code and Codex run on the person's subscription sign-in as their terminals do.
+- Hosted Claude Code has the person's whole terminal access, so a hosted session started from a phone can do what the person's terminal session can, asking first as its rules say.
+  Grok and OpenCode keep [ADR 0477](0477-hosted-grok-and-opencode-run-in-istaryos-sandbox-and-keep-only-the-conversation.md)'s sandbox.
+- Their adapters come from npm at pinned versions, so a new version of either is taken in by a change to Istaryo.
 - A-h26zc expects hosted Codex to answer questions only in part.
 
 ## Invalidation conditions
@@ -89,7 +111,11 @@ The person decided on 2026-12-19 (decision 5) to have both modes: terminal sessi
 
 ## Validation
 
-Proposed: nothing is built yet.
-The matrix and the live link's operations were read on `dev` at 31ebc441; the rows for hosted Claude Code and Codex are unverified.
+Proposed.
+The matrix and the live link's operations were read on `dev` at 31ebc441.
+On 2026-12-19 Remote control 08 ran hosted Claude Code (2.1.352, adapter 0.118.1) and Codex (adapter 2.16.1) for real through Istaryo's hosted layer.
+Each answered a prompt, asked before a write or a command and was allowed and denied, asked a question answered through the prompt store, had a turn cancelled, was learned and reopened with its conversation.
+A Claude Code conversation begun with `claude -p` in a terminal continued as a hosted session and recalled a word from it.
+`tests/test_hosted_adapters.py` covers starting, modes, forms, hooks and continuing against the fake ACP agent; macOS is unchecked.
 Remote control 02 (Task T-wwn1c) checks both routes.
 Remote control 03 (Task T-cz49p) builds `istaryo rc start` for Cursor, Grok and OpenCode, 08 (Task T-7w7p7) adds Claude Code and Codex, 09 (Task T-4e2et) builds `prompt` and `cancel`, and 04 (Task T-f4tyn) Codex's Allow and Deny in a terminal.
