@@ -470,6 +470,20 @@ def mcp_tool_profile(raw: Any) -> str:
     return value
 
 
+def remote_sessions(raw: Any) -> str:
+    value = str(raw).strip().lower()
+    if value not in ('off', 'hosted', 'all'):
+        raise ValueError('expected one of off, hosted, all')
+    return value
+
+
+def remote_dispatched(raw: Any) -> str:
+    value = str(raw).strip().lower()
+    if value not in ('off', 'on'):
+        raise ValueError('expected off or on')
+    return value
+
+
 SETTINGS: list[Setting] = [
     # ── Embedding model ───────────────────────────────────────
     Setting("model.name",       "IMPRINT_MODEL_NAME",       EMBEDDING_REPO,  str,   "HuggingFace embedding model repo"),
@@ -782,6 +796,12 @@ SETTINGS: list[Setting] = [
     # Dispatcher's limits do not count them.
     Setting("agents.hosted_max",            "IMPRINT_AGENTS_HOSTED_MAX",            4,  hosted_max,
             "Hosted sessions (Cursor, Grok, OpenCode) that may run at once on this device (0 to 16; 0 starts none)"),
+    Setting("remote.sessions", "IMPRINT_REMOTE_SESSIONS", "off", remote_sessions,
+            "Start new interactive sessions with remote control on",
+            choices=(Choice("off", "None"), Choice("hosted", "Hosted sessions"), Choice("all", "All interactive sessions"))),
+    Setting("remote.dispatched", "IMPRINT_REMOTE_DISPATCHED", "off", remote_dispatched,
+            "Start new Dispatched runs with remote control on, independently of remote.sessions",
+            choices=(Choice("off", "Off"), Choice("on", "On"))),
 
     # ── Client rules (ADR 0214) ───────────────────────────────
     # Setup gives clients that load skills a short rules block pointing to

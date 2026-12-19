@@ -41,7 +41,7 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
         from imprint import config_schema
 
         core = {'search', 'recall', 'get_memory', 'read_source', 'store', 'tasks', 'task_edit',
-                'device_context', 'skills', 'skill_edit', 'artifacts', 'artifact_edit'}
+                'device_context', 'skills', 'skill_edit', 'artifacts', 'artifact_edit', 'remote_control'}
         async with Client(server.mcp) as client:
             full = {tool.name for tool in await client.list_tools()}
         # On Windows the last server process can still hold its databases for a
@@ -49,7 +49,7 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory(ignore_cleanup_errors=True) as data:
             cwd = Path(data) / 'project'
             (cwd / '.imprint').mkdir(parents=True)
-            (cwd / '.imprint' / 'workspace.json').write_text(json.dumps({'workspace': 'team'}))
+            (cwd / '.imprint' / 'workspace.json').write_text(json.dumps({'workspace': 'team'}), encoding="utf-8")
             # The project's own settings are not the server's: either line would keep it from answering here.
             (cwd / '.env').write_text('FASTMCP_TRANSPORT=http\nFASTMCP_LOG_LEVEL=trace\n', encoding='utf-8')
             data = str(Path(data) / 'data')
@@ -72,6 +72,12 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
                         tools = await client.list_tools()
                         shown = {tool.name for tool in tools}
                         self.assertEqual(shown, full if profile in ('full', 'dispatched') else core)
+                        switch = await client.call_tool('remote_control', {'action': 'on'}, raise_on_error=False)
+                        if profile == 'dispatched':
+                            self.assertTrue(switch.is_error)
+                            self.assertIn('Dispatched run', switch.content[0].text)
+                        else:
+                            self.assertEqual([part.text for part in switch.content], ['Remote control is on.'])
                         # The CLI writes in another process, while this server
                         # keeps the same stdio connection and tool profile.
                         with patch.dict(os.environ, {**env, 'IMPRINT_DISPATCH_RUN': ''}), \

@@ -27,6 +27,10 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   - what it is doing and for how long: Editing *file*, Building, Testing, Running *command*, Reading code, Searching the web, Searching or Saving to Istaryo, Updating the Board, Delegating or Thinking, else Waiting for you (15 minutes after its turn ends), then Idle;
   - the Task it holds, as Working on, Reviewing or Taking over, with its last checkpoint's next step;
   - its context in use (with a bar where the client reports its window, as Codex does), its tokens in one line (all input with its cached share, and output; the split and thinking in the tooltip), and its last three actions.
+- Each local session has its own **Remote control** switch on its card and in its conversation panel when available ([ADR 0508](../adr/0508-remote-control-is-a-switch-on-each-agent-session.md)).
+  When it is on, the line below the switch says who turned it on (you, the agent or a setting) and how long ago.
+  If Istaryo does not know the session's folder, you can see the switch but cannot change it here.
+  The switch lasts until the session ends and never appears for a paired device's agents.
 - A row in **List** shows the agent, what it is doing (or what it asks you), its Task, its context in use, and **Message**, **Conversation**, its menu and **Stop**, for many agents at a glance.
 - An agent **needs your answer** by any of three rules, read from its transcript ([ADR 0246](../adr/0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)): a choice question it asked is pending (Claude Code's AskUserQuestion or a plan to approve, Codex's request_user_input, Grok's AskQuestion, OpenCode's question), shown with its options and "Answer it in its terminal"; its turn ended on a question, shown as "Asked you something" with the question quoted, until you prompt it again;
   or a shell command, an edit or a web fetch has had no result for a minute, shown as "May be waiting for your permission in its terminal" with the call, which a long test run also triggers since the transcript cannot show a permission prompt.
@@ -98,3 +102,4 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   It shows with the active projects.
 - In the simple dashboard, Live has token figures behind **Details**.
   It has **Sessions you start here** and **New session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).
+  `istaryo rc start <client> [folder]` starts a hosted session with remote control on, as **New session** does, where the terminal holds the dashboard's secret ([hosted sessions](hosted-cursor.md)).

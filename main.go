@@ -94,6 +94,8 @@ func main() {
 		cmd.Skills(os.Args[2:])
 	case "tasks":
 		cmd.Tasks(os.Args[2:])
+	case "rc":
+		cmd.RC(os.Args[2:])
 	case "artifacts":
 		cmd.Artifacts(os.Args[2:])
 	case "uninstall":
@@ -198,6 +200,11 @@ Usage:
                              fork a built-in skill to change it, reset to bring the built-in back
   istaryo tasks [board|list|show|history|create|edit|append|move|tag|assign|link|block|unblock|cancel|release|delete|next|handoff|autonomy|comment|inbox|progress]
                              The workspace's Board of Tasks that agents and you track work with
+  istaryo rc                 List this folder's sessions and their remote-control switches
+  istaryo rc on|off [session]
+                             Turn remote control on or off for one session in this folder
+  istaryo rc start <client> [folder]
+                             Start a hosted session with remote control on (cursor, grok or opencode)
   istaryo artifacts [list|show|open|export|delete] [--workspace <n>]
                              What agents made for you to look at: list them, show one's Versions,
                              open one in the dashboard, export a Version's files (folder or .zip), delete one

@@ -18,7 +18,7 @@ from imprint import chat, read_api, server
 # Artifacts are published by agent sessions; the dashboard shows them on its own page (ADR 0410).
 NOT_FOR_CHAT = {"store", "delete", "purge_sources", "kg_edit", "ingest_url", "ingest_content",
                 "use_workspace", "device_context", "recall", "skill_edit", "tasks", "task_edit", "mend_repair", "mend_decide",
-                "artifacts", "artifact_edit"}
+                "artifacts", "artifact_edit", "remote_control"}
 
 
 class NativeReadImportsTests(unittest.TestCase):

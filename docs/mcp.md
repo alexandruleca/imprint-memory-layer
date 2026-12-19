@@ -4,8 +4,8 @@ description: The full and core MCP tool profiles Istaryo exposes to coding agent
 ---
 ## MCP Tools
 
-Coding-client MCP sessions expose **twelve core tools** by default: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts` and `artifact_edit`, with shorter schemas.
-Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 27 tools documented on this page.
+Coding-client MCP sessions expose **thirteen core tools** by default: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`, `artifacts`, `artifact_edit` and `remote_control`, with shorter schemas.
+Run `istaryo config set mcp.tools full` on this device and reconnect the client to expose all 28 tools documented on this page.
 `IMPRINT_MCP_TOOLS=full` also selects the full profile for a new process.
 Dispatched sessions keep the full tools their prompts need.
 When [Board work on this device](tasks.md#board-work-on-this-device) is off, both profiles omit `tasks` and `task_edit`.
@@ -30,6 +30,17 @@ Every client's handshake instructions carry one line naming the device and the p
 It names the OS and its version, the architecture (`x64` or `arm64`), Apple Silicon, the WSL distribution a session runs in, and where embeddings ran when the model last loaded on this device.
 A session in WSL runs in Linux, so its line adds `this session runs in WSL (<distribution>), Linux` even when its server runs on the Windows host.
 `device_context` returns the same facts as its `platform` object: `device`, `os`, `os_version`, `arch`, `apple_silicon`, `wsl_distribution`, `session_os` and `accelerator`.
+
+### Remote control
+
+Use `remote_control(action="on")`, `remote_control(action="off")` or `remote_control(action="status")` in Claude Code, Codex, Cursor, Grok or OpenCode.
+The tool accepts only the action and reports whether remote control is on or off for the calling session.
+It returns no link, token, key or address and pairs nothing.
+Every action is refused in a Dispatched run, even when the person has enabled its switch.
+The switch stays on this device until the session ends.
+The person lists and sets switches with `istaryo rc`, and starts a hosted session with its switch on using `istaryo rc start`.
+The [settings](configuration.md#all-settings) apply to new sessions, and [the built-in skill](skills.md#built-in-skills-and-forks) handles requests in plain language.
+[ADR 0508](adr/0508-remote-control-is-a-switch-on-each-agent-session.md) describes the proposed controller and the switch it will use.
 
 ### Search & retrieval
 

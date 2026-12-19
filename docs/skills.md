@@ -77,6 +77,10 @@ Every client connected to Istaryo, the desktop apps and WSL sessions included, c
 
 ## Built-in skills and forks
 
+`istaryo connect` installs the built-in `istaryo-rc` skill in the skill folders above.
+Ask the agent to “turn on remote control”, turn it off or check its status, or use `/istaryo-rc on`, `/istaryo-rc off` or `/istaryo-rc status` where the client accepts slash commands.
+The skill calls [`remote_control`](mcp.md#remote-control) for that session only.
+
 Turning off [Board work on this device](tasks.md#board-work-on-this-device) withdraws managed copies of `imprint-tasks` and `imprint-dispatch` from client folders, including running WSL profiles.
 Stopped distributions wait for the next pass while running.
 The registry stays intact and paired devices receive no disable marker.

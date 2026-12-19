@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Bot, ChevronRight, CircleAlert, Send, User } from "lucide-react";
 import { toast } from "sonner";
 import { Markdown } from "@/components/markdown";
@@ -74,8 +74,8 @@ export function merged(current: ConversationEntry[], found: ConversationEntry[])
 /** One agent's whole conversation, read from its transcript while this panel
  * is open, with the person's messages and how far each got (ADR 0244). A remote
  * agent's trail is read on its own device over the live link (ADR 0251). */
-export function ConversationPanel({ agent, now, remote, onChanged }: {
-  agent: LiveAgent; now: Date; remote?: RemoteDevice; onChanged?: () => void;
+export function ConversationPanel({ agent, now, remote, remoteControl, onChanged }: {
+  agent: LiveAgent; now: Date; remote?: RemoteDevice; remoteControl?: ReactNode; onChanged?: () => void;
 }) {
   const [entries, setEntries] = useState<ConversationEntry[]>([]);
   const [messages, setMessages] = useState<AgentMessage[]>(agent.messages ?? []);
@@ -183,6 +183,7 @@ export function ConversationPanel({ agent, now, remote, onChanged }: {
             ? ` Read from ${isHosted(agent) ? "Istaryo's session record" : "its transcript"} on ${remote.name} while this is open; thinking is left out and secrets are redacted there.`
             : " Read from its transcript on this device while this is open; thinking is left out and secrets are redacted."}
         </SheetDescription>
+        {remoteControl}
         {remote && agent.dispatched && (
           <Button size="xs" variant="outline" className="self-start" disabled={!!refusal}
             focusableWhenDisabled title={refusal} onClick={() => setStopping(true)}>Stop</Button>

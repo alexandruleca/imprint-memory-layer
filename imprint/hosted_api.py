@@ -93,21 +93,28 @@ def hosted_models(project: str, client: str = "cursor"):
 @router.post("")
 async def hosted_start(request: Request):
     """Start a hosted session: ``project``, the first message ``text``, and
-    optionally ``client`` (cursor by default), ``model`` and ``mode`` (agent,
-    plan or ask, where the client has it); or, with
+    optionally ``client`` (cursor by default), ``model``, ``mode`` (agent,
+    plan or ask, where the client has it) and ``remote_control: true``
+    to start with the switch on (ADR 0508); or, with
     ``task``, a session on that Task in its project, the Task its first
     message and ``text`` an optional note after it (ADR 0297). 409 when the
     cap is reached, it cannot start where the project lives, or the Task
     cannot be worked on now."""
     try:
         body = await _body(request)
+        remote = body.get("remote_control", False)
+        if not isinstance(remote, bool):
+            raise ValueError("remote_control must be a boolean")
         if body.get("task") not in (None, ""):
+            if remote:
+                raise ValueError("Start remote control with a project and a first message")
             session = await asyncio.to_thread(from_task.start, body.get("task"), text=body.get("text"),
                                               model=body.get("model"), mode=body.get("mode"),
                                               client=body.get("client") or "cursor")
         else:
             session = await asyncio.to_thread(hosted.start, body.get("project"), body.get("text"),
                                               model=body.get("model"), mode=body.get("mode"),
+                                              remote_control=remote,
                                               client=body.get("client") or "cursor")
     except (ValueError, LookupError, hosted.Full) as error:
         return _refused(error)

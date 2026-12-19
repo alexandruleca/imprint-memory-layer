@@ -86,8 +86,16 @@ def served() -> list[str | None]:
     now = time.time()
     for name, at in list(_served.items()):
         if now - at > KEEP_SECONDS and name != _state['last']:
-            _served.pop(name, None)
+            _retire(name)
     return list(_served) or [None]
+
+
+def _retire(name: str | None) -> None:
+    """A shared server can outlive a conversation and its switch."""
+    from . import agent_activity
+    _served.pop(name, None)
+    if name:
+        agent_activity.end_conversation(name)
 
 
 @contextmanager
@@ -106,7 +114,11 @@ def begin(client: str | None, meta: dict | None, tool: str = '') -> bool:
     _state['named_by_hook'] = False
     if fixed():
         return False
-    found = _named_in(client, meta if isinstance(meta, dict) else {}) or _named_by_hook(tool)
+    named = _named_in(client, meta if isinstance(meta, dict) else {})
+    if tool == 'remote_control' and client == 'opencode' and not named and not os.environ.get('IMPRINT_DISPATCH_RUN'):
+        # A shared server's last caller could be another conversation.
+        raise ValueError('OpenCode did not identify this call')
+    found = named or _named_by_hook(tool)
     _called.set(found or '')
     _served[found] = time.time()
     if found is None or found == _state['last']:
@@ -121,7 +133,7 @@ def joined() -> list[str]:
     now = conversation()
     found = [name for name in list(_served) if name and name != now and notices.root_of(name) == now]
     for name in found:
-        _served.pop(name, None)
+        _retire(name)
     return found
 
 
@@ -294,6 +306,8 @@ def _named_by_hook(tool: str) -> str | None:
     _state['named_by_hook'] = True
     chosen = same[0]
     if len(same) > 1 and same[0][0] - same[1][0] < APART_SECONDS:
+        if tool == 'remote_control':
+            raise ValueError('Several conversations announced this call')
         chosen = next((entry for entry in same if entry[1] == _state['last']), None)
         if chosen is None:
             return None
