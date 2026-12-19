@@ -395,6 +395,7 @@ deduplicating pass. See [ADR 0020](adr/0020-explicit-pairing-and-automatic-works
 The device where a Question was asked, a Task entered Review for the person, or an agent or Istaryo addressed a comment to `user` sends the notification after the Board commits the change.
 Review follows Needs you and skips Tasks a Dispatcher will review here or on another device.
 Importing the same events by sync or live link sends nothing.
+The device that runs an agent waiting for the person's answer, a Claude Code permission prompt or question or a hosted session's request, sends one notification to every phone paired with it, if the prompt still waits 15 seconds after it was asked. It names only the client and whether it asks a question or for permission, never the command, the question or the folder. Cursor's ten-second offers send nothing.
 Run `istaryo config set sync.push false` on a sending device to silence it while keeping sync on.
 On a phone this also withdraws the request for notifications at its next exchange with each device.
 
@@ -406,7 +407,7 @@ Only active, unpaused pairs that send this workspace to the phone can notify it.
 The subscription stays with the other pair credentials in the private pairing database and is omitted from the dashboard, CLI listings and snapshot exports.
 Exclude that database and the device's private VAPID signing key `data/vapid.pem` from portable backups.
 
-The [sender](../imprint/web_push.py) encrypts the kind, redacted Task title, Task id, stable Task uid and event id with [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and authenticates the request with VAPID.
+The [sender](../imprint/web_push.py) encrypts the kind, redacted Task title, Task id, stable Task uid and event id (for an agent, its prompt's id) with [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) and authenticates the request with VAPID.
 It sends only visible notifications at high urgency, with a five-minute lifetime.
 Delivery runs in the background and can be missed if the service is unreachable, the queue fills or the sending process exits.
 The phone can still catch up by sync.
