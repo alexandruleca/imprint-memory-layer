@@ -250,7 +250,8 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null, asked = 
     reason: clientsHere.list.find((c) => c.client === asked.client)?.reason ?? `${clientName(asked.client)} cannot start for this project`,
   } : null;
   const client = chosenClient?.client ?? null;
-  const clientLabel = clientName(client ?? "cursor");
+  // The client the terminal asked for names the form while it cannot start here, never a fallback.
+  const clientLabel = clientName(client ?? askedRefused?.client ?? "cursor");
   const heading = task ? `Work on this in ${clientLabel}` : "New session";
   const modes = MODES.filter((m) => chosenClient?.modes.includes(m.value) ?? true);
   const chosenMode = modes.some((m) => m.value === mode) ? mode : "agent";
@@ -364,6 +365,7 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null, asked = 
               {offer?.reason && (
                 <Alert variant="destructive" data-testid="hosted-cannot"><AlertDescription className="break-words">{offer.reason}</AlertDescription></Alert>
               )}
+              {!askedRefused && (
               <div className="grid gap-3.5 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <div className="grid min-w-0 gap-1.5">
                   <Label>Model</Label>
@@ -382,6 +384,7 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null, asked = 
                   </ToggleGroup>
                 </div>
               </div>
+              )}
               <div className="grid gap-1.5">
                 <Label htmlFor={textId}>{task ? "Anything to add" : "First message"}</Label>
                 <Textarea id={textId} value={text} onChange={(e) => setText(e.target.value)} rows={task ? 2 : 4}

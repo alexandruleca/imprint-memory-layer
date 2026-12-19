@@ -648,9 +648,13 @@ test('a filled-in New session never swaps the client it asked for for another', 
   await expect(agent.getByRole('button', { name: 'Cursor' })).toHaveAttribute('aria-pressed', 'false');
   await form.getByLabel('First message').fill('Fix the tax rounding');
   await expect(form.getByRole('button', { name: 'Start' })).toBeDisabled();
+  // No model or mode of another client is offered while the asked one cannot start.
+  await expect(form.getByLabel('Model')).toHaveCount(0);
+  await expect(form.getByText("Cursor's default")).toHaveCount(0);
   // The person may still choose the other one themselves.
   await agent.getByRole('button', { name: 'Cursor' }).click();
   await expect(form.getByTestId('hosted-asked-client')).toHaveCount(0);
+  await expect(form.getByLabel('Model')).toBeVisible();
   await form.getByRole('button', { name: 'Start' }).click();
   await expect.poll(() => asked.find(a => a.method === 'POST')?.body)
     .toEqual({ project: 'shop', client: 'cursor', text: 'Fix the tax rounding', model: null, mode: 'agent', remote_control: true });

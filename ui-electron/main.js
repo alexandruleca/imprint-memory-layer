@@ -247,7 +247,11 @@ async function refreshStartRequest() {
   if (quitting || phase !== 'ready' || startRequestAsked) return;
   startRequestAsked = true;
   try {
-    const id = (await apiJSON('/api/agents/hosted/request'))?.request?.id;
+    const answer = await apiJSON('/api/agents/hosted/request');
+    // A read that failed (timed out, cut off, not 200) says nothing: the request seen stays
+    // seen, or the next answer would bring the window forward again for it.
+    if (!answer || typeof answer !== 'object') return;
+    const id = answer.request?.id;
     const asked = typeof id === 'string' && /^[a-f0-9]{16}$/.test(id) ? id : null;
     if (asked && asked !== startRequestSeen) showWindow();
     startRequestSeen = asked;

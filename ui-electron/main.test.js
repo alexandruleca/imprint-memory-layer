@@ -1580,7 +1580,8 @@ test('the orb, its Agents action and the tray count the agents waiting for you; 
 
 test('a start request from istaryo rc start brings the dashboard forward once and starts nothing (ADR 0512)', async () => {
   let request = null;
-  const h = harness({ alreadyUp: true, startRequest: () => ({ request }) }); await settle();
+  let cutOff = false;
+  const h = harness({ alreadyUp: true, startRequest: () => (cutOff ? { request, cutOff } : { request }) }); await settle();
   const dashboard = h.windows[1];
   const poll = async () => { h.tick(); await settle(); };
   dashboard.hide(); dashboard.focused = false;
@@ -1592,6 +1593,11 @@ test('a start request from istaryo rc start brings the dashboard forward once an
   dashboard.hide();
   await poll();
   assert.equal(dashboard.visible, false, 'the same request is shown once');
+  cutOff = true;  // the server dies midway through one answer
+  await poll();
+  cutOff = false;
+  await poll();
+  assert.equal(dashboard.visible, false, 'a failed read does not make the same request new again');
   request = { ...request, id: '../not-an-id' };
   await poll();
   assert.equal(dashboard.visible, false, 'a malformed request is ignored');
