@@ -311,6 +311,11 @@ async def exchange(channel, pair, peer, *, provider):
     active = pair['state'] == 'active' and pair['enabled']
     local = {'pair_id': pair['id'], 'state': pair['state'], 'enabled': active, 'workspace': pair['workspace'],
              'ends_one': True}  # this release can end one pairing and keep the device's others
+    from . import satellite
+    if satellite.enabled():
+        # Said before anything else, so the other device never takes it for
+        # a laptop to wait for, even when this handshake ends early (ADR 0506).
+        local['satellite'] = True
     if provider:
         await channel.send(local)
         remote = await channel.recv(timeout=60)
@@ -337,7 +342,11 @@ async def exchange(channel, pair, peer, *, provider):
     # A release that cannot end one pairing takes this for a pause: nothing
     # syncs, and the pairing ends once that device is updated.
     peer_paused = remote.get('enabled') is not True or remote.get('state') != 'active'
-    update(pair['id'], last_seen=time.time(), last_error='', peer_paused=peer_paused)
+    # Whether the other device is a satellite is learned in the same update
+    # that makes it a device seen now, which the Dispatcher would wait for.
+    peer_satellite = remote.get('satellite') is True
+    update(pair['id'], last_seen=time.time(), last_error='', peer_paused=peer_paused, peer_satellite=peer_satellite)
+    pair['peer_satellite'] = peer_satellite
     if not active or peer_paused:
         return False
     # Revocation/pause must not depend on opening an index, compatible model
@@ -388,9 +397,9 @@ async def exchange(channel, pair, peer, *, provider):
     if pair.get('peer_tags') is not peer_tags:
         update(pair['id'], peer_tags=peer_tags)
         pair['peer_tags'] = peer_tags
-    # A satellite (ADR 0506): learned again at every handshake, for the
+    # A satellite (ADR 0506): said again in the capabilities, for the
     # Dispatcher, which neither waits for one nor sends it claims.
-    peer_satellite = 'satellite' in pair['_extras']
+    peer_satellite = peer_satellite or 'satellite' in pair['_extras']
     if pair.get('peer_satellite') is not peer_satellite:
         update(pair['id'], peer_satellite=peer_satellite)
         pair['peer_satellite'] = peer_satellite

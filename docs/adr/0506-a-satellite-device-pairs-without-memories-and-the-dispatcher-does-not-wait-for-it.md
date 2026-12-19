@@ -57,6 +57,11 @@ The memory stream and its vector requirement stay as they are, because a satelli
 A satellite runs no agents, so it never claims a Task and cannot make a claim that competes with a laptop's.
 `claimcheck` leaves satellite pairs out of the devices it waits for and of the holds it applies.
 The Dispatcher asks no exchange at once with a satellite and sends it no `claim` over the live link.
+A device learns that its peer is a satellite before it could count it as a device seen now:
+- the satellite says `satellite: true` in the first authenticated message of a paired handshake, and the same update that records the pair as seen stores it, so a handshake that ends there still leaves the pair out;
+- its live hello says `satellite: true` and `claims: false`; the link writes that into every pair with the device, and the Dispatcher of that process leaves it out at once;
+- a satellite refuses a `claim` that reaches it anyway.
+A pair whose other device never said it is a satellite, such as one of an older release, is a laptop, waited for and held on as ADR 0352 says. No state is left in which a device of this release is seen but not yet known.
 A satellite shows the Board to the person, who can create, comment, move and approve there.
 Its `platform:<device>` setting says it takes no Board work, so a Task is never targeted at it.
 

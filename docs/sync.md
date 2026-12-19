@@ -246,6 +246,7 @@ It is sent no memories, facts, source snapshots or memories that wait for taggin
 Its manifest lists only those, so it reads no Qdrant and loads no embedding runtime.
 Every device that can serve one says `satellites: true`; a satellite stops before any transfer with a device that does not, and says that device needs an update.
 A device records at every handshake whether its peer is a satellite, and its Dispatcher neither waits for a satellite nor sends it claims ([exchanging at once](#exchanging-at-once-for-the-dispatcher)).
+A satellite says so already in the first authenticated message of the handshake, which is stored with the time the pair was seen, so a handshake that ends early never makes it a device to wait for.
 Received records are redacted again before they are stored; with
 `redact.privacy_filter` on, that takes about a second a memory on a CPU, so a
 first sync of a large workspace can store for hours, unless the sending device
@@ -437,7 +438,7 @@ The dashboard renews its watch for 15 seconds while the Agents page polls. A fai
 
 #### Requests from a satellite
 
-A device with `sync.satellite` on includes `satellite: true` in its live hello.
+A device with `sync.satellite` on includes `satellite: true` and `claims: false` in its live hello. The other device writes that into its pairs with the satellite, carries it no claim and leaves it out of the devices its Dispatcher waits for; a satellite refuses a claim that reaches it anyway.
 A home device names the operations it offers in `serves` and answers them only for a peer whose hello said it was a satellite ([ADR 0507](adr/0507-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)).
 An older device ignores the extra hello fields and refuses an unknown operation without dropping the link.
 

@@ -3,15 +3,17 @@ the Dispatcher does not wait for it (ADR 0506)."""
 import asyncio
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from imprint import config, person_notes, sync_delta, sync_pairs, sync_ws, tasks
+from imprint import config, live_link, person_notes, sync_delta, sync_pairs, sync_ws, tasks
 from imprint.dispatch import claimcheck
 from imprint.tasks import platforms
 
@@ -168,6 +170,45 @@ class ExchangeTests(unittest.TestCase):
             self.assertTrue(self.exchange({**OLDER, 'satellites': True}))
 
 
+    def ended_early(self, first):
+        """A handshake the other device ends after its first message, as a phone that sleeps: what this device sent."""
+        sent = []
+        frames = [first]
+
+        class Channel:
+            async def send(self, frame):
+                sent.append(frame)
+
+            async def recv(self, timeout=None):
+                if not frames:
+                    raise ConnectionError('the other device went away')
+                return frames.pop(0)
+        with patch.object(sync_delta, 'manifest', return_value={dataset: {} for dataset in sync_delta.DATASETS}), \
+                self.assertRaises(ConnectionError):
+            asyncio.run(sync_pairs.exchange(Channel(), self.pair, self.pair['peer'], provider=True))
+        return sent
+
+    def test_a_satellite_is_known_as_one_from_its_first_message_even_when_the_handshake_ends_there(self):
+        sync_pairs.update('pair-1', last_seen=time.time() - 3600)
+        first = {'pair_id': 'pair-1', 'state': 'active', 'enabled': True, 'workspace': 'default', 'ends_one': True}
+        self.ended_early({**first, 'satellite': True})
+        record = sync_pairs.get('pair-1')
+        self.assertGreater(record['last_seen'], time.time() - 60)  # seen now ...
+        self.assertIs(record['peer_satellite'], True)  # ... and known as a satellite in the same update
+        self.assertEqual(claimcheck.peers('default'), [])
+        sync_pairs.update('pair-1', last_error='The other device went away')
+        self.assertIsNone(claimcheck.hold_reason('default'))
+        self.ended_early(first)  # a laptop that ends early is still waited for, as before (ADR 0352)
+        self.assertIs(sync_pairs.get('pair-1')['peer_satellite'], False)
+        self.assertEqual([pair['id'] for pair in claimcheck.peers('default')], ['pair-1'])
+
+    def test_a_satellite_says_so_in_its_first_message_and_a_desktop_does_not(self):
+        first = {'pair_id': 'pair-1', 'state': 'active', 'enabled': True, 'workspace': 'default', 'ends_one': True}
+        self.assertNotIn('satellite', self.ended_early(first)[0])
+        with Satellite():
+            self.assertIs(self.ended_early(first)[0]['satellite'], True)
+
+
 class DispatcherTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -203,6 +244,36 @@ class DispatcherTests(unittest.TestCase):
         self.pair('laptop', last_error='Board delivery failed')
         self.assertEqual([pair['id'] for pair in claimcheck.peers('default')], ['laptop'])
         self.assertIn('laptop', claimcheck.hold_reason('default'))
+
+    def test_a_linked_satellite_is_left_out_and_sent_no_claim_before_its_first_sync(self):
+        """Its live hello said satellite; no paired handshake has stored that yet."""
+        self.pair('phone', last_seen=time.time(), last_error='The other device has not answered')
+        hello = SimpleNamespace(online=True, claims=True, peer_satellite=True, seen_at=time.time(),
+                                theirs={'sends': {'phone'}, 'receives': {'phone'}})
+        with patch.dict(live_link._links, {'device-phone': hello}), \
+                patch.object(live_link, 'call', side_effect=AssertionError('a claim went to the satellite')), \
+                patch.object(sync_pairs, 'request_exchange', side_effect=AssertionError('an exchange was asked')):
+            self.assertFalse(live_link.takes_claims('device-phone', 'phone'))
+            self.assertEqual(claimcheck.peers('default'), [])
+            self.assertIsNone(claimcheck.hold_reason('default'))
+            self.assertIsNone(claimcheck.exchange('default', time.time(), task='T-aaaaa', wait=2))
+
+    def test_a_live_hello_writes_whether_the_device_is_a_satellite_into_its_pairs(self):
+        self.pair('phone')
+        self.pair('phone-other', peer={'fingerprint': 'device-phone', 'hostname': 'phone', 'user': 'u', 'os': 'linux'},
+                  workspace='other')
+        self.pair('laptop')
+        live_link._remember_satellite('device-phone', True)
+        self.assertEqual({p['id']: p.get('peer_satellite') for p in sync_pairs.pairs()},
+                         {'phone': True, 'phone-other': True, 'laptop': None})
+        self.assertEqual(claimcheck.peers('default'), [sync_pairs.get('laptop')])
+        with patch.object(sync_pairs, 'update', side_effect=sqlite3.OperationalError('database is locked')):
+            live_link._remember_satellite('device-laptop', True)  # the link carries on; the next hello writes it
+
+    def test_a_satellite_refuses_a_claim_and_hellos_that_it_takes_none(self):
+        link = SimpleNamespace(theirs={'sends': {'laptop'}, 'receives': {'laptop'}})
+        with Satellite(), self.assertRaisesRegex(live_link.LinkError, 'satellite takes no claims'):
+            live_link._take_claim(link, {'pair': 'laptop', 'task': 'a' * 32, 'records': []})
 
     def test_a_satellite_publishes_that_it_takes_no_board_work(self):
         with patch('imprint.platform_profile.current',
