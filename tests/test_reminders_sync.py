@@ -93,6 +93,58 @@ class Pair(unittest.TestCase):
         self.assertEqual(self.on("b", schedule.alerts), [])
         self.assertEqual(self.on("b", schedule.get, entry["id"])["status"], "done")
 
+    def peer_edits_before_it_fires(self, entry, due):
+        """A fires the occurrence due; B, still scheduled at that time, saves an
+        edit, and the next exchange brings B's newer copy back to A."""
+        self.on("a", schedule.run_due, Mock(return_value={}), due)
+        self.on("b", schedule.update, entry["id"], {"message": "edited on b"}, now=due + 5)
+        self.exchange()
+        reopened = self.on("a", schedule.get, entry["id"])
+        self.assertEqual((reopened["status"], reopened["due_at"], reopened["message"]),
+                         ("scheduled", due, "edited on b"))
+
+    def test_a_newer_peer_edit_does_not_reopen_an_occurrence_already_fired(self):
+        entry = self.on("a", schedule.create, "reminder", message="call Dan", in_="10m", now=NOW)
+        self.exchange()
+        due = NOW + 600
+        self.peer_edits_before_it_fires(entry, due)
+        act = Mock(return_value={})
+        self.assertEqual(self.on("a", schedule.run_due, act, due + 30), [])
+        act.assert_not_called()
+        settled = self.on("a", schedule.get, entry["id"])
+        self.assertEqual((settled["status"], settled["message"]), ("fired", "edited on b"))
+        self.assertIsNone(self.on("a", schedule.next_wake))
+        self.assertEqual([alert["entry_id"] for alert in self.on("a", schedule.alerts)], [entry["id"]])
+        self.on("a", schedule.done, entry["id"], now=due + 40)
+        self.assertEqual(self.on("a", schedule.get, entry["id"])["status"], "done")
+        self.assertIsNone(self.on("a", schedule.next_wake))
+        self.exchange()
+        self.assertEqual(self.on("b", schedule.get, entry["id"])["status"], "done")
+
+    def test_done_settles_a_one_time_entry_a_peer_edit_reopened(self):
+        entry = self.on("a", schedule.create, "reminder", message="water", in_="10m", now=NOW)
+        self.exchange()
+        due = NOW + 600
+        self.peer_edits_before_it_fires(entry, due)
+        self.on("a", schedule.done, entry["id"], now=due + 30)
+        self.assertEqual(self.on("a", schedule.get, entry["id"])["status"], "done")
+        self.assertIsNone(self.on("a", schedule.next_wake))
+        self.assertEqual(self.on("a", schedule.run_due, Mock(return_value={}), due + 60), [])
+
+    def test_a_newer_peer_edit_does_not_hold_a_repeating_entry_at_a_fired_time(self):
+        entry = self.on("a", schedule.create, "reminder", message="stretch", in_="1h",
+                        recurrence="daily", now=NOW)
+        self.exchange()
+        due = self.on("a", schedule.get, entry["id"])["due_at"]
+        self.peer_edits_before_it_fires(entry, due)
+        act = Mock(return_value={})
+        self.assertEqual(self.on("a", schedule.run_due, act, due + 30), [])
+        act.assert_not_called()
+        moved = self.on("a", schedule.get, entry["id"])
+        self.assertEqual(moved["status"], "scheduled")
+        self.assertGreater(moved["due_at"], due + 30)
+        self.assertEqual(self.on("a", schedule.next_wake), moved["due_at"])
+
     def test_a_snooze_moves_the_alert_on_every_device(self):
         entry = self.on("a", schedule.create, "timer", in_="10m", now=NOW)
         self.exchange()

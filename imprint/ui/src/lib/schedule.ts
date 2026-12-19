@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 import { API_BASE } from "./api-base";
 import { ApiError } from "./api";
 
-// Reminders, timers and scheduled jobs (ADR 0158). The entries live on this
-// device; the API's scheduler fires them and each firing is an alert the
+// Reminders, timers and scheduled jobs (ADR 0158). The entries sync to paired
+// devices (ADR 0512); each device's API scheduler fires them and each firing is an alert the
 // dashboard shows until the user marks it done or snoozes it.
 
 export type ScheduleKind = "reminder" | "timer" | "job" | "prompt";

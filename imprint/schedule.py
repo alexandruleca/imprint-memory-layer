@@ -886,7 +886,8 @@ def _open_alert(conn, entry_id: str) -> sqlite3.Row:
 
 
 def done(entry_id: str, now: float | None = None) -> dict:
-    """The user saw the alert. A one-time entry is then done."""
+    """The user saw the alert. A one-time entry is then done, also when a
+    peer's newer copy put it back at the time of that alert."""
     now = _now() if now is None else now
     with _lock, _db() as conn:
         entry = conn.execute("SELECT changed_at FROM entries WHERE id=?", (entry_id,)).fetchone()
@@ -897,8 +898,10 @@ def done(entry_id: str, now: float | None = None) -> dict:
         conn.execute("UPDATE alerts SET state='done', snoozed_until=NULL, changed_at=? WHERE id=?", (stamp, alert["id"]))
         conn.execute("UPDATE firings SET state='done', snoozed_until=NULL WHERE entry_id=? AND occurrence_at=?",
                      (entry_id, alert["occurrence_at"]))
-        conn.execute("UPDATE entries SET status=CASE WHEN status='fired' THEN 'done' ELSE status END, "
-                     "snoozed_until=NULL, updated_at=?, changed_at=? WHERE id=?", (now, stamp, entry_id))
+        conn.execute("UPDATE entries SET status=CASE WHEN status='fired' OR (status='scheduled' AND "
+                     "recurrence IS NULL AND due_at=?) THEN 'done' ELSE status END, "
+                     "snoozed_until=NULL, updated_at=?, changed_at=? WHERE id=?",
+                     (alert["occurrence_at"], now, stamp, entry_id))
         _settle(conn)
     changed()
     return get(entry_id, now)
@@ -966,7 +969,10 @@ def _claim(entry_id: str, expected_due: float, now: float) -> tuple[dict, dict, 
                          "VALUES (?,?,?,?,?,?, 'pending', ?)",
                          (firing_id, entry_id, expected_due, now, int(late), int(missed), now))
         except sqlite3.IntegrityError:
-            return None  # This occurrence fired before.
+            # It fired here before. A newer copy from a device that had not
+            # fired it yet can put the entry back at that time: move it on.
+            _move_past(conn, entry, expected_due, now)
+            return None
         held = conn.execute("SELECT * FROM alerts WHERE entry_id=? AND occurrence_at=?",
                             (entry_id, expected_due)).fetchone()
         silent = held is not None and held["state"] == "done"
@@ -990,6 +996,24 @@ def _claim(entry_id: str, expected_due: float, now: float) -> tuple[dict, dict, 
                               (entry_id, expected_due)).fetchone()
         firing = _firing(source)
     return entry, firing, silent
+
+
+def _move_past(conn, entry: dict, occurrence: float, now: float) -> None:
+    """Move an entry past an occurrence this device already fired, as that
+    firing did, without alerting or acting again."""
+    fired = conn.execute("SELECT fired_at, missed FROM firings WHERE entry_id=? AND occurrence_at=?",
+                         (entry["id"], occurrence)).fetchone()
+    stamp = _stamp(now, entry.get("changed_at"))
+    if entry["recurrence"]:
+        following = next_occurrence(entry["recurrence"], occurrence, now, entry["timezone"])
+        conn.execute("UPDATE entries SET due_at=?, updated_at=?, changed_at=? WHERE id=?",
+                     (following, now, stamp, entry["id"]))
+        return
+    fired_at = fired["fired_at"] if fired is not None else now
+    missed = fired is not None and bool(fired["missed"])
+    conn.execute("UPDATE entries SET status=?, last_fired_at=?, ended_at=?, updated_at=?, changed_at=? WHERE id=?",
+                 ("missed" if missed else "fired", fired_at, fired_at, now, stamp, entry["id"]))
+    _settle(conn)
 
 
 def _record_outcome(alert_id: str, outcome: dict) -> None:
