@@ -357,7 +357,10 @@ async def exchange(channel, pair, peer, *, provider):
     from . import sync_delta
     # The manifest reads no vectors, so even a large workspace lists quickly;
     # the other device may still take a while, so wait as long as for data.
-    manifest = await asyncio.to_thread(sync_delta.manifest, pair['workspace'])
+    # A satellite is listed only what it takes, and its digest then stays
+    # the same while those datasets do (ADR 0508).
+    manifest = await asyncio.to_thread(sync_delta.small_manifest if peer_satellite else sync_delta.manifest,
+                                       pair['workspace'])
     from . import tag_backlog
     capabilities = sync_delta.extras_offered()
     digest = await asyncio.to_thread(sync_delta.digest, manifest, fact_ends=capabilities.get('fact_ends') is True)

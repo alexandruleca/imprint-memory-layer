@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import httpx
 from websockets.asyncio.server import serve
 
-from imprint import cli_sync, config, sync_delta, sync_pairs, sync_ws
+from imprint import cli_sync, config, satellite, sync_delta, sync_pairs, sync_ws
 from imprint.sync_pair_lock import owner
 from test_sync_live import Relay, EXPORT, STATS
 from emulation import slack, until
@@ -83,7 +83,8 @@ class PairedSyncTests(unittest.TestCase):
         finally:
             self.side.reset(token)
 
-    async def initial(self, endpoint, *, remember_a=True, remember_b=True, direction='both', send='accept'):
+    async def initial(self, endpoint, *, remember_a=True, remember_b=True, direction='both', send='accept',
+                      errors_ok=False):
         ready = asyncio.get_running_loop().create_future()
         provider_events, consumer_events = [], []
 
@@ -113,8 +114,9 @@ class PairedSyncTests(unittest.TestCase):
 
         await asyncio.wait_for(self.at('b', consumer), slack(10))
         await asyncio.wait_for(task, slack(10))
-        self.assertFalse([e for e in provider_events + consumer_events if e['type'] == 'error'],
-                         provider_events + consumer_events)
+        if not errors_ok:
+            self.assertFalse([e for e in provider_events + consumer_events if e['type'] == 'error'],
+                             provider_events + consumer_events)
         return provider_events, consumer_events
 
     async def repeat(self, timeout=10, pair_id=None):
@@ -149,6 +151,75 @@ class PairedSyncTests(unittest.TestCase):
             calls = sync_delta.export_chunks.call_args_list
             self.assertEqual([(c.args[0], c.kwargs['peer_identity']) for c in calls],
                              [('from-a', None), ('from-b', 'c' * 64)])
+        self.scenario(scenario)
+
+    def satellite_side(self, side):
+        """Device ``side`` as a satellite (ADR 0508), for the rest of the test."""
+        item = patch.object(satellite, 'enabled', side_effect=lambda: self.side.get() == side)
+        item.start()
+        self.addCleanup(item.stop)
+
+    def paired_on_both(self):
+        found = {}
+        for side in ('a', 'b'):
+            token = self.side.set(side)
+            found[side] = len(sync_pairs.pairs())
+            self.side.reset(token)
+        return found
+
+    def test_a_satellite_that_pairs_ends_the_session_there_and_no_workspace_moves(self):
+        self.satellite_side('b')
+
+        async def scenario(endpoint, relay):
+            provider, consumer = await self.initial(endpoint)
+            self.assertIn('paired', [e['type'] for e in consumer])
+            self.assertEqual(consumer[-1]['type'], 'done')
+            statuses = [e.get('status') for e in provider + consumer]
+            self.assertNotIn('pulling', statuses)
+            self.assertNotIn('pushing', statuses)
+            self.export.assert_not_called()  # neither whole workspace was read ...
+            self.assertEqual(self.imports, [])  # ... nor stored
+            self.assertEqual(self.paired_on_both(), {'a': 1, 'b': 1})
+        self.scenario(scenario)
+
+    def test_a_desktop_that_pairs_with_a_satellite_showing_the_code_ends_the_session_there(self):
+        self.satellite_side('a')
+
+        async def scenario(endpoint, relay):
+            provider, consumer = await self.initial(endpoint)
+            self.assertEqual(consumer[-1]['type'], 'done')
+            self.assertNotIn('pulling', [e.get('status') for e in consumer])
+            self.export.assert_not_called()
+            self.assertEqual(self.imports, [])
+            self.assertEqual(self.paired_on_both(), {'a': 1, 'b': 1})
+        self.scenario(scenario)
+
+    def test_a_satellite_refuses_the_whole_workspace_an_older_desktop_asks_for(self):
+        self.satellite_side('a')
+
+        async def scenario(endpoint, relay):
+            # A desktop release from before satellites reads no satellite flag.
+            with patch.object(sync_ws, '_satellite_session', return_value=False):
+                provider, consumer = await self.initial(endpoint, remember_a=False, remember_b=False,
+                                                        direction='receive', errors_ok=True)
+            self.assertEqual([e['type'] for e in provider if e['type'] == 'error'], ['error'])
+            told = [e['message'] for e in consumer if e['type'] == 'error']
+            self.assertEqual(len(told), 1, consumer)
+            self.assertIn(sync_ws.SATELLITE_ONLY_PAIRED, told[0])  # the desktop is told why
+            self.export.assert_not_called()
+            self.assertEqual(self.imports, [])
+        self.scenario(scenario)
+
+    def test_a_satellite_without_a_pairing_takes_no_one_time_sync(self):
+        self.satellite_side('b')
+
+        async def scenario(endpoint, relay):
+            provider, consumer = await self.initial(endpoint, remember_a=False, remember_b=False,
+                                                    direction='receive', errors_ok=True)
+            self.assertEqual([e['message'] for e in provider + consumer if e['type'] == 'error'],
+                             [sync_ws.SATELLITE_ONLY_PAIRED])
+            self.export.assert_not_called()
+            self.assertEqual(self.imports, [])
         self.scenario(scenario)
 
     def test_mutual_opt_in_and_reconnect_without_approval_or_llm(self):
