@@ -110,7 +110,7 @@ The ingestion flow: scan dir → detect project → chunk files → tag (lang/la
 ```mermaid
 graph TB
     subgraph "Your Machine"
-        CC["Claude Code, Cursor, Codex,<br/>Copilot, Cline, OpenCode, Grok"] -->|MCP tools| MCP["Istaryo MCP Server<br/>12 core / 27 full tools"]
+        CC["Claude Code, Cursor, Codex,<br/>Copilot, Cline, OpenCode, Grok"] -->|MCP tools| MCP["Istaryo MCP Server<br/>13 core / 28 full tools"]
         MCP -->|HTTP localhost:6333| QDB[(Qdrant Server<br/>auto-spawned daemon)]
         MCP -->|facts| KG[(SQLite<br/>Imprint Graph)]
         MCP -->|artifacts / artifact_edit| ART[("Artifacts<br/>every Version's files<br/>by SHA-256")]
@@ -323,7 +323,7 @@ Terms used across the docs.
 | **Collection** | Qdrant's term for a named set of vectors. Each workspace has its own collection (e.g. `memories`, `memories_research`). |
 | **Workspace** | Separate memory environment — dedicated Qdrant collection + SQLite DB + change log. Lets you separate research/staging/prod memories; it is not an access boundary between agents. |
 | **Istaryo Graph** | Temporal fact store (SQLite) for structured `subject → predicate → object` facts with `valid_from` / `ended` timestamps. |
-| **MCP** | Model Context Protocol — the open protocol Claude Code uses to call external tools. Istaryo ships an MCP server with twelve core tools by default (27 with `mcp.tools=full`) — see [docs/mcp.md](docs/mcp.md). |
+| **MCP** | Model Context Protocol — the open protocol Claude Code uses to call external tools. Istaryo ships an MCP server with thirteen core tools by default (28 with `mcp.tools=full`) — see [docs/mcp.md](docs/mcp.md). |
 | **Project** | A codebase identified by a canonical name from its manifest (`package.json`, `go.mod`, etc.). Projects get the same identity across machines even if paths differ. |
 | **Layer** | Path-derived tag: `api`, `ui`, `tests`, `infra`, `config`, `migrations`, `docs`, `scripts`, `cli`. |
 | **Kind** | Filename-derived tag: `source`, `test`, `migration`, `readme`, `types`, `module`, `qa`, `auto-extract`. |

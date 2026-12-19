@@ -39,21 +39,27 @@ The person decided on 2026-12-19:
 - Live has a **Remote control** switch on the session's card and in its conversation panel.
   Below it, Live says who turned it on, for example "turned on by the agent, at your request, 3 min ago".
 - `istaryo rc` lists the sessions of the current folder with their switches, and `istaryo rc on` and `istaryo rc off` set one.
-  How the command picks a session when several run in the folder is open.
+  With one running session in the folder, the API selects it.
+  With several, both actions require the session id or a unique prefix.
+  An exact id wins, and an ambiguous choice returns the list of sessions without changing any switch.
+  The dashboard sends the id with the folder and authenticates a change as the person ([ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)).
 
 **The agent sets it for its own session only.**
 - A new core MCP tool, `remote_control`, takes the actions `on`, `off` and `status`.
 - It acts only on the session that calls it, never on another session.
-- It returns no link, token or key, and it pairs nothing.
+- It returns no link, token, key or address, and it pairs nothing.
 - It is refused in a Dispatched run (`IMPRINT_DISPATCH_RUN` set).
 - It is the 13th tool of the core profile and is in the full profile too.
 - A built-in skill, `/istaryo-rc`, which `istaryo connect` installs in every client, has the agent call it, so "turn on remote control" works from inside any client.
 
 **Defaults for new sessions.**
 - `remote.sessions` takes `off`, `hosted` or `all`, and is `off` by default.
-  With `hosted`, the sessions Istaryo hosts start with the switch on; with `all`, every session does, terminal sessions included.
-- `remote.dispatched` decides for Dispatched runs, which never call the tool.
-  A-h26zc names this setting but not its values or its default; both are open.
+  With `hosted`, the sessions Istaryo hosts start with the switch on.
+  With `all`, every interactive session does, terminal sessions included.
+- `remote.dispatched` takes `off` or `on` and defaults to `off`.
+  It alone sets the initial switch for Dispatched runs, so a person who chooses `all` for interactive sessions still opts in separately to exposing unattended runs.
+- The switch records `setting`, `person` or `agent` and the time it turned on.
+  Turning it on again preserves both, and turning it off clears both.
 - A session that `istaryo rc start` or a controller starts has its switch on from the start ([ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md), [ADR 0512](0512-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)).
 
 **The switch grants nothing.**
@@ -76,7 +82,8 @@ The person weighed these on 2026-12-19 (A-h26zc, "Decizii"):
 - Live and the conversation panel gain the switch and the line saying who turned it on.
 - An agent can expose its own conversation to the person's controllers while the person is away; it cannot reach anyone else, and Live names the agent as the one that turned it on.
 - A terminal session that is switched on gets only what its client allows a controller to do; full control needs a remote-ready session ([ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
-- The values and default of `remote.dispatched`, and how `istaryo rc on` picks a session, are open and are settled when Remote control 03 (Task T-cz49p) builds the switch.
+- Sessions served by one MCP process have independent switches once the client identifies their conversations.
+  A hosted session and its MCP bridge share one switch.
 
 ## Invalidation conditions
 
@@ -86,6 +93,6 @@ The person weighed these on 2026-12-19 (A-h26zc, "Decizii"):
 
 ## Validation
 
-Proposed: nothing is built yet.
-The current behaviour it builds on was read on `dev` at 31ebc441: the 12 tools of `_CORE_TOOLS` in `imprint/server.py` and the session records in `imprint/agent_activity.py`.
-Remote control 03 (Task T-cz49p) builds the switch, the tool, the skill and `istaryo rc`.
+The Python part of Remote control 03 (Task T-cz49p) implements the switch, tool, skill and local API.
+`tests/test_remote_control.py` covers client isolation, defaults, lifetime, sync exclusion, skill installation and authenticated selection, and `tests/test_mcp_contract.py`, `tests/test_mcp_core_guidance.py` and `tests/test_recall.py` check the profiles.
+The CLI, Live controls and controller access still need validation.

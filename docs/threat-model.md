@@ -114,7 +114,7 @@ Each memory's `origin` names the Istaryo write path that stored it; callers cann
 ## Remote control
 
 This section is the threat model of a proposed design, not of current behaviour: remote control of agent sessions from a browser controller or a paired device ([ADR 0508](adr/0508-remote-control-is-a-switch-on-each-agent-session.md) to [ADR 0513](adr/0513-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md)).
-Only the relay's `/_remote` channel is built so far ([sync](sync.md#remote-control-channel)); no device or browser uses it yet.
+The local session switch and the relay's [`/_remote` channel](sync.md#remote-control-channel) are built, but no device or browser uses the channel yet.
 A controller is a browser the person pairs with one device; it acts for the person only within its permissions, its workspaces and the sessions whose remote-control switch is on ([ADR 0509](adr/0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 
 - **A leaked QR code.** The pairing QR carries the relay's address, the device's id and a one-time token in the URL's fragment, which browsers send to no server.

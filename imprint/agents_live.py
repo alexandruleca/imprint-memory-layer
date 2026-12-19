@@ -628,7 +628,9 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
     Without ``tokens`` (who waits for the person, for the orb)
     sessions that ended today are left out: their transcripts are found and
     read only to count today's tokens, which then stay empty."""
-    return _live_report(now, tokens=tokens, answers_only=False)
+    from .page_reading import page_reading
+    with page_reading():
+        return _live_report(now, tokens=tokens, answers_only=False)
 
 
 def answer_report(now: float | None = None) -> dict:
@@ -757,6 +759,8 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
             for agent in bare:
                 agent['task'] = _task(held.get(agent.get('board_session')), None)
         return {'agents': agents, 'prompts': unmatched}
+    from . import remote_control
+    remote_control.attach(agents, {s['id']: s['remote_conversation'] for s in sessions if 'remote_conversation' in s})
     device = actors._device()
     others = [{'name': t['holder'].get('name'), 'client': t['holder'].get('client'), 'device': t['holder'].get('device'),
                'task': t['id'], 'title': t['title'], 'project': t['project'], 'status': t['status'],
