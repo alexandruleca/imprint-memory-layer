@@ -282,7 +282,7 @@ async def _start_queue_dispatcher():
     app.state.update_pass = asyncio.create_task(updates.auto_loop())
     # Recordings whose audio states no length get it, so players can show it and seek (ADR 0184).
     from . import recordings
-    app.state.recordings_pass = asyncio.create_task(asyncio.to_thread(recordings.index_all))
+    app.state.recordings_pass = asyncio.create_task(asyncio.to_thread(recordings.after_boot))
 
 
 @app.on_event('shutdown')
@@ -858,7 +858,8 @@ async def api_recording_audio(recording_id: str, request: Request):
 
 @app.post('/api/recordings/{recording_id}/stop')
 async def api_stop_recording(recording_id: str, request: Request):
-    """Stop a recording and queue its transcription."""
+    """Stop a recording and queue its transcription, unless this device
+    leaves that to a paired one (ADR 0509)."""
     from . import recordings
     body = {}
     if request.headers.get('content-type', '').startswith('application/json'):
@@ -869,11 +870,31 @@ async def api_stop_recording(recording_id: str, request: Request):
         voice_sessions.recording_pieces.pop(recording_id, None)
         if not meta['audio_bytes']:
             return {**meta, 'job': None}
+        if not recordings.transcribe_here():
+            return {**recordings.waiting_report(meta), 'job': None}
         return {**meta, 'job': _transcribe_recording(recording_id, meta.get('workspace'))}
     except KeyError:
         return JSONResponse({'error': 'recording not found'}, status_code=404)
     except ValueError as error:
         return JSONResponse({'error': str(error)}, status_code=400)
+
+
+@app.patch('/api/recordings/{recording_id}')
+async def api_update_recording(recording_id: str, request: Request):
+    """Name another paired device for a recording that still waits to be
+    transcribed (ADR 0509)."""
+    from . import recordings
+    body = await request.json()
+    named = body.get('transcribe_on') if isinstance(body, dict) else None
+    if not isinstance(named, str) or not named:
+        return JSONResponse({'error': 'transcribe_on must name a paired device'}, status_code=400)
+    try:
+        meta = await asyncio.to_thread(recordings.leave_waiting, recording_id, named)
+    except KeyError:
+        return JSONResponse({'error': 'recording not found'}, status_code=404)
+    except ValueError as error:
+        return JSONResponse({'error': str(error)}, status_code=400)
+    return recordings.waiting_report(meta)
 
 
 @app.post('/api/recordings/{recording_id}/transcribe')

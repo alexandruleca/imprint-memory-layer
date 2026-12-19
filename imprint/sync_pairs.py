@@ -367,6 +367,12 @@ async def exchange(channel, pair, peer, *, provider):
     if pair.get('peer_satellite') is not peer_satellite:
         update(pair['id'], peer_satellite=peer_satellite)
         pair['peer_satellite'] = peer_satellite
+    # Whether the peer syncs recordings, so a device that leaves transcription
+    # to it can name it (ADR 0509).
+    peer_recordings = 'recordings' in pair['_extras']
+    if pair.get('peer_recordings') is not peer_recordings:
+        update(pair['id'], peer_recordings=peer_recordings)
+        pair['peer_recordings'] = peer_recordings
     if capabilities.get('satellite') and 'satellites' not in pair['_extras']:
         # An older release would send its memories, facts and snapshots anyway.
         name = peer.get('hostname') or 'The other device'

@@ -142,7 +142,26 @@ def _details(meta) -> dict:
             'duration': number('duration'), 'error': str(meta.get('error') or '')[:500],
             'memories': int(meta['memories']) if type(meta.get('memories')) is int else 0,
             'transcribed_at': number('transcribed_at', True), 'updated_at': number('updated_at'),
-            'audio_removed_at': number('audio_removed_at', True), **_speakers(meta.get('speakers'))}
+            'audio_removed_at': number('audio_removed_at', True), **_speakers(meta.get('speakers')),
+            **_peer_fields(meta)}
+
+
+def _peer_fields(meta) -> dict:
+    """The device a recording names to transcribe it, and the name of the
+    workspace there, when they can be kept (ADR 0509). The recording's own
+    workspace stays on its device: names differ between paired devices."""
+    kept = {}
+    named = meta.get('transcribe_on')
+    if isinstance(named, str) and recordings._FINGERPRINT.fullmatch(named):
+        kept['transcribe_on'] = named
+    there = meta.get('transcribe_workspace')
+    if isinstance(there, str) and there:
+        from .workspace_policy import workspace_name
+        try:
+            kept['transcribe_workspace'] = workspace_name(there)
+        except ValueError:
+            pass
+    return kept
 
 
 def _speakers(names) -> dict:
@@ -234,12 +253,22 @@ def import_records(records: list[dict]) -> dict[str, int]:
         segments = record.get('segments')
         if isinstance(segments, str) and len(segments.encode('utf-8')) <= MAX_TRANSCRIPT and _parts_ok(segments):
             (folder / 'segments.json').write_text(segments, encoding='utf-8')
-        recordings._write_meta({'id': rid, **details})
+        kept = {'id': rid, **details}
+        try:
+            queued_at = recordings.get(rid).get('transcribe_queued_at')
+        except KeyError:
+            queued_at = None
+        if queued_at:
+            kept['transcribe_queued_at'] = queued_at
+        recordings._write_meta(kept)
         if arrived:
             # Audio from a release before ADR 0184 states no length: indexed
             # here, a newer version, it goes back to the device that sent it.
             recordings.index_audio(rid)
         stats['completed'] += 1
+    # A recording that arrived naming this device is transcribed here, once
+    # (ADR 0509). Catch-up after a restart runs from the same path.
+    recordings.queue_named_here()
     return stats
 
 

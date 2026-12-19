@@ -91,6 +91,28 @@ Meeting recordings made on the dashboard's Recordings page are transcribed by
 the same pipeline and, unlike imported audio files, tell voices apart within
 each channel and name them ([ADR 0180](adr/0180-a-recordings-transcript-tells-voices-apart-within-each-channel.md)), and leave out sentences Whisper likely invented ([ADR 0181](adr/0181-a-recordings-transcript-leaves-out-what-whisper-likely-invented.md)).
 
+## Transcribing on a paired device
+
+`recordings.transcribe_here` says whether this device transcribes the meeting recordings it makes.
+It is on by default.
+A satellite, as the Android app is, treats an unset value as off, because the transcription models do not run there ([ADR 0509](adr/0509-a-paired-device-transcribes-the-recordings-a-satellite-makes.md)).
+Off takes effect only while `sync.recordings` is on here, since nothing else carries a recording to a paired device.
+
+```bash
+istaryo config set sync.recordings true
+istaryo config set recordings.transcribe_here false
+```
+
+With it off, stopping a recording queues no transcription on this device.
+The recording stays `stopped` and names the paired device that will transcribe it: the most recently seen active pair that has said it syncs recordings.
+The stop and the recording's details say when that device does not take recordings, so the person can tell.
+`PATCH /api/recordings/<id>` with `{"transcribe_on": "<fingerprint>"}` names another paired device while the recording still waits.
+
+The named device, when it receives a recording that is still untranscribed and names it, queues the same transcription and diarization it would after stopping a recording of its own, in the workspace the stopping device's pair names on this device, or the active one when there is none.
+Any other device that receives the recording leaves it alone.
+A recording that already has a transcript, is transcribing, or was already queued is not queued again.
+The transcript, the speakers' names and the transcript's memories travel back by sync, as recordings and memories already do.
+
 The pipeline redacts transcript text before indexing and stores the canonical
 transcript in the existing source snapshots. That completed snapshot is also
 the transcript cache, scoped to its workspace and the file hash/transcription
