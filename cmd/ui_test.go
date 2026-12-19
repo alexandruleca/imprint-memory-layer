@@ -101,7 +101,7 @@ func TestSupervisorPassesASignalOnAndDoesNotRestart(t *testing.T) {
 }
 
 // registeredServer serves /api/ping and handles /api/restart, registered in
-// a fresh data directory under pid 100.
+// a fresh data directory under this test's own pid, which lives.
 func registeredServer(t *testing.T, restart http.HandlerFunc) string {
 	dataDir := t.TempDir()
 	mux := http.NewServeMux()
@@ -111,8 +111,27 @@ func registeredServer(t *testing.T, restart http.HandlerFunc) string {
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
 	port, _ := strconv.Atoi(u.Port())
-	register(t, dataDir, 100, port)
+	register(t, dataDir, os.Getpid(), port)
 	return dataDir
+}
+
+// exitedPID is the pid of a child that has exited and been reaped, so no
+// process has it.
+func exitedPID(t *testing.T) int {
+	child := exec.Command(os.Args[0], "-test.run=^$")
+	if err := child.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return child.Process.Pid
+}
+
+// closedPort is a port nothing listens on.
+func closedPort(t *testing.T) int {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+	srv.Close()
+	return port
 }
 
 func register(t *testing.T, dataDir string, pid, port int) {
@@ -148,14 +167,43 @@ func TestRestartStartsNothingWhenNoServerRuns(t *testing.T) {
 	if _, err := restartRegisteredUI(dataDir, time.Second); !errors.Is(err, errNoUIServer) {
 		t.Fatalf("no registration: want errNoUIServer, got %v", err)
 	}
-	// A registration whose server no longer answers is stale.
-	srv := httptest.NewServer(http.NotFoundHandler())
-	u, _ := url.Parse(srv.URL)
-	port, _ := strconv.Atoi(u.Port())
-	srv.Close()
-	register(t, dataDir, 100, port)
+	// A registration whose server no longer answers and whose process has gone is stale.
+	register(t, dataDir, exitedPID(t), closedPort(t))
 	if _, err := restartRegisteredUI(dataDir, time.Second); !errors.Is(err, errNoUIServer) {
 		t.Fatalf("stale registration: want errNoUIServer, got %v", err)
+	}
+}
+
+func TestRestartReportsAServerThatRunsButDoesNotAnswer(t *testing.T) {
+	// A busy server accepts the connection and does not answer within the ping's time.
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/restart" {
+			t.Error("a server that does not answer its ping must not be asked to restart")
+		}
+		<-release
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) }) // before srv.Close, which waits for the held request
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+	dataDir := t.TempDir()
+	register(t, dataDir, os.Getpid(), port)
+
+	_, err := restartRegisteredUI(dataDir, time.Second)
+	var stuck uiNotAnsweringError
+	if errors.Is(err, errNoUIServer) || !errors.As(err, &stuck) {
+		t.Fatalf("a living server that does not answer: want uiNotAnsweringError, got %v", err)
+	}
+	for _, want := range []string{"pid " + strconv.Itoa(os.Getpid()), "is running but", "`istaryo ui stop` then `istaryo ui start`"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the error should say %q, got %q", want, err)
+		}
+	}
+	// So is one that no longer listens while its process lives.
+	register(t, dataDir, os.Getpid(), closedPort(t))
+	if _, err := restartRegisteredUI(dataDir, time.Second); !errors.As(err, &stuck) {
+		t.Fatalf("a living server with a closed port: want uiNotAnsweringError, got %v", err)
 	}
 }
 
@@ -166,10 +214,18 @@ func TestRestartReportsAServerThatCannotRestartOrDoesNotReturn(t *testing.T) {
 	if _, err := restartRegisteredUI(refusing, time.Second); err == nil || !strings.Contains(err.Error(), "HTTP 405") {
 		t.Fatalf("want a refusal error, got %v", err)
 	}
+	// The old process still lives when the wait ends: it is still stopping.
 	unsupervised := registeredServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"restarting": true}`))
 	})
+	if _, err := restartRegisteredUI(unsupervised, 500*time.Millisecond); err == nil ||
+		!strings.Contains(err.Error(), "still stopping") || strings.Contains(err.Error(), "did not start again") {
+		t.Fatalf("want a still-stopping error, got %v", err)
+	}
+	// It has gone: it stopped and nothing started it again.
+	st, _ := readUIState(unsupervised)
+	register(t, unsupervised, exitedPID(t), st.Port)
 	if _, err := restartRegisteredUI(unsupervised, 500*time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not start again") {
-		t.Fatalf("want a timeout error, got %v", err)
+		t.Fatalf("want a stopped error, got %v", err)
 	}
 }

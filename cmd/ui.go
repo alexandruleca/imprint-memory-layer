@@ -38,6 +38,16 @@ const uiRestartExitCode = 75
 // errNoUIServer reports that no dashboard server is running.
 var errNoUIServer = errors.New("UI server not running")
 
+// uiNotAnsweringError is a registered dashboard server whose process runs
+// but whose port does not answer: busy or stuck. It cannot be asked to exit
+// for a restart, and stopping it would not start it again (ADR 0050), so the
+// person is told how to recover, as `istaryo ui status` tells them.
+type uiNotAnsweringError struct{ pid, port int }
+
+func (e uiNotAnsweringError) Error() string {
+	return fmt.Sprintf("the UI server (pid %d) is running but port %d does not answer, so it cannot be asked to restart; run `istaryo ui stop` then `istaryo ui start` to recover", e.pid, e.port)
+}
+
 // UI dispatches `imprint ui` subcommands. Every dashboard server registers
 // itself in data/imprint_ui.json while it serves, whichever launcher started
 // it (the desktop app or this command), so stop, status and restart act on
@@ -273,7 +283,8 @@ func uiStop(_ []string) {
 
 // uiRestart asks the running dashboard server to restart. It exits for a
 // restart and whoever started it (the desktop app or `imprint ui`) starts it
-// again with the installed code. Nothing is started when no server runs.
+// again with the installed code. Nothing is started when no server runs; a
+// server that runs but does not answer is an error, which update paths log.
 func uiRestart(_ []string) {
 	dataDir := platform.DataDir(platform.FindProjectDir())
 	st, err := restartRegisteredUI(dataDir, 60*time.Second)
@@ -288,7 +299,8 @@ func uiRestart(_ []string) {
 }
 
 // restartRegisteredUI restarts the registered server and waits up to timeout
-// for its replacement to answer.
+// for its replacement to answer. When none does, it says whether the old
+// process is still stopping or has gone.
 func restartRegisteredUI(dataDir string, timeout time.Duration) (*uiState, error) {
 	old, err := requestUIRestart(dataDir)
 	if err != nil {
@@ -301,14 +313,27 @@ func restartRegisteredUI(dataDir string, timeout time.Duration) (*uiState, error
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	if processAlive(old.PID) {
+		// A busy server finishes its requests first; its owner starts it again once it exits.
+		return nil, fmt.Errorf("the UI server (pid %d) is still stopping after %s and may start again on its own; `istaryo ui status` shows when it does (`istaryo ui log` has details)", old.PID, timeout)
+	}
 	return nil, fmt.Errorf("the UI server (pid %d) stopped and did not start again within %s; reopen Istaryo or run `istaryo ui start` (`istaryo ui log` has details)", old.PID, timeout)
 }
 
 // requestUIRestart asks the registered server to exit for a restart and
-// returns the server it asked.
+// returns the server it asked. No registration, or one whose port does not
+// answer and whose process has gone, is errNoUIServer; a living process that
+// does not answer is a uiNotAnsweringError. The ping comes first because a
+// port answering for a pid that has gone may be another program's.
 func requestUIRestart(dataDir string) (*uiState, error) {
 	old, ok := readUIState(dataDir)
-	if !ok || !uiHealthy(old.Port) {
+	if !ok {
+		return nil, errNoUIServer
+	}
+	if !uiHealthy(old.Port) {
+		if processAlive(old.PID) {
+			return nil, uiNotAnsweringError{pid: old.PID, port: old.Port}
+		}
 		return nil, errNoUIServer
 	}
 	client := &http.Client{Timeout: 5 * time.Second}

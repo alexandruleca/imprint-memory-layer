@@ -33,3 +33,13 @@ func killProcess(pid int) error {
 	}
 	return p.Signal(syscall.SIGKILL)
 }
+
+// processAlive reports whether a process with this pid runs, as
+// internal/queuelock tells; a reused pid makes it a guess.
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false // 0 and negative pids name process groups
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
+}

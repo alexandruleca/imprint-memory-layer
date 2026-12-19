@@ -91,9 +91,15 @@ func freeRuntime() {
 	if server == nil {
 		return
 	}
-	if _, err := requestUIRestart(dataDir); errors.Is(err, errNoUIServer) {
+	_, err := requestUIRestart(dataDir)
+	var stuck uiNotAnsweringError
+	switch {
+	case errors.Is(err, errNoUIServer):
 		return
-	} else if err != nil {
+	case errors.As(err, &stuck):
+		// It answered a moment ago and still holds the runtime's files, so setup cannot replace them.
+		output.Fail(fmt.Sprintf("The dashboard server (pid %d) stopped answering and still holds Istaryo's files — close Istaryo or run `istaryo ui stop`, then run setup again", stuck.pid))
+	case err != nil:
 		output.Fail(err.Error() + " — close Istaryo and run setup again")
 	}
 	output.Info("Restarting the dashboard server; it starts again once setup is done")
