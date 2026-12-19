@@ -113,7 +113,7 @@ Each memory's `origin` names the Istaryo write path that stored it; callers cann
 
 ## A satellite device
 
-The [Android host](adr/0514-android-hosts-the-satellite-dashboard-only-while-unlocked.md) implements pairing, local data and live agent actions.
+The [Android host](adr/0515-android-hosts-the-satellite-dashboard-only-while-unlocked.md) implements pairing, local data and live agent actions.
 Remote search, push and updates below also cover the proposed designs for those features.
 
 - **A lost phone.** A satellite keeps the Board, Notes, Artifacts, core memories, skills and personas in app-private storage.

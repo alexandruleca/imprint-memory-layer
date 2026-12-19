@@ -62,4 +62,4 @@ On a test device, background and reopen the app, cancel an agent answer, verify 
 Check a change from each side with the relay disconnected and reconnected.
 The foreground service stops when the app leaves the screen.
 Android schedules periodic sync with a network constraint and a minimum interval of 15 minutes, so delivery while closed can take longer.
-See [the Android host decision](../docs/adr/0514-android-hosts-the-satellite-dashboard-only-while-unlocked.md) for what the lock protects.
+See [the Android host decision](../docs/adr/0515-android-hosts-the-satellite-dashboard-only-while-unlocked.md) for what the lock protects.

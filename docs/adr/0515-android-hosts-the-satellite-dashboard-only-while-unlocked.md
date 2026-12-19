@@ -1,5 +1,5 @@
 ---
-title: ADR 0514 — Android hosts the satellite dashboard only while unlocked
+title: ADR 0515 — Android hosts the satellite dashboard only while unlocked
 description: An authenticated Android Activity owns the local WebView and its credential, while background sync uses the shared Python core and a Keystore-wrapped pair secret.
 ---
 
