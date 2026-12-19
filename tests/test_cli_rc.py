@@ -12,10 +12,11 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import uvicorn
+from fastapi.testclient import TestClient
 
 from dashboard_client import dashboard_client
 from imprint import agent_activity as activity
-from imprint import cli_rc, remote_control, tasks_tool, workspace_policy
+from imprint import cli_rc, hosted_api, remote_control, tasks_tool, workspace_policy
 from imprint.api import app
 from imprint.hosted import sessions
 
@@ -193,15 +194,61 @@ class CliRcStartTests(unittest.TestCase):
             self.assertEqual(hosted[0]['client'], 'cursor-hosted')
             sessions.stop_all('the test ended')
 
-    def test_start_without_the_dashboard_secret_says_where_to_start_one(self):
-        # A normal install: the terminal does not hold the per-launch secret (ADR 0320).
+    def test_start_on_a_usual_install_leaves_new_session_for_the_person(self):
+        # A usual install: the terminal does not hold the per-launch secret (ADR 0320),
+        # so the dashboard shows New session filled in and the person starts it (ADR 0512).
         os.environ.pop('IMPRINT_DASHBOARD_SECRET')
+        self.addCleanup(setattr, hosted_api, '_request', None)
         with patch.dict(sessions._sessions, clear=True), patch.object(sessions, '_ensure_idle_watcher'), \
                 patch.object(sessions.Session, 'launch') as launch:
-            _, err = self.cli('start', 'cursor', code=1)
-        self.assertIn('New session on Live', err)
+            out, _ = self.cli('start', 'grok', stdin='')
+        self.assertIn('waiting on your dashboard', out)
+        self.assertIn('press Start', out)
         launch.assert_not_called()
-        self.assertEqual(dashboard_client(app).get('/api/agents/hosted').json()['sessions'], [])
+        client = dashboard_client(app)
+        self.assertEqual(client.get('/api/agents/hosted').json()['sessions'], [])
+        request = client.get('/api/agents/hosted/request').json()['request']
+        self.assertEqual((request['client'], request['project'], request['remote_control']), ('grok', 'shop', True))
+        self.assertNotIn('text', request)
+
+    def test_a_start_request_starts_nothing_and_only_the_person_starts(self):
+        self.addCleanup(setattr, hosted_api, '_request', None)
+        plain = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        with patch.dict(sessions._sessions, clear=True), patch.object(sessions, '_ensure_idle_watcher'), \
+                patch.object(sessions.Session, 'launch') as launch:
+            asked = plain.post('/api/agents/hosted/request', json={'client': 'cursor', 'project': 'shop'})
+            self.assertEqual(asked.status_code, 200, asked.text)
+            self.assertTrue(asked.json()['request']['remote_control'])
+            # Without the person's secret the start itself is refused, whatever was asked.
+            refused = plain.post('/api/agents/hosted', json={'project': 'shop', 'text': 'go', 'client': 'cursor',
+                                                             'remote_control': True})
+            self.assertEqual(refused.status_code, 403)
+            launch.assert_not_called()
+        self.assertEqual(plain.get('/api/agents/hosted').json()['sessions'], [])
+        # A request carries no first message, and names a client Istaryo hosts and a known project.
+        for body in ({'client': 'cursor', 'project': 'shop', 'text': 'rm -rf ~'},
+                     {'client': 'claude', 'project': 'shop'}, {'client': 'cursor', 'project': 'nowhere'},
+                     {'client': 'cursor', 'project': 'shop', 'remote_control': 'yes'}):
+            self.assertEqual(plain.post('/api/agents/hosted/request', json=body).status_code, 400, body)
+        waiting = plain.get('/api/agents/hosted/request').json()['request']
+        self.assertEqual(waiting['id'], asked.json()['request']['id'])
+        # Another id leaves it; its own id ends it.
+        plain.delete('/api/agents/hosted/request/other')
+        self.assertIsNotNone(plain.get('/api/agents/hosted/request').json()['request'])
+        plain.delete(f"/api/agents/hosted/request/{waiting['id']}")
+        self.assertIsNone(plain.get('/api/agents/hosted/request').json()['request'])
+
+    def test_a_start_request_waits_ten_minutes(self):
+        self.addCleanup(setattr, hosted_api, '_request', None)
+        plain = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        at = time.time()
+        with patch.object(hosted_api.time, 'time', return_value=at):
+            plain.post('/api/agents/hosted/request', json={'client': 'opencode', 'project': 'shop',
+                                                           'remote_control': False})
+        with patch.object(hosted_api.time, 'time', return_value=at + hosted_api.REQUEST_SECONDS - 1):
+            self.assertFalse(plain.get('/api/agents/hosted/request').json()['request']['remote_control'])
+        with patch.object(hosted_api.time, 'time', return_value=at + hosted_api.REQUEST_SECONDS):
+            self.assertIsNone(plain.get('/api/agents/hosted/request').json()['request'])
 
     def test_start_refuses_claude_and_codex(self):
         for client in ('claude', 'codex'):

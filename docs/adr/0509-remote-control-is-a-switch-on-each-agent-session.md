@@ -44,7 +44,7 @@ The person decided on 2026-12-19:
   An exact id wins, and an ambiguous choice returns the list of sessions without changing any switch.
   The dashboard sends the id with the folder and authenticates a change as the person ([ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)).
   `istaryo rc` acts as the person, as `istaryo tasks` does: it writes this device's own store, which a process able to write the data folder could change anyway, so it gives an agent no reach its shell lacks, and it is refused in a Dispatched run.
-  `istaryo rc start` asks the dashboard, whose route takes the per-launch secret, so a terminal without that secret is told to use **New session**.
+  `istaryo rc start` fills in **New session** on the dashboard, and the person's Start there starts the session ([ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
 
 **The agent sets it for its own session only.**
 - A new core MCP tool, `remote_control`, takes the actions `on`, `off` and `status`.
@@ -99,5 +99,5 @@ The person weighed these on 2026-12-19 (A-h26zc, "Decizii"):
 The Python part of Remote control 03 (Task T-cz49p) implements the switch, tool, skill and local API.
 `tests/test_remote_control.py` covers client isolation, defaults, lifetime, sync exclusion, skill installation and authenticated selection, and `tests/test_mcp_contract.py`, `tests/test_mcp_core_guidance.py` and `tests/test_recall.py` check the profiles.
 `imprint/ui/tests/live-remote-control.spec.ts` checks the Live card and conversation panel against mocked API responses at 1280 and 390 pixels, including attribution, authenticated changes, errors and paired devices.
-`cmd/rc_test.go` checks the arguments `istaryo rc` takes, and `tests/test_cli_rc.py` lists sessions with who and when, sets the only session, refuses an ambiguous or unknown choice without changing a switch, selects by unique prefix, starts a hosted Cursor session with its switch on through a loopback dashboard that holds the secret, says to use New session when the terminal has no secret, and refuses Claude Code and Codex until Remote control 08.
+`cmd/rc_test.go` checks the arguments `istaryo rc` takes, and `tests/test_cli_rc.py` lists sessions with who and when, sets the only session, refuses an ambiguous or unknown choice without changing a switch, selects by unique prefix, starts a hosted Cursor session with its switch on through a loopback dashboard where the terminal holds the secret, leaves a start request for the dashboard's **New session** when it has none, and refuses Claude Code and Codex until Remote control 08.
 Controller access still needs validation.

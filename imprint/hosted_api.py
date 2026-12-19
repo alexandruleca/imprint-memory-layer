@@ -8,6 +8,9 @@ window watches or not.
 from __future__ import annotations
 
 import asyncio
+import secrets
+import threading
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -121,6 +124,72 @@ async def hosted_start(request: Request):
     except OSError as error:
         return JSONResponse({"error": f"It could not start: {error}"}, status_code=409)
     return {"session": session}
+
+
+# A start request from `istaryo rc start` (ADR 0512). It starts nothing and
+# carries no message: the person's dashboard shows New session filled in,
+# and only the person's Start, a person action (ADR 0320), starts a session.
+# One request waits at a time, in this server's memory, for ten minutes.
+REQUEST_SECONDS = 600
+REQUEST_FIELDS = ("client", "project", "remote_control")
+_request_lock = threading.Lock()
+_request: dict | None = None
+
+
+def waiting_request() -> dict | None:
+    """The start request still waiting for the person, or None."""
+    with _request_lock:
+        if _request and time.time() - _request["at"] < REQUEST_SECONDS:
+            return dict(_request)
+    return None
+
+
+@router.get("/request")
+def hosted_request():
+    """The start request waiting for the person's dashboard, or ``null``."""
+    return {"request": waiting_request()}
+
+
+@router.post("/request")
+async def hosted_request_new(request: Request):
+    """Ask the person's dashboard to show New session with ``client``,
+    ``project`` and ``remote_control`` (true by default) filled in. It starts
+    nothing; a newer request replaces the one waiting. 400 for any other field,
+    the first message included, which the person writes."""
+    global _request
+    try:
+        body = await _body(request)
+        others = sorted(set(body) - set(REQUEST_FIELDS))
+        if others:
+            raise ValueError(f"A start request takes only client, project and remote_control, not {', '.join(others)}: "
+                             "the person writes the first message")
+        client, project = body.get("client"), body.get("project")
+        remote = body.get("remote_control", True)
+        if not isinstance(client, str) or not isinstance(project, str) or not project.strip():
+            raise ValueError("client and project are required")
+        if not isinstance(remote, bool):
+            raise ValueError("remote_control must be a boolean")
+        clients.get(client)
+        place = await asyncio.to_thread(clients.place, project, config.get_active_workspace())
+    except LookupError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    except ValueError as error:
+        return _refused(error)
+    entry = {"id": secrets.token_hex(8), "client": client, "project": project, "cwd": place["cwd"],
+             "remote_control": remote, "at": time.time()}
+    with _request_lock:
+        _request = entry
+    return {"request": dict(entry)}
+
+
+@router.delete("/request/{request_id}")
+def hosted_request_done(request_id: str):
+    """The person started the session or closed the form: the request no longer waits."""
+    global _request
+    with _request_lock:
+        if _request and _request["id"] == request_id:
+            _request = None
+    return {"request": None}
 
 
 @router.get("/{session_id}/conversation")

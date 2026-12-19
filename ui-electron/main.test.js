@@ -20,7 +20,7 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
   runtimeArgs = RUNTIME_ARGS, cli = () => [new Error('spawn ENOENT'), ''], platform = 'darwin',
   mediaStatus = 'granted', consent = async () => true, activity = null, servicePending = false, messageBox = async () => ({ response: 1 }),
   wakeFile = null, onBattery = false, themeFile = null, floatingOrb = true, waiting = () => ({ count: 0, agents: [] }), notifyWaiting = false,
-  stubborn = false, claim = () => ({ job: null, next_poll: 20 }), leave = () => false } = {}) {
+  stubborn = false, claim = () => ({ job: null, next_poll: 20 }), leave = () => false, startRequest = () => ({ request: null }) } = {}) {
   // The orb tests run with the floating orb turned on; Imprint's default is off (ADR 0174), tested on its own.
   // `alreadyUp`: a server this window did not start answers, registered in imprint_ui.json as pid 4242;
   // `stubborn` keeps it answering after it is killed.
@@ -134,7 +134,8 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
     get(url, _options, callback) {
       // The agents waiting for you and the notification setting (ADR 0232), answered as JSON.
       const json = String(url).endsWith('/api/agents/waiting') ? waiting()
-        : String(url).endsWith('/api/config/desktop.notify_waiting') ? { key: 'desktop.notify_waiting', value: notifyWaiting } : null;
+        : String(url).endsWith('/api/config/desktop.notify_waiting') ? { key: 'desktop.notify_waiting', value: notifyWaiting }
+        : String(url).endsWith('/api/agents/hosted/request') ? startRequest() : null;
       if (json) {
         calls.push(['get', String(url).replace(/^.*\/api\//, '/api/')]);
         const req = new EventEmitter();
@@ -1575,6 +1576,32 @@ test('the orb, its Agents action and the tray count the agents waiting for you; 
   agents = [];
   await poll();
   assert.equal(h.calls.tooltip, 'Istaryo');
+});
+
+test('a start request from istaryo rc start brings the dashboard forward once and starts nothing (ADR 0512)', async () => {
+  let request = null;
+  let cutOff = false;
+  const h = harness({ alreadyUp: true, startRequest: () => (cutOff ? { request, cutOff } : { request }) }); await settle();
+  const dashboard = h.windows[1];
+  const poll = async () => { h.tick(); await settle(); };
+  dashboard.hide(); dashboard.focused = false;
+  await poll();
+  assert.equal(dashboard.visible, false, 'nothing waits');
+  request = { id: '0123456789abcdef', client: 'grok', project: 'shop', cwd: '/home/alex/code/shop', remote_control: true, at: 1 };
+  await poll();
+  assert.equal(dashboard.visible, true, 'a new request shows the dashboard, whose form asks the person');
+  dashboard.hide();
+  await poll();
+  assert.equal(dashboard.visible, false, 'the same request is shown once');
+  cutOff = true;  // the server dies midway through one answer
+  await poll();
+  cutOff = false;
+  await poll();
+  assert.equal(dashboard.visible, false, 'a failed read does not make the same request new again');
+  request = { ...request, id: '../not-an-id' };
+  await poll();
+  assert.equal(dashboard.visible, false, 'a malformed request is ignored');
+  assert.ok(!h.calls.some(call => call[0] === 'post' && String(call[1]).includes('/api/agents/hosted')), 'the app starts nothing');
 });
 
 test('the Needs-you rows beyond the waiting agents count too, and the count opens the list on the Board (ADR 0241)', async () => {

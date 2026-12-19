@@ -102,4 +102,4 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   It shows with the active projects.
 - In the simple dashboard, Live has token figures behind **Details**.
   It has **Sessions you start here** and **New session** too, with the same form and panel ([ADR 0297](../adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)).
-  `istaryo rc start <client> [folder]` starts a hosted session with remote control on, as **New session** does, where the terminal holds the dashboard's secret ([hosted sessions](hosted-cursor.md)).
+  `istaryo rc start <client> [folder]` opens **New session** on the dashboard with the client, the folder's project and remote control filled in, and the person's Start there starts it; where the terminal holds the dashboard's secret, as in a container, the command starts it itself ([hosted sessions](hosted-cursor.md)).

@@ -53,9 +53,13 @@ const absent = (client: Client): Client => ({ ...client, available: false, missi
 
 async function mockHosted(page: Page, {
   running = 0, max = 4, existing = null as Record<string, unknown> | null, holdMessages, clients = [CURSOR], offers = {}, holdStart, refusal,
+  startRequest = null as Record<string, unknown> | null, requestEnds,
 }: { running?: number; max?: number; existing?: Record<string, unknown> | null; holdMessages?: Promise<void>; clients?: Client[];
-  offers?: Record<string, unknown>; holdStart?: Promise<void>; refusal?: string } = {}) {
+  offers?: Record<string, unknown>; holdStart?: Promise<void>; refusal?: string; startRequest?: Record<string, unknown> | null;
+  /** Once it settles, the start request has ended on the server: its ten minutes, or another process deleted it. */
+  requestEnds?: Promise<void> } = {}) {
   const asked: { method: string; path: string; body: unknown }[] = [];
+  void requestEnds?.then(() => { startRequest = null; });
   let started = false;
   let startedAs = CURSOR;
   let answered = false;
@@ -86,6 +90,12 @@ async function mockHosted(page: Page, {
     const body = request.postData() ? JSON.parse(request.postData()!) : null;
     asked.push({ method: request.method(), path: url.pathname + url.search, body });
     const path = url.pathname;
+    // What `istaryo rc start` asked for (ADR 0512), until the form ends it.
+    if (path === '/api/agents/hosted/request') return route.fulfill({ json: { request: startRequest } });
+    if (path.startsWith('/api/agents/hosted/request/') && request.method() === 'DELETE') {
+      startRequest = null;
+      return route.fulfill({ json: { request: null } });
+    }
     if (path === '/api/agents/hosted' && request.method() === 'POST') {
       await holdStart;
       if (refusal) return route.fulfill({ status: 409, json: { error: refusal } });
@@ -565,4 +575,111 @@ test("Grok's always ends with the session, and its button says so in Grok's word
   await expect(row.getByText(/unavailable/)).toHaveCount(0);
   await row.getByRole('button', { name: always }).click();
   await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/p1/answer')?.body).toEqual({ decision: 'allow_always' });
+});
+
+// ── `istaryo rc start` on a usual install (ADR 0512) ──
+
+const RC_REQUEST = { id: '0123456789abcdef', client: 'grok', project: 'shop', cwd: '/home/alex/code/shop', remote_control: true, at: now };
+
+for (const width of [1280, 360]) {
+  test(`at ${width}px: istaryo rc start fills in New session on any page, and only Start starts it`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode: 'advanced', tutorials: false });
+    const asked = await mockHosted(page, { clients: [CURSOR, GROK], startRequest: { ...RC_REQUEST },
+      offers: { grok: { models: [{ id: 'grok-5', name: 'grok-5', current: true }], choice: false, reason: null } } });
+    await page.goto('/');
+    const form = page.getByRole('dialog', { name: 'New session' });
+    await expect(form.getByTestId('hosted-asked')).toContainText('istaryo rc start');
+    await expect(form.getByRole('combobox', { name: 'Project' })).toContainText('shop');
+    await expect(form.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Grok' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(form.getByRole('switch', { name: 'Remote control' })).toBeChecked();
+    await expect(form.getByLabel('First message')).toHaveValue('');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await form.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+    expect(asked.some(a => a.method === 'POST')).toBe(false);
+    await form.getByLabel('First message').fill('Fix the tax rounding');
+    await form.getByRole('button', { name: 'Start' }).click();
+    await expect.poll(() => asked.find(a => a.method === 'POST')?.body)
+      .toEqual({ project: 'shop', client: 'grok', text: 'Fix the tax rounding', model: null, mode: 'agent', remote_control: true });
+    await expect.poll(() => asked.some(a => a.method === 'DELETE' && a.path === `/api/agents/hosted/request/${RC_REQUEST.id}`)).toBe(true);
+    await expect(page).toHaveURL(/\/agents\/?#live$/);
+    await expect(form).toHaveCount(0);
+  });
+}
+
+test('closing a filled-in New session ends its request and starts nothing', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockHosted(page, { startRequest: { ...RC_REQUEST, client: 'cursor', remote_control: false } });
+  await page.goto('/');
+  const form = page.getByRole('dialog', { name: 'New session' });
+  await expect(form.getByRole('switch', { name: 'Remote control' })).not.toBeChecked();
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(() => asked.some(a => a.method === 'DELETE' && a.path === `/api/agents/hosted/request/${RC_REQUEST.id}`)).toBe(true);
+  await expect(form).toHaveCount(0);
+  expect(asked.some(a => a.method === 'POST')).toBe(false);
+});
+
+test('a filled-in New session stays when its request ends before the person starts', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  let end!: () => void;
+  const asked = await mockHosted(page, { clients: [CURSOR, GROK], startRequest: { ...RC_REQUEST },
+    requestEnds: new Promise<void>(resolve => { end = resolve; }) });
+  await page.goto('/');
+  const form = page.getByRole('dialog', { name: 'New session' });
+  await form.getByLabel('First message').fill('Fix the tax rounding');
+  end();
+  const polls = asked.filter(a => a.path === '/api/agents/hosted/request').length;
+  await expect.poll(() => asked.filter(a => a.path === '/api/agents/hosted/request').length, { timeout: 8_000 }).toBeGreaterThan(polls + 1);
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel('First message')).toHaveValue('Fix the tax rounding');
+  await form.getByRole('button', { name: 'Start' }).click();
+  await expect.poll(() => asked.find(a => a.method === 'POST')?.body)
+    .toEqual({ project: 'shop', client: 'grok', text: 'Fix the tax rounding', model: null, mode: 'agent', remote_control: true });
+});
+
+test('a filled-in New session never swaps the client it asked for for another', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockHosted(page, { clients: [CURSOR, absent(GROK)], startRequest: { ...RC_REQUEST } });
+  await page.goto('/');
+  const form = page.getByRole('dialog', { name: 'New session' });
+  await expect(form.getByTestId('hosted-asked-client')).toContainText('Grok, which the terminal asked for, cannot start here');
+  await expect(form.getByTestId('hosted-asked-client')).toContainText('Grok was not found in Ubuntu-26.04');
+  const agent = form.getByRole('group', { name: 'Agent' });
+  await expect(agent.getByRole('button', { name: 'Cursor' })).toHaveAttribute('aria-pressed', 'false');
+  await form.getByLabel('First message').fill('Fix the tax rounding');
+  await expect(form.getByRole('button', { name: 'Start' })).toBeDisabled();
+  // No model or mode of another client is offered while the asked one cannot start.
+  await expect(form.getByLabel('Model')).toHaveCount(0);
+  await expect(form.getByText("Cursor's default")).toHaveCount(0);
+  // The person may still choose the other one themselves.
+  await agent.getByRole('button', { name: 'Cursor' }).click();
+  await expect(form.getByTestId('hosted-asked-client')).toHaveCount(0);
+  await expect(form.getByLabel('Model')).toBeVisible();
+  await form.getByRole('button', { name: 'Start' }).click();
+  await expect.poll(() => asked.find(a => a.method === 'POST')?.body)
+    .toEqual({ project: 'shop', client: 'cursor', text: 'Fix the tax rounding', model: null, mode: 'agent', remote_control: true });
+});
+
+test('a page that cannot act for the person never asks for a start request', async ({ page }) => {
+  await base(page);  // no launch secret: read-only (ADR 0330)
+  const asked = await mockHosted(page, { startRequest: { ...RC_REQUEST } });
+  await page.goto('/');
+  await page.waitForTimeout(3_500);
+  await expect(page.getByRole('dialog', { name: 'New session' })).toHaveCount(0);
+  expect(asked.some(a => a.path.startsWith('/api/agents/hosted/request'))).toBe(false);
+});
+
+test("New session's Remote control starts the session with its switch on", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockHosted(page);
+  await page.goto('/agents/#live');
+  await page.getByRole('region', { name: 'Hosted sessions' }).getByRole('button', { name: 'New session' }).click();
+  const form = page.getByRole('dialog', { name: 'New session' });
+  const remote = form.getByRole('switch', { name: 'Remote control' });
+  await expect(remote).not.toBeChecked();
+  await remote.click();
+  await form.getByLabel('First message').fill('Fix the tax rounding');
+  await form.getByRole('button', { name: 'Start' }).click();
+  await expect.poll(() => asked.find(a => a.method === 'POST')?.body)
+    .toEqual({ project: 'shop', client: 'cursor', text: 'Fix the tax rounding', model: null, mode: 'agent', remote_control: true });
 });

@@ -7,8 +7,11 @@ Usage:
 
 A bare ``rc`` lists the sessions running in the current folder.
 ``on`` and ``off`` change one: the only session there, or the one named by
-id or unique prefix. ``start`` starts a hosted session of ``cursor``,
-``grok`` or ``opencode`` with its switch on, as New session on Live does.
+id or unique prefix. ``start`` asks the person's dashboard to show New session
+with ``cursor``, ``grok`` or ``opencode``, the folder's project and remote
+control filled in; the person writes the first message and presses Start
+(ADR 0512). Where the terminal holds the dashboard's secret, as a container
+pins it, it starts the session itself, with the first message from stdin.
 The person runs these; a Dispatched session does not.
 """
 from __future__ import annotations
@@ -27,7 +30,7 @@ HOSTED = ('cursor', 'grok', 'opencode')
 LATER = ('claude', 'claude-code', 'codex')
 START_TIMEOUT = 120
 # The dashboard starts a hosted session only for the person's own dashboard
-# (ADR 0320), and a terminal does not hold its per-launch secret.
+# (ADR 0320): a secret this terminal was given and the dashboard refused.
 NOT_THE_DASHBOARD = ('Only your dashboard starts a hosted session: start it with New session on Live, '
                      'then turn on remote control in its panel')
 
@@ -192,6 +195,13 @@ def _start(client: str, folder: str) -> int:
     if name not in HOSTED:
         raise ValueError(f'Istaryo hosts {", ".join(HOSTED)}: {client} is not one of them')
     project = _project_for(folder)
+    if not _dashboard_secret():
+        # A usual install: the terminal has no secret, so the person starts it (ADR 0512).
+        _request('POST', '/api/agents/hosted/request', {'client': name, 'project': project, 'remote_control': True})
+        print(f'New session is waiting on your dashboard: {name} in {folder}, with remote control on. '
+              'Write the first message there and press Start.', flush=True)
+        print('If no dashboard window is open, run `istaryo ui open`. The request waits ten minutes.', flush=True)
+        return 0
     text = _first_message()
     try:
         started = _request('POST', '/api/agents/hosted',
