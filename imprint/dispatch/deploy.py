@@ -29,7 +29,8 @@ head being merged. The remote's default branch requires explicit listing
 in ``dispatch.deploy_branches``. A device migrated from Shepherd alone
 lands only approved pull requests into non-default branches. A pass
 resolves each project's remote once for PR lookup, and a merged, closed
-or missing PR is not asked again until the Task changes (ADR 0280).
+or missing PR is not asked again until the Task changes (ADR 0280); until
+then a pass checks nothing else about that Task either.
 
 Where Land cannot push directly, a Task a Dispatched review passed gets
 one pull request (ADR 0290). Without ``gh`` or on a non-GitHub host it waits
@@ -151,6 +152,8 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
                 end['role'] == landing_session.ROLE and end['outcome'] == 'failed'
                 for end in guards.run_ends(state['id'], workspace).values()):
             continue  # Land handed this Task back after a failed landing session.
+        if via == 'pr' and _settled_without_pr(state, workspace, history):
+            continue  # nothing to land until the Task changes: no Blocker, hold or git check (ADR 0280)
         blockers = unlanded(state, workspace, probe=probe)
         if blockers:
             held_back.append({**state, 'via': via, 'waits_for': blockers, 'waits': waits_text(blockers)})
@@ -484,6 +487,18 @@ def _remote_url(project: str, workspace: str, remotes: dict[str, str | None]) ->
     code, url, _ = git.result(folder['path'], 'remote', 'get-url', remote)
     remotes[project] = url.strip() if code == 0 else None
     return remotes[project]
+
+def _settled_without_pr(state: dict, workspace: str, history: list[dict]) -> bool:
+    """Whether ``_pull_request`` settled the Task's lookup, at its current change
+    stamp and branch, on no pull request or a merged or closed one. Until the
+    Task changes it has no pull request to land, so a pass leaves it out before
+    its Blocker, hold and git checks: hundreds of Done Tasks landed by hand or
+    on a host without pull requests would otherwise cost each pass minutes."""
+    held = _settled_prs.get(state['id'])
+    if held is None or held[0] != _task_stamp(history):
+        return False
+    return held[1] == (_branch_of(history) or tasks.handoff(state['id'], workspace=workspace).get('branch'))
+
 
 def _pull_request(state: dict, workspace: str, history: list[dict] | None = None,
                   remotes: dict[str, str | None] | None = None) -> dict | None:

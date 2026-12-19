@@ -109,6 +109,23 @@ class MergeTests(DeployCase):
         self.assertEqual(tasks.get(self.task)['status'], 'done')
         self.assertEqual(_out('--git-dir', str(self.bare), 'merge-base', '--is-ancestor', work['commit'], 'dev'), '')
 
+    def test_a_settled_answer_of_no_pull_request_skips_the_landing_checks_until_the_task_changes(self):
+        self.worked()  # in Review, never deployed: a pull-request candidate on every pass
+        unapproved = {**PR, 'reviewDecision': 'REVIEW_REQUIRED'}
+        with patch.object(deploy, 'unlanded', wraps=deploy.unlanded) as checked:
+            with patch.object(prs, 'pull_request', return_value=unapproved) as asked:
+                for _ in range(2):  # an open pull request is never settled: checked and asked every pass
+                    self.assertEqual(deploy.candidates('default', pull_requests=True), [])
+                self.assertEqual((checked.call_count, asked.call_count), (2, 2))
+            for settled in (None, {**PR, 'state': 'MERGED'}, {**PR, 'state': 'CLOSED'}):
+                with self.subTest(answer=settled), patch.object(prs, 'pull_request', return_value=settled) as asked:
+                    tasks.comment(self.task, 'Look again', actor=tasks.USER)  # the Task changed: ask once more
+                    checked.reset_mock()
+                    self.assertEqual(deploy.candidates('default', pull_requests=True), [])
+                    self.assertEqual((checked.call_count, asked.call_count), (1, 1))
+                    self.assertEqual(deploy.candidates('default', pull_requests=True), [])
+                    self.assertEqual((checked.call_count, asked.call_count), (1, 1))  # nothing checked again
+
     def assert_block_holds_approved_pr(self, work, via):
         approved = {**PR, 'headRefName': work['branch'], 'headRefOid': work['commit']}
         with patch.object(prs, 'pull_request', return_value=approved) as asked:
