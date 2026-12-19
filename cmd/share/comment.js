@@ -155,12 +155,31 @@
 
   // post sends a sealed Comment; {} when the device took it, else {error}
   // with what to tell the visitor.
-  async function post(sealed) {
-    const response = await fetch('/.imprint/comment', {
+  async function post(sealed, endpoint) {
+    const response = await fetch(endpoint || '/.imprint/comment', {
       method: 'POST', body: sealed, cache: 'no-store', credentials: 'omit',
-      headers: {'Content-Type': 'text/plain;charset=UTF-8'},
+      redirect: 'error', headers: {'Content-Type': endpoint ? 'application/octet-stream' : 'text/plain;charset=UTF-8'},
     });
-    if (response.ok) return {};
+    if (endpoint && (response.status === 200 || response.status === 422)) {
+      if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json') throw Error('reply');
+      const reader = response.body.getReader();
+      let text = '';
+      const decoder = new TextDecoder('utf-8', {fatal: true});
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (text.length + value.length > 4096) {
+          await reader.cancel();
+          throw Error('reply');
+        }
+        text += decoder.decode(value, {stream: true});
+      }
+      const ack = JSON.parse(text + decoder.decode());
+      if (response.status === 200 && ack?.status === 'accepted') return {};
+      if (response.status === 422 && ack?.status === 'refused') return {error: "The person's device did not take this Comment."};
+      throw Error('reply');
+    }
+    if (!endpoint && response.ok) return {};
     if (response.status === 422) {
       let reason = '';
       try {
@@ -182,7 +201,7 @@
 
   // ── The tool ──
 
-  function start({frame, origin, link, key, header}) {
+  function start({frame, origin, link, key, header, endpoint}) {
     // A bundle that names no Version comes from a device without Comments.
     if (!frame || !header || typeof header.version !== 'string' || !header.version) return;
     const version = header.version;
@@ -369,7 +388,7 @@
       try {
         const sealed = await seal(key, link, {text, name: kept.name, visitor: visitorId(), version, pin: pin || null});
         outcome = sealed.length > SEALED_TEXT ? {error: 'This Comment is too long to send. Shorten it and try again.'}
-          : await post(sealed);
+          : await post(sealed, endpoint);
       } catch {
         outcome = {error: 'Your Comment could not be delivered: the connection failed. ' +
           'It is kept here; try again in a moment.'};

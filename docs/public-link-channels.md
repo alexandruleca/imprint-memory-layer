@@ -9,6 +9,14 @@ A **visitor Comment** carries a visitor's Comment back to the person's device ([
 This page is their contract: what each side sends, in which shape, and how it is sealed.
 The relay forwards both without being able to read them.
 
+## External transport
+
+The [independent viewer](public-link-viewer.md) uses the paired relay at `/api/public-links/v2/<id>/present` over WSS and `/api/public-links/v2/<id>/comment` over HTTPS.
+The Comment body is unchanged and travels as `application/octet-stream`.
+The replica and every executable asset come from the pinned viewer release on the paired page origin.
+Below, same-origin paths and host examples describe the embedded transport.
+Both transports carry the same sealed messages.
+
 ## Who talks to whom
 
 | From | To | Over | Carries |

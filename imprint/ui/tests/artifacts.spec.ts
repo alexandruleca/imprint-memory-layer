@@ -406,11 +406,14 @@ test('a Version is shared for the chosen time behind a warning, and its link cop
   await dialog.getByRole('button', { name: '3 days' }).click();
   await expect(dialog.getByRole('button', { name: '3 days' })).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByRole('button', { name: '24 hours' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(dialog.getByRole('checkbox', { name: 'Publish a link preview' })).toBeChecked();
+  await expect(dialog.getByLabel('Public title')).toHaveValue('Pricing page');
+  await dialog.getByLabel('Public description').fill('Compare plans');
   expect(state.shares).toEqual([]);
   await dialog.getByRole('button', { name: 'Create the link' }).click();
 
   // Asked for with the dashboard's secret, as every change of the person's.
-  await expect.poll(() => state.shares).toEqual([{ version: 'v2', body: { hours: 72 }, secret: 'test-dashboard-secret' }]);
+  await expect.poll(() => state.shares).toEqual([{ version: 'v2', body: { hours: 72, preview: { title: 'Pricing page', description: 'Compare plans' } }, secret: 'test-dashboard-secret' }]);
   const url = urlOf(linkId(11));
   await expect(dialog.getByRole('heading')).toHaveText('v2 is shared');
   await expect(dialog.getByLabel('Public link')).toHaveValue(url);
@@ -431,6 +434,17 @@ test('a Version is shared for the chosen time behind a warning, and its link cop
   await links.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(history.getByLabel('Version 2')).toContainText('Shared');
+});
+
+test('switching off a preview keeps both fields out of the Public link request', async ({ page }) => {
+  const state = await mockArtifacts(page);
+  await page.goto('/artifacts/?id=A-plans');
+  await (await versionsPanel(page)).getByLabel('Version 1').getByRole('button', { name: 'Share' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'Publish a link preview' }).click();
+  await expect(dialog.getByLabel('Public title')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Create the link' }).click();
+  await expect.poll(() => state.shares[0]?.body).toEqual({ hours: 24 });
 });
 
 test('the Links list shows each link\'s Version, expiry and views, ended ones greyed and without Copy', async ({ page, context }) => {

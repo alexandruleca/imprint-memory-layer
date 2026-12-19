@@ -259,13 +259,29 @@ server {
 A relay can also serve [Public links](artifacts.md#public-links), which show one Artifact Version to people without Istaryo ([ADR 0412](adr/0412-public-links-pass-through-a-relay-that-keeps-nothing.md)).
 It forwards each visitor's encrypted request to the sharing person's device and keeps nothing.
 
+For [external viewing](public-link-viewer.md) use the ordinary relay container behind your HTTPS proxy.
+Keep the public Host and forward WebSocket upgrades.
+Replace the image tag with a build supporting API v2.
+
+```bash
+docker run --rm -p 127.0.0.1:8430:8430 imprint-relay relay --port 8430 \
+  --public-links sync.example.com --public-links-open \
+  --public-links-api-origin https://sync.example.com
+```
+
+Open admission lets anyone share through your relay.
+Use the token file below to restrict it.
+The next wildcard instructions apply only to embedded delivery, enabled alongside the API by `--public-links-embedded-viewer`.
+
 1. **Use a domain of its own** for links, such as `examplelinks.net`: a separate registrable domain, never a subdomain of a site with other uses.
    Every link's page runs on its own name under it, and browsers let pages under one registrable domain set cookies for each other, so a shared page could plant cookies other links (or your other sites) read.
    Ask for the domain to be added to the [Public Suffix List](https://publicsuffix.org/submit/) (private section); once browsers ship it, each link's cookies stay its own.
    The list asks for at least two years of registration left and a `_psl` TXT record on the domain that holds the URL of your pull request.
 2. **Point a wildcard at the relay**: `*.examplelinks.net` to the relay's address.
    Each link uses two names, `<id>.examplelinks.net` (the viewer) and `<id>-p.examplelinks.net` (the page), both one label deep.
-   Every other name, the domain itself included, is the relay's own: a relay that syncs at `sync.examplelinks.net` serves its page, `/health` and the sync rooms there, though a sync host on another domain keeps a blocklist entry for one shared page from reaching sync ([ADR 0432](adr/0432-the-relay-and-public-links-move-to-quentistaryo-com.md)).
+   Reserve all v2 viewer names for the independent gateway.
+   The relay rejects those names even in embedded mode.
+   A relay that syncs at `sync.examplelinks.net` serves its page, `/health` and the sync rooms there, though a sync host on another domain keeps a blocklist entry for one shared page from reaching sync ([ADR 0432](adr/0432-the-relay-and-public-links-move-to-quentistaryo-com.md)).
 3. **Get a wildcard certificate** for `*.examplelinks.net`, which needs a DNS challenge.
 4. **Decide who may share** through it, since you answer for every page on the domain ([ADR 0413](adr/0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md)).
    Give each person a token of their own, so you can withdraw one without re-issuing the others, and hand it out as `<relay host>/<token>`, such as `sync.yourdomain.com/q5Yv3Jx2…`, with the host your devices pair with (and its port, if it has one): devices send a token only to the relay it names, so another relay their workspaces sync through never sees it:
@@ -293,7 +309,9 @@ It forwards each visitor's encrypted request to the sharing person's device and 
 7. **Pass WebSockets on the share host too**: visitors follow a Presentation of a link over a WebSocket at `/.imprint/present` on its name ([ADR 0418](adr/0418-presentations-let-a-public-links-visitors-follow-the-person-live.md)).
    `--presentation-visitors N` sets how many may follow one Presentation, 50 by default; see [Sync](sync.md) for its other limits.
 
-**Taking a link down.** When someone reports a link, take its id, the first label of its address (`<id>` in `https://<id>.examplelinks.net/#…`, or `<id>-p` from the page's own address), and add it to a block list the relay reads with `--public-links-block` ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)):
+**Taking a link down.** Add the reported id to the relay's `--public-links-block` list ([ADR 0414](adr/0414-a-relays-operator-can-take-a-public-link-down.md)).
+For an external link take the 24 characters after `v-` in `v-<id>-<tag>` or `v-<id>-<tag>-p`.
+For an embedded link take the first label, dropping the page suffix `-p` if present.
 
 ```text
 # Public links taken down

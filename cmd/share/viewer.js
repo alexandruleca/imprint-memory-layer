@@ -6,6 +6,10 @@
 // in a sandboxed frame. That origin is not this one, so the page cannot reach
 // this page, its banner or its key.
 (() => {
+  // The standalone build supplies ExternalViewer from address.mjs.
+  const external = typeof ExternalViewer !== 'undefined';
+  const pagePath = external ? ExternalViewer.path + 'bootstrap.html' : '/';
+  const replicaPath = external ? ExternalViewer.path + 'replica' : '/.imprint/replica';
   const MAGIC = 'imprint-share-1\n';
   const START = 24; // the magic and the 8-byte nonce prefix
   const CHUNK = 65536;
@@ -269,7 +273,7 @@
     };
     window.addEventListener('message', listen);
     setTimeout(done, 15000);
-    frame.src = origin + '/';
+    frame.src = origin + pagePath;
     document.body.append(frame);
   }
 
@@ -313,7 +317,7 @@
         show(message.reason === 'service-worker' ? 'browser' : 'frame');
       }
     });
-    frame.src = origin + '/';
+    frame.src = origin + pagePath;
     stage.replaceChildren(frame);
     return frame;
   }
@@ -480,7 +484,7 @@
   // copy is what the visitor's own copy holds (present.js copyPage): its
   // entry, its Version's id, its HTML pages and every path; null for a Demo,
   // whose pages carry no pin tool.
-  function present(origin, linkId, linkKey, page, kind, copy) {
+  function present(origin, linkId, linkKey, page, kind, copy, endpoint) {
     const canvas = copy?.canvas;
     let canvasView = null;
     const deck = kind === 'deck' ? slideControls(origin, page) : null;
@@ -1374,7 +1378,7 @@
       reloaded = false;
       losses = 0;
       layout = null;
-      replica.src = origin + '/.imprint/replica';
+      replica.src = origin + replicaPath;
       stage.append(replica);
       // A visitor whose page origin still runs an older service worker gets
       // the replica once the new one has taken over: load it once more.
@@ -1382,7 +1386,7 @@
       readyTimer = setTimeout(() => {
         if (replica && !ready && !reloaded) {
           reloaded = true;
-          replica.src = origin + '/.imprint/replica';
+          replica.src = origin + replicaPath;
         }
       }, 8000);
     }
@@ -1620,7 +1624,7 @@
       outbox.clear();
       card.hidden = true;
       track();
-      const said = (ENDED[reason] || ENDED.stopped)(someone());
+      const said = (Object.hasOwn(ENDED, reason) ? ENDED[reason] : ENDED.stopped)(someone());
       noticeText.textContent = `${said} You're on your own copy of the page.`;
       notice.hidden = false;
       render();
@@ -1663,7 +1667,7 @@
       const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
       let ws;
       try {
-        ws = new WebSocket(`${scheme}//${location.host}/.imprint/present`);
+        ws = new WebSocket(endpoint || `${scheme}//${location.host}/.imprint/present`);
       } catch {
         later(false);
         return;
@@ -1672,7 +1676,11 @@
       forgetMe();
       opener.reset();
       ws.addEventListener('message', (event) => {
-        if (socket !== ws || typeof event.data !== 'string') return;
+        if (socket !== ws) return;
+        if (typeof event.data !== 'string' || event.data.length > (1 << 20) + 1024) {
+          ws.close(1000);
+          return;
+        }
         receive(event.data);
         helloIfDue();
       });
@@ -1878,9 +1886,16 @@
   const OFFLINE_RETRY = 30000;
   const OFFLINE_LIMIT = 7 * 24 * 60 * 60 * 1000;
 
-  async function fetchBundle() {
+  async function fetchBundle(endpoint) {
     try {
-      return await fetch('/bundle', {cache: 'no-store', credentials: 'omit'});
+      const response = await fetch(endpoint || '/bundle', {cache: 'no-store', credentials: 'omit', redirect: 'error'});
+      if (external && (response.status === 200
+        ? response.headers.get('Content-Type')?.split(';')[0] !== 'application/octet-stream'
+        : ![403, 404, 410, 429, 502, 503, 504].includes(response.status))) {
+        await response.body?.cancel();
+        return null;
+      }
+      return response;
     } catch {
       return null;
     }
@@ -1897,21 +1912,31 @@
   }
 
   async function main() {
-    const host = location.hostname;
-    const label = host.split('.')[0];
-    if (!/^[a-z2-7]{24}$/.test(label)) return show('address');
-    const origin = location.protocol + '//' + label + '-p' + host.slice(label.length) +
-      (location.port ? ':' + location.port : '');
-    const raw = readKey(location.hash);
-    if (!raw) return show('key');
     if (!supported()) return show('browser');
+    let label, origin, raw, api;
+    if (external) {
+      try {
+        api = await ExternalViewer.openLink(new URL(location.href), document.querySelector('meta[name=viewer-host]').content);
+        ({id: label, page: origin, raw} = api);
+      } catch {
+        return show('address');
+      }
+    } else {
+      const host = location.hostname;
+      label = host.split('.')[0];
+      if (!/^[a-z2-7]{24}$/.test(label)) return show('address');
+      origin = location.protocol + '//' + label + '-p' + host.slice(label.length) +
+        (location.port ? ':' + location.port : '');
+      raw = readKey(location.hash);
+      if (!raw) return show('key');
+    }
     let key;
     try {
       key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
     } catch {
       return show('browser');
     }
-    let response = await fetchBundle();
+    let response = await fetchBundle(api?.bundle);
     if (!response) return show('failed');
     // While no device of the person is online, ask again now and then: a
     // device that comes back announces its links within seconds. A link
@@ -1927,7 +1952,7 @@
       }
       if (Date.now() - since > OFFLINE_LIMIT) return;
       await pause();
-      response = await fetchBundle();
+      response = await fetchBundle(api?.bundle);
     }
     if (waited) opening();
     // Only 410 says the link is over: a 404 comes from one device that lacks
@@ -1937,7 +1962,7 @@
       return show('takendown');
     }
     if (!response.ok) return show(BY_STATUS[response.status] || 'failed');
-    const skew = skewOf(response);
+    const skew = external ? 0 : skewOf(response);
     let bundle;
     try {
       bundle = await unpack(await readBundle(response, key));
@@ -1946,6 +1971,10 @@
     }
     if (typeof bundle.header.expires_at !== 'number' || !Number.isFinite(bundle.header.expires_at)) {
       return show('decrypt');
+    }
+    if (external && bundle.header.expires_at * 1000 <= Date.now()) {
+      forget(origin);
+      return show('gone');
     }
     showHeader(bundle.header);
     // The Version's paths, for the pages of the visitor's own copy (presence).
@@ -1964,11 +1993,11 @@
       bundle.header.expires_at * 1000 - skew, bundle.header.kind,
       (opened) => {
         copy?.canvas?.mount(stage, opened);
-        present(origin, label, raw, opened, bundle.header.kind, copy);
+        present(origin, label, raw, opened, bundle.header.kind, copy, api?.present);
       });
     // The Comment tool (comment.js, ADR 0417) works over the frame, with the link's key.
     document.dispatchEvent(new CustomEvent('imprint-page', {
-      detail: {frame, origin, link: label, key: raw, header: bundle.header},
+      detail: {frame, origin, link: label, key: raw, header: bundle.header, endpoint: api?.comment},
     }));
   }
 

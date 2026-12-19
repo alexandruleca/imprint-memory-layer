@@ -107,7 +107,8 @@ class Cluster:
             process = subprocess.Popen(
                 [self.binary, 'relay', '--port', str(self.ports[i]), '--peers', 'relay.test',
                  '--peer-port', str(self.peer_ports[i]), '--peer-secret', str(self.secret),
-                 '--public-links', self.share_host, '--public-links-open'],
+                 '--public-links', self.share_host, '--public-links-open',
+                 '--public-links-api-origin', 'https://sync.example.com', '--public-links-embedded-viewer'],
                 stdout=log, stderr=subprocess.STDOUT,
                 env={**os.environ, 'IMPRINT_RELAY_TEST_PEERS': ','.join(self.members)})
         self.case.addCleanup(self.stop, process)
@@ -351,7 +352,11 @@ class ClusterLinkTests(ProviderTestCase):
     def request(self, port: int, host: str, path: str) -> tuple[int | None, bytes]:
         connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
         try:
-            connection.request('GET', path, headers={'Host': host})
+            headers = {'Host': host}
+            if path.startswith('/api/public-links/v2/'):
+                link = path.split('/')[4]
+                headers['Origin'] = f'https://v-{link}-{"b" * 26}.quentistaryo.com'
+            connection.request('GET', path, headers=headers)
             response = connection.getresponse()
             return response.status, response.read()
         except OSError:
@@ -379,6 +384,10 @@ class ClusterLinkTests(ProviderTestCase):
             try:
                 for port in self.cluster.ports:
                     sealed = await self.visit(port, created['link'], 200)
+                    status, payload = await asyncio.to_thread(self.request, port, 'sync.example.com',
+                                                              f'/api/public-links/v2/{created["link"]}/bundle')
+                    self.assertEqual(status, 200)
+                    self.assertEqual(bundle.open_sealed(payload, key), bundle.open_sealed(sealed, key))
                     _, contents = bundle.unpack(bundle.open_sealed(sealed, key))
                     self.assertEqual(contents['index.html'], b'<!DOCTYPE html><h1>Plans</h1>')
                     status, page = await asyncio.to_thread(self.request, port, f'{created["link"]}.{self.cluster.share_host}', '/')

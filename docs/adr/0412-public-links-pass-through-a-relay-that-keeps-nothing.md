@@ -11,6 +11,7 @@ description: A Public link shows one Version for up to 7 days from an origin of 
   - [ADR 0417](0417-the-person-and-public-link-visitors-comment-on-artifact-versions.md) — the bundle's header also names the shared Version's id as `version`
   - [ADR 0432](0432-the-relay-and-public-links-move-to-quentistaryo-com.md) — the share host: `quentistaryo.com`, with the public relay's sync host under it, without a Public Suffix List entry until the list's requirements hold
   - [ADR 0457](0457-a-deck-is-html-slides-shown-one-at-a-time.md) — a deck's speaker notes are not among the files a bundle is made from
+  - [ADR 0506](0506-public-links-open-in-an-independent-viewer.md) — viewer delivery, address and share event
 - Related: [ADR 0406](0406-artifacts-are-versioned-records-each-workspace-keeps.md), [ADR 0407](0407-artifacts-run-on-a-second-loopback-origin-in-a-sandbox.md), [ADR 0408](0408-artifacts-sync-to-paired-devices-as-an-eager-dataset.md), [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md), [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md), [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md)
 
 ## Context

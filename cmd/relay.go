@@ -131,11 +131,13 @@ const (
 // or "--flag=value"; relayShareFlags are every --public-links flag there is.
 var (
 	relayValueFlags = map[string]bool{
+		"--public-links-api-origin": true, "--public-links-viewer-host": true,
 		"--port": true, "--ga4-id": true, "--privacy-url": true, "--trusted-proxy": true, "--cloudflare": true,
 		"--public-links": true, "--public-links-tokens": true, "--public-links-block": true,
 		"--peers": true, "--peer-port": true, "--peer-secret": true, "--presentation-visitors": true,
 	}
 	relayShareFlags = map[string]bool{
+		"--public-links-api-origin": true, "--public-links-viewer-host": true, "--public-links-embedded-viewer": true,
 		"--public-links": true, "--public-links-tokens": true, "--public-links-open": true, "--public-links-block": true,
 	}
 )
@@ -144,14 +146,17 @@ var (
 // it among the commands and `istaryo relay --help` prints it alone.
 const RelayUsage = `  istaryo relay [--port N] [--ga4-id G-…] [--privacy-url URL] [--trusted-proxy CIDR,…] [--cloudflare CIDR,…|@FILE]
                 [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]
-                 [--presentation-visitors N]]
+                 [--public-links-api-origin HTTPS-ORIGIN] [--public-links-viewer-host HOST]
+                 [--public-links-embedded-viewer] [--presentation-visitors N]]
                 [--peers DNS-NAME --peer-secret FILE [--peer-port N]]
                              Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
                              banner, to its browser page; --privacy-url is the policy the banner links;
                              --trusted-proxy counts the clients behind those proxies by X-Forwarded-For;
                              --cloudflare counts a client at one of Cloudflare's ranges by CF-Connecting-IP;
-                             --public-links serves Public links at https://<id>.HOST/ (wildcard DNS + TLS);
-                             HOST is a domain of its own, such as examplelinks.net, on the Public Suffix List;
+                             --public-links names the sharing domain. --public-links-api-origin enables the
+                             external viewer API on the public HTTPS relay origin. --public-links-viewer-host
+                             allows a viewer suffix (repeatable, defaults to quentistaryo.com).
+                             --public-links-embedded-viewer serves legacy links (wildcard DNS and TLS).
                              --public-links-tokens lets only devices with a token from FILE ("<label> <token>"
                              lines, reread when it changes) share, --public-links-open lets every device share;
                              --public-links-block takes down the link ids FILE lists, one per line;
@@ -226,6 +231,9 @@ func Relay(args []string, version string) {
 	ga4ID := ""
 	privacyURL := ""
 	publicLinks := ""
+	var apiOrigin string
+	var viewerHosts []string
+	var embedded, apiSet bool
 	tokensFile := ""
 	openLinks := false
 	blockFile := ""
@@ -254,6 +262,15 @@ func Relay(args []string, version string) {
 				output.Fail("--cloudflare takes Cloudflare's ranges, comma-separated, or @FILE with one per line: " + err.Error())
 			}
 			relayCloudflare = append(relayCloudflare, prefixes...)
+		}
+		if arg == "--public-links-api-origin" {
+			apiOrigin, apiSet = args[i+1], true
+		}
+		if arg == "--public-links-viewer-host" {
+			viewerHosts = append(viewerHosts, args[i+1])
+		}
+		if arg == "--public-links-embedded-viewer" {
+			embedded = true
 		}
 		if arg == "--public-links" {
 			if i+1 >= len(args) {
@@ -318,6 +335,12 @@ func Relay(args []string, version string) {
 	if err := checkPublicLinksAccess(publicLinks, tokensFile, openLinks); err != nil {
 		output.Fail(err.Error())
 	}
+	if (apiSet || embedded || len(viewerHosts) > 0) && publicLinks == "" {
+		output.Fail("Viewer flags require --public-links")
+	}
+	if apiSet && apiOrigin == "" {
+		output.Fail("--public-links-api-origin takes a public HTTPS origin")
+	}
 	if blockFile != "" && publicLinks == "" {
 		output.Fail("--public-links-block applies only with --public-links <share host>")
 	}
@@ -343,6 +366,9 @@ func Relay(args []string, version string) {
 	var share *shareRelay
 	if publicLinks != "" {
 		share = newShareRelay(publicLinks)
+		if err := share.configureViewer(apiOrigin, viewerHosts, embedded); err != nil {
+			output.Fail(err.Error())
+		}
 		share.presentVisitors = presentationVisitors
 	}
 	if tokensFile != "" {
@@ -387,7 +413,12 @@ func Relay(args []string, version string) {
 		fmt.Printf("  Counts visitors from %d Cloudflare range(s) by CF-Connecting-IP\n", len(relayCloudflare))
 	}
 	if share != nil {
-		fmt.Printf("  Forwards Public links at https://<id>.%s/ to the devices that announce them\n", publicLinks)
+		if share.apiHost != "" {
+			fmt.Printf("  Public links API v2 at https://%s%s\n", share.apiHost, visitorPrefix)
+		}
+		if share.embedded {
+			fmt.Printf("  Embedded viewer at https://<id>.%s/ can read link keys. Configure --public-links-api-origin for independent viewing.\n", publicLinks)
+		}
 		if share.access == nil {
 			fmt.Printf("  Lets every device that connects share Public links (--public-links-open)\n")
 		} else {
@@ -538,9 +569,21 @@ func relayHealth(version string) http.HandlerFunc { return relayHealthFor(versio
 // devices offer links only through a relay that reports one. Beside it,
 // whether sharing takes a token from the operator (ADR 0413).
 func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
-	publicLinks, access := "", ""
+	publicLinks, access, scope := "", "", ""
+	var api int
+	var embedded *bool
+	var viewers []string
 	if share != nil {
 		publicLinks, access = share.host, share.accessMode()
+		embedded = &share.embedded
+		if share.apiHost != "" {
+			api = 2
+			scope = share.host
+			if !share.embedded {
+				publicLinks = ""
+			}
+			viewers = share.viewerHosts
+		}
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		roomsMu.Lock()
@@ -571,7 +614,11 @@ func relayHealthFor(version string, share *shareRelay) http.HandlerFunc {
 			Peers       *int      `json:"peers,omitempty"`
 			PublicLinks string    `json:"public_links,omitempty"`
 			Access      string    `json:"public_links_access,omitempty"`
-		}{status, version, count, relayedSessions.Load(), relayStarted, instance, peers, publicLinks, access})
+			API         int       `json:"public_links_api_version,omitempty"`
+			Embedded    *bool     `json:"public_links_embedded_viewer,omitempty"`
+			Viewers     []string  `json:"public_links_viewer_hosts,omitempty"`
+			Scope       string    `json:"public_links_scope,omitempty"`
+		}{status, version, count, relayedSessions.Load(), relayStarted, instance, peers, publicLinks, access, api, embedded, viewers, scope})
 	}
 }
 

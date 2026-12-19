@@ -10,6 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -103,6 +104,11 @@ export function ShareDialog({ artifact, version, workspace, now, onAnswer, onSho
 }) {
   const [host, setHost] = useState<ArtifactShareHost | null>(null);
   const [asking, setAsking] = useState(true);
+  const [publishPreview, setPublishPreview] = useState(true);
+  const [title, setTitle] = useState(() => Array.from(artifact.title.replace(/\s+/g, " ").trim()).slice(0, 100).join(""));
+  const [description, setDescription] = useState(() => Array.from(
+    artifact.description.replace(/\s+/g, " ").trim() || `View version ${version.number} of this Artifact in Istaryo.`
+  ).slice(0, 200).join(""));
   const [hours, setHours] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,7 +134,8 @@ export function ShareDialog({ artifact, version, workspace, now, onAnswer, onSho
     setCreating(true);
     setError(null);
     try {
-      const answer = await shareArtifactVersion(artifact.id, version.id, chosen, workspace);
+      const answer = await shareArtifactVersion(artifact.id, version.id, chosen, workspace,
+        publishPreview ? { title: title.trim(), description: description.trim() } : undefined);
       setCreated(answer.created);
       onAnswer(answer);
     } catch (e) {
@@ -143,7 +150,7 @@ export function ShareDialog({ artifact, version, workspace, now, onAnswer, onSho
   const unavailable = !asking && !host?.host;
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{created ? `v${created.number} is shared` : `Share v${version.number} of “${artifact.title}”`}</DialogTitle>
           <DialogDescription>
@@ -174,6 +181,23 @@ export function ShareDialog({ artifact, version, workspace, now, onAnswer, onSho
                     No sign-in is asked. Send it only to people who may see v{version.number}, and revoke it when they are done.
                   </AlertDescription>
                 </Alert>
+                <div className="space-y-2">
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <Checkbox checked={publishPreview} onCheckedChange={setPublishPreview} disabled={creating} />
+                    Publish a link preview
+                  </label>
+                  {publishPreview ? (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        These details are public in the URL. Chats and logs may keep them after the link expires.
+                      </p>
+                      <Input aria-label="Public title" placeholder="Public title" value={title} maxLength={100}
+                        disabled={creating} onChange={(e) => setTitle(e.target.value)} />
+                      <Input aria-label="Public description" placeholder="Public description" value={description} maxLength={200}
+                        disabled={creating} onChange={(e) => setDescription(e.target.value)} />
+                    </>
+                  ) : <p className="text-xs text-muted-foreground">Chats will show a generic Istaryo card.</p>}
+                </div>
                 <div className="space-y-1.5">
                   <p id="share-expiry" className="text-sm font-medium">Expires after</p>
                   <ToggleGroup aria-labelledby="share-expiry" size="sm" variant="outline" value={[String(chosen)]} className="flex-wrap"
@@ -185,7 +209,9 @@ export function ShareDialog({ artifact, version, workspace, now, onAnswer, onSho
                       </ToggleGroupItem>
                     ))}
                   </ToggleGroup>
-                  <p className="text-xs text-muted-foreground">Through {host.host}. You can revoke it sooner.</p>
+                  <p className="text-xs text-muted-foreground">{host.viewer_mode === "external"
+                    ? `Viewer at ${host.viewer_host} can read this link’s key.`
+                    : `The relay serving ${host.host} can read this link’s key.`}</p>
                 </div>
               </>
             )}
@@ -201,7 +227,7 @@ export function ShareDialog({ artifact, version, workspace, now, onAnswer, onSho
           ) : (
             <>
               <Button variant="ghost" onClick={onClose}>Cancel</Button>
-              <Button disabled={asking || !host?.host || creating} onClick={() => void create()}>
+              <Button disabled={asking || !host?.host || creating || (publishPreview && (!title.trim() || !description.trim()))} onClick={() => void create()}>
                 {creating ? "Creating…" : "Create the link"}
               </Button>
             </>

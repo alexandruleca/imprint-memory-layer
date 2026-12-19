@@ -159,15 +159,17 @@ func (c *shareComments) pruneLocked(now time.Time, burst float64, refill time.Du
 
 // serveComment passes one visitor's sealed Comment to a device that announced
 // the link, and the device's answer back.
-func (s *shareRelay) serveComment(w http.ResponseWriter, r *http.Request, id string) {
+func (s *shareRelay) serveComment(w http.ResponseWriter, r *http.Request, id string, external bool) {
 	// Only the link's own viewer posts its Comments: another site cannot have
 	// a visitor's browser post for it. Clients that are not browsers send no
 	// such header, and cannot seal a Comment without the link's key.
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+	if site := r.Header.Get("Sec-Fetch-Site"); !external && site != "" && site != "same-origin" {
 		refuseComment(w, http.StatusForbidden)
 		return
 	}
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	if !external {
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	}
 	if s.takenDown(id) {
 		refuseTakenDown(w)
 		return
