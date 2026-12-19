@@ -38,7 +38,7 @@ REASON_CHARS = 240
 
 
 # The clients whose prompts and hosted sessions name themselves; a prompt without one is Claude Code's.
-CLIENTS = {'cursor': 'Cursor', 'grok': 'Grok', 'opencode': 'OpenCode'}
+CLIENTS = {'codex': 'Codex', 'cursor': 'Cursor', 'grok': 'Grok', 'opencode': 'OpenCode'}
 
 
 def _row(kind: str, key: str, task: str | None, title: str, reason: str, since: float | None,
@@ -395,7 +395,7 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
             row['prompt'] = agent['prompts'][0]
         found.append(row)
     for prompt in report.get('prompts') or []:
-        # A Claude Code or Cursor session without a running Imprint server of its own: the prompt alone.
+        # A Claude Code, Codex or Cursor session without a running Imprint server of its own: the prompt alone.
         said = (prompt['questions'][0]['question'] if prompt.get('questions')
                 else f"{prompt['tool']}: {prompt.get('description') or prompt.get('preview') or ''}")
         client = CLIENTS.get(prompt.get('client'), 'Claude Code')
