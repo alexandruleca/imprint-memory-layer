@@ -190,8 +190,9 @@ How the job signs, and why a release waits for the APK, is [ADR 0514](adr/0514-o
 2. `scripts/android_release.py version` turns the release's version into the APK's version name and code, and fails on a version it cannot encode.
 3. In the image `cimg/android:2026.12.1`, pinned by digest in the workflow (Ubuntu 24.04, OpenJDK 17, Android platform 36, build-tools 36.0.0), `scripts/android-build-apk.sh` builds from a checkout that keeps no token, without any secret.
    uv 0.13.6, checked against `requirements/runtime-manifest.json`, installs the Python 3.13 that Chaquopy compiles with.
-   The Gradle 9.4.1 wrapper runs the app's JVM unit tests (`testArm64DebugUnitTest`; the app has none yet) and `assembleArm64Release` with `-PistaryoUnsignedRelease=true` and the version.
-   Gradle, its plugins and Chaquopy download what they need, so the runner needs network; nothing is cached between runs.
+   The Gradle 9.4.1 wrapper runs the app's JVM unit tests (`testArm64DebugUnitTest`, in `android/app/src/test`) and `assembleArm64Release` with `-PistaryoUnsignedRelease=true` and the version.
+   Before packaging, Gradle downloads Node 22 and runs `npm ci` and the dashboard's static export in `imprint/ui`, whose satellite page the app serves.
+   Gradle, its plugins, Node, npm and Chaquopy download what they need, so the runner needs network; nothing is cached between runs.
 4. A second container from the same image, without network, runs `scripts/android-sign-apk.sh`, and `scripts/android_release.py check` checks what it reports (below).
 5. A publishing run uploads the APK as the artifact `android-apk`, which `publish` requires.
 

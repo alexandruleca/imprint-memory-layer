@@ -60,8 +60,8 @@ This replaces ADR 0513's "`publish` then leaves the APK out".
 - A missing or wrong signing secret stops every release, desktop included, until it is fixed; the `android` job's warning names the secrets.
 - A key that does not match the pinned certificate fails the job before anything is uploaded, so a release can never carry an APK that would not update installed phones.
 - A test build cannot update a release installation, or be updated by one, because its key differs: install it on a test phone or uninstall first.
-- Each run downloads Gradle, its plugins and Chaquopy's packages afresh; no cache is kept between runs.
-- The app has no JVM unit tests yet; the job runs `testArm64DebugUnitTest`, so the first ones run without a workflow change.
+- Each run downloads Gradle, its plugins, Node with the dashboard's npm packages, and Chaquopy's packages afresh; no cache is kept between runs.
+- The job runs `testArm64DebugUnitTest`, so the app's JVM unit tests (`android/app/src/test`) run in every release without a workflow change.
 - `build-release.yml`'s manual version default becomes `v0.0.0-dev.1`, because the version code needs `vX.Y.Z` or `vX.Y.Z-dev.N`.
 
 ## Invalidation conditions
