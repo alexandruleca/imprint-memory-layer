@@ -44,7 +44,7 @@ It reads Istaryo's session records, the Board, the Dispatcher and the tail of ea
   A guess made before a session's own record arrives can give way to it.
 - **Grok** and **OpenCode** sessions read the same way from an export of their databases ([ADR 0478](../adr/0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)).
   A question either asks with its own tool shows with its options; it is answered in the terminal.
-  After `/new` in Grok the card and the panel go on with the new conversation.
+  After `/new` in Grok the card and the panel go on with the new conversation, and so does the window's remote-control switch.
   OpenCode has one Istaryo server for all conversations in a folder.
   The card shows the one at work, else the one used last, and others at work or used in the last 15 minutes have a card each.
   A message to one of them waits for that conversation, which hears it once it has called Istaryo.

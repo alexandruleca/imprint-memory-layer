@@ -84,7 +84,8 @@ The person weighed these on 2026-12-19 (A-h26zc, "Decizii"):
 - Live and the conversation panel gain the switch and the line saying who turned it on.
 - An agent can expose its own conversation to the person's controllers while the person is away; it cannot reach anyone else, and Live names the agent as the one that turned it on.
 - A terminal session that is switched on gets only what its client allows a controller to do; full control needs a remote-ready session ([ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
-- Sessions served by one MCP process have independent switches once the client identifies their conversations.
+- Conversations that one MCP process serves at the same time, as a shared OpenCode server does, have independent switches once the client identifies them.
+  A client that answers one conversation at a time keeps one switch for its window: after Grok's `/new` the card goes on with the new conversation ([ADR 0478](0478-grok-and-opencode-sessions-are-read-as-exports-that-only-grow.md)), and the switch moves with it, on or off.
   A hosted session and its MCP bridge share one switch.
 
 ## Invalidation conditions
