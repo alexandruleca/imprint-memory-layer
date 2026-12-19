@@ -40,6 +40,12 @@ DATASETS = ('memories', 'facts', 'sources', 'core', 'placements', 'organize', 'b
 # offered while artifacts.sync is on (ADR 0408), and the person's Notes,
 # offered while sync.notes is on (ADR 0444).
 EXTRAS = ('core', 'placements', 'organize', 'backlog', 'registry', 'recordings', 'tasks', 'artifacts', 'notes')
+# What a satellite (ADR 0506) offers and takes: the person's small datasets,
+# none that holds or places memories.
+SATELLITE_EXTRAS = ('core', 'registry', 'recordings', 'tasks', 'artifacts', 'notes')
+# Never sent to a satellite, nor taken from one: memories with their
+# vectors, facts, source snapshots and the memories that wait for tagging.
+MEMORY_DATASETS = ('memories', 'facts', 'sources', 'backlog')
 # Skills and personas go in streams of at most this many bytes of files.
 REGISTRY_CHUNK_BYTES = 4 * 1024 * 1024
 
@@ -62,20 +68,29 @@ def extras_offered() -> dict[str, bool]:
     it: its importer would refuse the dataset. ``core_tiers``: this device
     tells guidelines from recorded core memories (ADR 0143). ``deletions``:
     it swaps deletions after the manifests (ADR 0176). ``fact_ends``: it can
-    update the end of a fact it already holds."""
-    from . import person_notes_sync, recording_sync
+    update the end of a fact it already holds. ``satellites``: it sends a
+    satellite only what a satellite takes (ADR 0506). ``satellite``, said only
+    by a satellite: it takes no memories, facts or source snapshots."""
+    from . import person_notes_sync, recording_sync, satellite
     from .artifacts import sync as artifact_sync
-    return {**{dataset: True for dataset in EXTRAS}, 'recordings': recording_sync.enabled(),
-            'artifacts': artifact_sync.enabled(), 'notes': person_notes_sync.enabled(),
-            'core_tiers': True, 'deletions': True, 'fact_ends': True}
+    small = satellite.enabled()
+    offered = {**{dataset: not small or dataset in SATELLITE_EXTRAS for dataset in EXTRAS},
+               'recordings': recording_sync.enabled(), 'artifacts': artifact_sync.enabled(),
+               'notes': person_notes_sync.enabled(), 'core_tiers': True, 'deletions': True, 'fact_ends': True,
+               'satellites': True}
+    if small:
+        offered['satellite'] = True
+    return offered
 
 
 def paired_datasets() -> frozenset:
     """The record datasets this device takes from a paired device: memories,
     facts and the extras its own handshake offers (``extras_offered``), and
-    no others, whatever the other device sends."""
+    no others, whatever the other device sends. A satellite takes no
+    memories or facts (ADR 0506)."""
     offered = extras_offered()
-    return frozenset(('memories', 'facts')) | {dataset for dataset in EXTRAS if offered.get(dataset)}
+    taken = frozenset() if offered.get('satellite') else frozenset(('memories', 'facts'))
+    return taken | {dataset for dataset in EXTRAS if offered.get(dataset)}
 
 
 def extras_of(snapshot: dict) -> frozenset:
@@ -86,7 +101,10 @@ def extras_of(snapshot: dict) -> frozenset:
     offered = {dataset for dataset in EXTRAS if snapshot.get(dataset) is True}
     if snapshot.get('core_tiers') is not True:
         offered.discard('core')
-    offered.update(feature for feature in ('deletions', 'fact_ends') if snapshot.get(feature) is True)
+    offered.update(feature for feature in ('deletions', 'fact_ends', 'satellites') if snapshot.get(feature) is True)
+    if snapshot.get('satellite') is True:
+        # A satellite is sent only the small datasets, whatever else it lists.
+        offered = {name for name in offered if name not in EXTRAS or name in SATELLITE_EXTRAS} | {'satellite'}
     return frozenset(offered)
 MANIFEST_BYTES = 256 * 1024 * 1024
 
@@ -104,7 +122,11 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
     compares: a memory's classification stamp (ADR 0051), a snapshot's update
     time, or a fact's end time (zero while open). Fields the importer never
     overwrites are left out, so records that differ only in those are not
-    sent again and again. Reads no vectors."""
+    sent again and again. Reads no vectors. A satellite lists only its
+    small datasets, and reads neither Qdrant nor the graph (ADR 0506)."""
+    from . import satellite
+    if satellite.enabled():
+        return {**{dataset: {} for dataset in DATASETS}, **_small_manifest(workspace)}
     from . import source_snapshots
     from . import vectorstore as vs
 
@@ -130,13 +152,17 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
     # purge left its snapshot here (ADR 0015).
     sources = {_source_key(meta): float(meta['updated_at'])
                for meta in source_snapshots.shareable(source_snapshots.list_versions(workspace), workspace)}
-    # Core memories, skills and personas belong to no workspace: every
-    # paired workspace carries them.
-    from . import core_memories, organize, person_notes_sync, placement_sync, recording_sync, registry, tasks
+    from . import organize, placement_sync
+    return {'memories': memories, 'facts': facts, 'sources': sources, 'placements': placement_sync.manifest(workspace),
+            'organize': organize.manifest(workspace), 'backlog': backlog, **_small_manifest(workspace)}
+
+
+def _small_manifest(workspace: str) -> dict[str, dict[str, float]]:
+    """The datasets a satellite holds too. Core memories, skills and personas
+    belong to no workspace: every paired workspace carries them."""
+    from . import core_memories, person_notes_sync, recording_sync, registry, tasks
     from .artifacts import sync as artifact_sync
-    return {'memories': memories, 'facts': facts, 'sources': sources, 'core': core_memories.manifest(),
-            'placements': placement_sync.manifest(workspace), 'organize': organize.manifest(workspace),
-            'backlog': backlog, 'registry': registry.manifest(), 'recordings': recording_sync.manifest(),
+    return {'core': core_memories.manifest(), 'registry': registry.manifest(), 'recordings': recording_sync.manifest(),
             'tasks': tasks.sync_manifest(workspace), 'artifacts': artifact_sync.manifest(workspace),
             'notes': person_notes_sync.manifest(workspace)}
 
@@ -227,15 +253,13 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
     """The wanted records as small streams: memories and facts by
     ``CHUNK_RECORDS``, each source snapshot on its own. ``stop`` set ends
     the Privacy Filter's pass over a chunk at the next slice, raising
-    :class:`Stopped`."""
-    from . import source_snapshots, sync_ws
-    from . import vectorstore as vs
-    from .device import TRANSFER_FIELDS
-
+    :class:`Stopped`. Each dataset imports what it reads only when it has
+    records to send, so a satellite never loads Qdrant's client (ADR 0506)."""
     # Rules first: the memories that follow are placed by them on arrival.
-    from . import organize, placement_sync
-    for dataset, export in (('placements', placement_sync.export), ('organize', organize.export)):
+    for dataset in ('placements', 'organize'):
         if keys.get(dataset):
+            from . import organize, placement_sync
+            export = placement_sync.export if dataset == 'placements' else organize.export
             records = export(workspace, keys[dataset])
             for start in range(0, len(records), CHUNK_RECORDS):
                 yield _stream(**{dataset: records[start:start + CHUNK_RECORDS]})
@@ -246,8 +270,12 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
         for records in person_notes_sync.export(workspace, keys['notes']):
             yield _stream(notes=records)
 
-    identity = config.embedding_identity()
     mids = keys.get('memories', [])
+    if mids:
+        from . import sync_ws
+        from . import vectorstore as vs
+        from .device import TRANSFER_FIELDS
+        identity = config.embedding_identity()
     for start in range(0, len(mids), CHUNK_RECORDS):
         records = [sync_ws.memory_record(pl, identity, peer_identity) for pl in vs.retrieve_payloads(
             mids[start:start + CHUNK_RECORDS], sync_ws.MEMORY_FIELDS + TRANSFER_FIELDS, workspace, with_vectors=True)]
@@ -279,7 +307,9 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
             yield _stream(facts=facts[start:start + CHUNK_RECORDS])
 
     wanted_sources = set(keys.get('sources', []))
-    for meta in source_snapshots.list_metadata(workspace):
+    if wanted_sources:
+        from . import source_snapshots
+    for meta in source_snapshots.list_metadata(workspace) if wanted_sources else ():
         if _source_key(meta) in wanted_sources:
             # Nothing, when a purge excluded the source after the manifests were swapped.
             parts = list(source_snapshots.export_parts(workspace, [meta]))
@@ -434,6 +464,9 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
             keys = withhold(await asyncio.to_thread(wanted, local, remote), withheld)
             for dataset in EXTRAS:
                 if dataset not in extras:
+                    keys[dataset] = []
+            if 'satellite' in extras:
+                for dataset in MEMORY_DATASETS:
                     keys[dataset] = []
             if keys.get('recordings'):
                 # From where each recording's audio goes, by what the other device holds.

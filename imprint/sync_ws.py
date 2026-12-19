@@ -739,15 +739,9 @@ def process_import_buffer(
     stops the import there. A memory made with this device's embedding
     profile must carry its vector (every release that streams memories
     sends them). Other profiles may omit it and let this device embed
-    the memory (ADRs 0421, 0437).
+    the memory (ADRs 0421, 0437). The vector store and the graph are loaded
+    only for memories and facts, which a satellite never takes (ADR 0506).
     """
-    from . import vectorstore as vs
-
-    try:
-        from . import imprint_graph as kg
-    except Exception:
-        kg = None
-
     datasets = ONE_SHOT_DATASETS if datasets is None else datasets
     stats = {
         "memories": {"inserted": 0, "updated": 0, "skipped": 0},
@@ -763,6 +757,7 @@ def process_import_buffer(
     def import_memories(records: list[dict]) -> None:
         if not records:
             return
+        from . import vectorstore as vs
         # A memory older than a deletion this device holds stays deleted,
         # whoever sends it (ADR 0176).
         from . import sync_deletions
@@ -811,6 +806,10 @@ def process_import_buffer(
     def import_facts(records: list[dict]) -> None:
         if not records:
             return
+        try:
+            from . import imprint_graph as kg
+        except Exception:
+            kg = None
         if kg is None:
             stats["facts"]["skipped"] += len(records)
             progress("facts")
@@ -843,6 +842,11 @@ def process_import_buffer(
             if kind == "done":
                 break
             if kind == "source_snapshot":
+                # Snapshots go with memories: a satellite takes neither (ADR 0506).
+                if "memories" not in datasets:
+                    refused = stats.setdefault("refused", {})
+                    refused["sources"] = refused.get("sources", 0) + 1
+                    continue
                 snapshot_import.feed(msg)
                 continue
             if kind != "batch":
