@@ -242,7 +242,13 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null, asked = 
 
   const clientsHere = clients && clients.project === project ? clients : null;
   const found = clientsHere?.list.filter((c) => !c.missing) ?? [];
-  const chosenClient = task?.client ?? found.find((c) => c.client === wanted && c.available) ?? found.find((c) => c.available) ?? null;
+  // The client a terminal asked for is never swapped for another: where it cannot run, Start waits for the person to choose.
+  const chosenClient = task?.client ?? found.find((c) => c.client === wanted && c.available)
+    ?? (asked && wanted === asked.client ? null : found.find((c) => c.available)) ?? null;
+  const askedRefused = asked && clientsHere && wanted === asked.client && !chosenClient ? {
+    client: asked.client,
+    reason: clientsHere.list.find((c) => c.client === asked.client)?.reason ?? `${clientName(asked.client)} cannot start for this project`,
+  } : null;
   const client = chosenClient?.client ?? null;
   const clientLabel = clientName(client ?? "cursor");
   const heading = task ? `Work on this in ${clientLabel}` : "New session";
@@ -352,7 +358,7 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null, asked = 
                 <p className="text-[11px] text-muted-foreground">It is assigned to you: starting takes you off it, so {clientLabel} can claim it.</p>
               )}
               {!task && runnable && (
-                <ClientChoice found={found} chosen={chosenClient} looked={clientsHere} project={project!}
+                <ClientChoice found={found} chosen={chosenClient} looked={clientsHere} project={project!} asked={askedRefused}
                   onChoose={(next) => { setWanted(next); setModel(DEFAULT_MODEL); }} />
               )}
               {offer?.reason && (
@@ -410,10 +416,11 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null, asked = 
 }
 
 /** The clients found where the project's session would run: one is named, two or more are a choice. Those that were not
- * found are listed only when none was. */
-function ClientChoice({ found, chosen, looked, project, onChoose }: {
+ * found are listed only when none was. ``asked``: the client `istaryo rc start` named, when it cannot run here; nothing is
+ * chosen for the person then, so the one found is a choice too. */
+function ClientChoice({ found, chosen, looked, project, asked = null, onChoose }: {
   found: HostedClient[]; chosen: HostedClient | null; looked: { list: HostedClient[]; error: string | null } | null; project: string;
-  onChoose: (client: string) => void;
+  asked?: { client: string; reason: string } | null; onChoose: (client: string) => void;
 }) {
   if (!looked) return <p className="text-[11px] text-muted-foreground">Looking for the agents installed there…</p>;
   if (!found.length) {
@@ -426,11 +433,17 @@ function ClientChoice({ found, chosen, looked, project, onChoose }: {
       </Alert>
     );
   }
-  const refused = found.filter((c) => !c.available);
+  const refused = found.filter((c) => !c.available && c.client !== asked?.client);
   return (
     <div className="grid gap-1.5">
       <Label>Agent</Label>
-      {found.length === 1 ? <p className="text-sm" data-testid="hosted-client">{clientName(found[0].client)}</p> : (
+      {asked && (
+        <Alert variant="destructive" data-testid="hosted-asked-client">
+          <AlertTitle>{clientName(asked.client)}, which the terminal asked for, cannot start here</AlertTitle>
+          <AlertDescription className="break-words">{asked.reason}</AlertDescription>
+        </Alert>
+      )}
+      {found.length === 1 && !asked ? <p className="text-sm" data-testid="hosted-client">{clientName(found[0].client)}</p> : (
         <ToggleGroup aria-label="Agent" size="sm" spacing={0} variant="outline" className="max-w-full" value={chosen ? [chosen.client] : []}
           onValueChange={(v: string[]) => v[0] && onChoose(v[0])}>
           {found.map((c) => <ToggleGroupItem key={c.client} value={c.client} disabled={!c.available}>{clientName(c.client)}</ToggleGroupItem>)}

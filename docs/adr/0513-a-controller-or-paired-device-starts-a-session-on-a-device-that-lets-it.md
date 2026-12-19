@@ -9,7 +9,7 @@ description: From a controller or a paired device the person starts a new remote
 
 ## Context
 
-A hosted session starts from the dashboard of the device that runs it ([ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md)), or from `istaryo rc start` in its terminal ([ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
+A hosted session starts from the dashboard of the device that runs it ([ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md)), or from the **New session** that `istaryo rc start` in its terminal fills in there ([ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
 Its form offers the projects that device knows a folder for.
 When nothing runs and the person has an idea away from the computer, there is no session to control and often no folder for the idea yet.
 

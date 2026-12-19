@@ -570,7 +570,8 @@ the reply belongs to. See [long conversations](local-models.md#long-conversation
 ## Remote control of a local session
 
 `istaryo rc` lists the current folder's sessions from this API's store, and `istaryo rc on|off` sets one with the same selection rules as the POST below.
-`istaryo rc start <client> [folder]` starts a hosted session with `"remote_control": true`; the route takes the dashboard's secret, so a terminal without it is refused.
+`istaryo rc start <client> [folder]` leaves a start request (`POST /api/agents/hosted/request`) that fills in **New session** on the person's dashboard with the client, the folder's project and remote control on; the person's Start there starts the session ([ADR 0512](adr/0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
+Only where the terminal holds the dashboard's secret, as in a container, does it start the session itself, through `POST /api/agents/hosted` with `"remote_control": true`.
 `GET /api/agents/remote-control?folder=…` returns an empty list when no session runs there.
 Each session has an opaque `id`, its `directory`, and its `client`, agent `name` and `workspace` when known.
 The boolean `on` gives the current state.

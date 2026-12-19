@@ -53,10 +53,13 @@ const absent = (client: Client): Client => ({ ...client, available: false, missi
 
 async function mockHosted(page: Page, {
   running = 0, max = 4, existing = null as Record<string, unknown> | null, holdMessages, clients = [CURSOR], offers = {}, holdStart, refusal,
-  startRequest = null as Record<string, unknown> | null,
+  startRequest = null as Record<string, unknown> | null, requestEnds,
 }: { running?: number; max?: number; existing?: Record<string, unknown> | null; holdMessages?: Promise<void>; clients?: Client[];
-  offers?: Record<string, unknown>; holdStart?: Promise<void>; refusal?: string; startRequest?: Record<string, unknown> | null } = {}) {
+  offers?: Record<string, unknown>; holdStart?: Promise<void>; refusal?: string; startRequest?: Record<string, unknown> | null;
+  /** Once it settles, the start request has ended on the server: its ten minutes, or another process deleted it. */
+  requestEnds?: Promise<void> } = {}) {
   const asked: { method: string; path: string; body: unknown }[] = [];
+  void requestEnds?.then(() => { startRequest = null; });
   let started = false;
   let startedAs = CURSOR;
   let answered = false;
@@ -614,6 +617,43 @@ test('closing a filled-in New session ends its request and starts nothing', asyn
   await expect.poll(() => asked.some(a => a.method === 'DELETE' && a.path === `/api/agents/hosted/request/${RC_REQUEST.id}`)).toBe(true);
   await expect(form).toHaveCount(0);
   expect(asked.some(a => a.method === 'POST')).toBe(false);
+});
+
+test('a filled-in New session stays when its request ends before the person starts', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  let end!: () => void;
+  const asked = await mockHosted(page, { clients: [CURSOR, GROK], startRequest: { ...RC_REQUEST },
+    requestEnds: new Promise<void>(resolve => { end = resolve; }) });
+  await page.goto('/');
+  const form = page.getByRole('dialog', { name: 'New session' });
+  await form.getByLabel('First message').fill('Fix the tax rounding');
+  end();
+  const polls = asked.filter(a => a.path === '/api/agents/hosted/request').length;
+  await expect.poll(() => asked.filter(a => a.path === '/api/agents/hosted/request').length, { timeout: 8_000 }).toBeGreaterThan(polls + 1);
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel('First message')).toHaveValue('Fix the tax rounding');
+  await form.getByRole('button', { name: 'Start' }).click();
+  await expect.poll(() => asked.find(a => a.method === 'POST')?.body)
+    .toEqual({ project: 'shop', client: 'grok', text: 'Fix the tax rounding', model: null, mode: 'agent', remote_control: true });
+});
+
+test('a filled-in New session never swaps the client it asked for for another', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockHosted(page, { clients: [CURSOR, absent(GROK)], startRequest: { ...RC_REQUEST } });
+  await page.goto('/');
+  const form = page.getByRole('dialog', { name: 'New session' });
+  await expect(form.getByTestId('hosted-asked-client')).toContainText('Grok, which the terminal asked for, cannot start here');
+  await expect(form.getByTestId('hosted-asked-client')).toContainText('Grok was not found in Ubuntu-26.04');
+  const agent = form.getByRole('group', { name: 'Agent' });
+  await expect(agent.getByRole('button', { name: 'Cursor' })).toHaveAttribute('aria-pressed', 'false');
+  await form.getByLabel('First message').fill('Fix the tax rounding');
+  await expect(form.getByRole('button', { name: 'Start' })).toBeDisabled();
+  // The person may still choose the other one themselves.
+  await agent.getByRole('button', { name: 'Cursor' }).click();
+  await expect(form.getByTestId('hosted-asked-client')).toHaveCount(0);
+  await form.getByRole('button', { name: 'Start' }).click();
+  await expect.poll(() => asked.find(a => a.method === 'POST')?.body)
+    .toEqual({ project: 'shop', client: 'cursor', text: 'Fix the tax rounding', model: null, mode: 'agent', remote_control: true });
 });
 
 test('a page that cannot act for the person never asks for a start request', async ({ page }) => {
