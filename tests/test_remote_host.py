@@ -179,6 +179,68 @@ class StoreTests(DataCase):
             self.assertEqual(remote_controllers.path().stat().st_mode & 0o777, 0o600)
 
 
+class RemoteApiTests(DataCase):
+    """``/api/remote``: what Devices → Controllers calls, acting for the person (ADR 0320)."""
+
+    def setUp(self):
+        super().setUp()
+        from fastapi.testclient import TestClient
+        from dashboard_client import dashboard_client
+        from imprint.api import app
+        self.enterContext(patch.object(remote_controllers, 'default_relay', return_value=RELAY))
+        self.api = dashboard_client(app)
+        self.stranger = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+
+    def test_the_person_pairs_changes_and_revokes_a_controller(self):
+        pairing = self.api.post('/api/remote/pairings').json()['pairing']
+        self.assertTrue(pairing['url'].startswith(f'{ORIGIN}/remote#'))
+        self.assertTrue(pairing['qr'].startswith('<svg '))
+        self.assertEqual((pairing['state'], pairing['code'], pairing['relay']), ('waiting', None, RELAY))
+        route = f"/api/remote/pairings/{pairing['id']}"
+        remote_controllers.arrive(pairing['id'], remote_crypto.public_raw(remote_crypto.new_private()), 'ABC123', 'Pixel')
+        arrived = self.api.get(route).json()['pairing']
+        self.assertEqual((arrived['state'], arrived['code'], arrived['suggested_name']), ('arrived', 'ABC123', 'Pixel'))
+        self.assertNotIn('url', arrived)
+
+        wrong = self.api.post(f'{route}/confirm', json={'code': 'ABC124', 'name': 'Pixel'})
+        self.assertEqual(wrong.status_code, 400)
+        self.assertIn('not the code', wrong.json()['error'])
+        bad = self.api.post(f'{route}/confirm', json={'code': 'ABC123', 'name': 'Pixel', 'workspaces': ['nowhere']})
+        self.assertEqual(bad.status_code, 400)
+        controller = self.api.post(f'{route}/confirm', json={'code': 'ABC123', 'name': 'Pixel',
+                                                             'permissions': ['see'], 'workspaces': ['private']}).json()
+        controller = controller['controller']
+        self.assertEqual((controller['permissions'], controller['workspaces']), (['see'], ['private']))
+
+        listed = self.api.get('/api/remote/controllers').json()
+        self.assertEqual([c['id'] for c in listed['controllers']], [controller['id']])
+        self.assertEqual((listed['defaults'], listed['active']), (['see', 'write', 'approve', 'stop'], 'default'))
+        self.assertIn('private', listed['workspaces'])
+        changed = self.api.patch(f"/api/remote/controllers/{controller['id']}", json={'permissions': ['see', 'stop']})
+        self.assertEqual(changed.json()['controller']['permissions'], ['see', 'stop'])
+        self.assertEqual(self.api.patch(f"/api/remote/controllers/{controller['id']}",
+                                        json={'permissions': ['fly']}).status_code, 400)
+        revoked = self.api.post(f"/api/remote/controllers/{controller['id']}/revoke").json()['controller']
+        self.assertFalse(revoked['usable'])
+        self.assertEqual(self.api.post('/api/remote/controllers/c-nobody/revoke').status_code, 404)
+        self.assertEqual(self.api.get('/api/remote/pairings/p-nobody').status_code, 404)
+
+    def test_only_the_persons_dashboard_pairs_or_reads_the_code(self):
+        pairing = self.api.post('/api/remote/pairings').json()['pairing']
+        route = f"/api/remote/pairings/{pairing['id']}"
+        for method, path in (('post', '/api/remote/pairings'), ('get', route), ('post', f'{route}/confirm'),
+                             ('post', f'{route}/cancel'), ('patch', '/api/remote/controllers/c-abc234'),
+                             ('post', '/api/remote/controllers/c-abc234/revoke')):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(getattr(self.stranger, method)(path).status_code, 403)
+        self.assertEqual(self.api.get(route).json()['pairing']['state'], 'waiting')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'run-1'}):
+            refused = self.api.post('/api/remote/pairings')
+        self.assertEqual(refused.status_code, 403)
+        self.assertIn('Dispatched', refused.json()['error'])
+        self.assertEqual(self.api.post(f'{route}/cancel').json()['pairing']['state'], 'cancelled')
+
+
 class CryptoTests(unittest.TestCase):
     def sessions(self, *, device_token=b'', controller_token=b''):
         device, controller = remote_crypto.new_private(), remote_crypto.new_private()

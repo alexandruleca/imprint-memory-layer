@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Hint } from "@/components/hint";
 import { PairedDevices } from "@/components/paired-devices";
+import { RemoteControllers } from "@/components/remote-controllers";
 import { Pager } from "@/components/review/pager";
 import { toast } from "sonner";
 import { Spinner } from "@/components/loaders";
@@ -1249,8 +1250,9 @@ export default function SyncPage() {
           </TabsTrigger>}
         </TabsList>
 
-        <TabsContent value="paired">
+        <TabsContent value="paired" className="space-y-6">
           <PairedDevices onPair={() => open("live")} />
+          <RemoteControllers />
         </TabsContent>
 
         <TabsContent value="live">

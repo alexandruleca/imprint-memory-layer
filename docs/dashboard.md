@@ -397,6 +397,10 @@ Leaving the page does not cancel the job.
 - **Paired devices** lists devices paired for automatic sync, with their state and when each was last seen, and counts pairings, devices and those that need attention (removal pending, not seen for a week, or a failed connection).
   More than eight pairings are searched (device, workspace, relay), filtered by state and paged.
   Automatic sync can be paused and resumed; a device can be forgotten on both devices or removed from this one, each confirmed first ([ADR 0020](adr/0020-explicit-pairing-and-automatic-workspace-sync.md), [ADR 0073](adr/0073-remove-a-pairing-from-one-device.md)).
+- **Controllers**, below them, are the browsers that drive this device's agents from a phone or another computer ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+  **Add a controller** shows a QR code valid for 10 minutes; once a browser scans it, the dialog shows a 6-character code, and the person ticks that the phone shows the same one, names the controller and chooses its permissions and workspaces.
+  Each controller shows whether it is active, revoked or expired (unused for 30 days), whether it has the passkey every Allow needs, and when it was last seen; **Edit permissions** and **Revoke** act at once.
+  `istaryo rc pair`, `controllers` and `revoke` do the same from a terminal.
 - **Snapshots** downloads a workspace snapshot or imports one.
   **Desktop App Exports** scans Downloads for Claude Desktop and ChatGPT Desktop exports and lists those indexed, ten a page.
 

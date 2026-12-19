@@ -220,7 +220,7 @@ export const TOURS: Tour[] = [
       { target: "devices-tabs", only: "simple", title: "Paired devices, and connecting one",
         body: "Paired devices lists the computers that stay in step by themselves. Connect a device pairs a new one: one computer shows a code, the other enters it." },
       { target: "devices-tabs", only: "advanced", title: "Paired devices, Live sync, Snapshots",
-        body: "Paired devices sync by themselves. Live sync runs one session with a code. Snapshots move memory as a file, without a network." },
+        body: "Paired devices sync by themselves, and Controllers below them are the browsers that drive your agents from a phone. Live sync runs one session with a code. Snapshots move memory as a file, without a network." },
     ],
   },
   {
