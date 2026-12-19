@@ -44,8 +44,8 @@ case "${KIND:-}" in
 esac
 
 # Native libraries stay uncompressed and 16 KB aligned (android/README.md);
-# apksigner keeps the alignment zipalign gives them. Android 7.0 (minSdk 24)
-# reads scheme v2, so the JAR signature (v1) is left out, and so is v4's
+# apksigner keeps the alignment zipalign gives them. Android 11 (minSdk 30),
+# the app's minimum, reads scheme v2, so the JAR signature (v1) is left out, and so is v4's
 # separate .idsig file.
 "$TOOLS/zipalign" -P 16 -f 4 unsigned.apk aligned.apk
 "$TOOLS/apksigner" sign --ks keystore.p12 --ks-type PKCS12 --ks-key-alias "$(cat alias)" \

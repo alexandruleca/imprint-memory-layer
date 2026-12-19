@@ -38,7 +38,7 @@ def verify_output(*digests: str, v2: bool = True, v3: bool = True) -> str:
 def badging_output(name: str = '0.81.0-dev.3', code: int = 8100003, package: str = 'com.istaryo.satellite') -> str:
     return (f"package: name='{package}' versionCode='{code}' versionName='{name}' "
             "platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36'\n"
-            "minSdkVersion:'24'\ntargetSdkVersion:'36'\n")
+            "minSdkVersion:'30'\ntargetSdkVersion:'36'\n")
 
 
 class VersionCodeTests(unittest.TestCase):

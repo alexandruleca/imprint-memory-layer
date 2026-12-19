@@ -217,7 +217,7 @@ A local build without the version properties is `0.0.0-local` with code 1.
 ### Signing and checks
 
 The signing container aligns native libraries to 16 KB with `zipalign -P 16` and signs with `apksigner` with schemes v2 and v3, keeping that alignment.
-v1 (JAR signing) is off, because Android 7.0, the app's minimum, reads v2, and v4 is off so no `.idsig` file comes out.
+v1 (JAR signing) is off, because Android 11, the app's minimum, reads v2, and v4 is off so no `.idsig` file comes out.
 Passwords reach `apksigner` and `keytool` as `file:` arguments, never on a command line.
 `zipalign -c -P 16` then checks the alignment, and the container writes what `apksigner verify --verbose --print-certs` and `aapt2 dump badging` report.
 
