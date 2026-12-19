@@ -1,0 +1,11 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+
+# The root .gitignore ignores python/ (the bundled runtime); the app's Python sources are tracked.
+!app/src/main/python/
