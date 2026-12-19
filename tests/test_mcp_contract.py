@@ -21,6 +21,9 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as data, patch.dict(os.environ, {"IMPRINT_DATA_DIR": data}), \
                 patch("imprint.registry_files.apply_quietly"):
+            # The person switches the Board, which a Dispatched session running this suite may not (CONTRIBUTING.md).
+            os.environ.pop("IMPRINT_DISPATCH_RUN", None)
+            os.environ.pop("IMPRINT_WORKSPACE", None)
             async with Client(server.mcp, message_handler=message, mode="legacy") as client:
                 before = {tool.name for tool in await client.list_tools()}
                 self.assertTrue(board_device.TOOLS <= before)

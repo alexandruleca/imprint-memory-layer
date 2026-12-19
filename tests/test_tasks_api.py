@@ -24,6 +24,8 @@ class TasksApiTests(unittest.TestCase):
                         patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # The dashboard is the person's, never a Dispatched session running this suite (CONTRIBUTING.md).
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
         from imprint.api import app
         self.api = dashboard_client(app)
 

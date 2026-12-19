@@ -53,6 +53,8 @@ class PromptNoticeTests(unittest.TestCase):
                         patch.dict(os.environ, {'IMPRINT_WORKSPACE': '', 'CLAUDE_CODE_SESSION_ID': CONVERSATION})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # The person switches the Board here, which a Dispatched session running this suite may not (CONTRIBUTING.md).
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
         self.task = tasks.create('Fix the total', project='shop', workspace='default')['id']
         tasks_tool.choose_name('grimforge', actor=tasks_tool.actor('claude-code'))
 
