@@ -1,0 +1,41 @@
+# Istaryo for Android
+
+The Android app of Feature T-qyb18: a satellite device that pairs through device sync like a laptop and keeps only the small datasets.
+It began as the spike T-cx0ya, whose measurements and recommendation are in [the spike's report](../docs/evidence/2026-12-19-android-spike.md).
+
+The app is a Kotlin shell around Istaryo's own Python sync core, embedded with [Chaquopy](https://chaquo.com/chaquopy/) 17.2 and Python 3.13.
+Gradle copies the repository's `imprint/` package (Python files only, without `imprint/ui`) into the app, so the phone runs the same `sync_ws`, `sync_pairs` and `sync_delta` code as a laptop.
+`app/src/main/python/istaryo_satellite.py` is the bridge Kotlin calls.
+
+## Build
+
+You need JDK 17, the Android SDK (platform 36) and a `python3.13` on `PATH`: Chaquopy installs the Python requirements and compiles the bytecode with a build Python of the app's minor version.
+Pass `-PbuildPython=/path/to/python3.13` when it is elsewhere; `uv python install 3.13` provides one.
+
+```bash
+cd android
+echo "sdk.dir=$ANDROID_HOME" > local.properties
+./gradlew assembleX86_64Debug          # the emulator
+./gradlew assembleArm64Release         # phones (arm64-v8a), minified, signed with the debug key for now
+```
+
+Each ABI is a product flavor with its own APK under `app/build/outputs/apk/<abi>/<type>/`.
+Native libraries are stored uncompressed and 16 KB aligned.
+
+## Pair with a laptop (spike)
+
+The spike still needs the throwaway satellite flag on both devices, so the laptop must run code from the spike branch.
+
+```bash
+# Laptop: a relay and a pairing offer
+istaryo relay --port 8430
+istaryo sync serve --workspace default --remember --relay ws://127.0.0.1:8430
+# Emulator: 10.0.2.2 is the host's loopback
+adb shell am start -n com.istaryo.satellite/.MainActivity --es code ws://10.0.2.2:8430/<room>-<pin>
+# Laptop: keep the paired worker running
+istaryo sync watch
+# Phone: make a Task; the laptop's Board shows it after the next exchange
+adb shell am start -n com.istaryo.satellite/.MainActivity --es task "A Task made on the phone"
+```
+
+The app logs every step as an `ISTARYO <unix time> <event> <json>` line under the `python.stdout` tag: `adb logcat -s python.stdout:*`.
