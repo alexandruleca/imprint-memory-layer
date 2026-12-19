@@ -26,20 +26,11 @@ import os
 import sys
 from pathlib import Path
 
-from . import registry, registry_files
+from . import registry, registry_files, text_files
 
 
 def _say(text: str = '') -> None:
     print(text, flush=True)
-
-
-def _utf8_output() -> None:
-    """Write UTF-8 wherever the output goes. Names, paths and the items' own
-    text are Unicode, and Windows gives output redirected to a file or pipe
-    its ANSI code page, which cannot encode them."""
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, 'reconfigure'):
-            stream.reconfigure(encoding='utf-8', errors='replace')
 
 
 def _report(report: dict, quiet: bool) -> None:
@@ -194,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
                           help='Do nothing when there are no items and no folder was written before')
     applying.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)
-    _utf8_output()
+    text_files.utf8_output()
     if args.command in _CHANGES and os.environ.get('IMPRINT_DISPATCH_RUN'):
         print(f'istaryo skills: `istaryo skills {args.command}` is refused inside a Dispatched session: the '
               "person's skills and personas change only with the person (ADR 0342)", file=sys.stderr)

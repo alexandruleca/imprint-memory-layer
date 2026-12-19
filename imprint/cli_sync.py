@@ -27,7 +27,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, sync_ws, vectorstore
+from . import config, sync_ws, text_files, vectorstore
 from .progress import Task
 
 
@@ -555,6 +555,7 @@ def _direction_flags(parser: argparse.ArgumentParser, *flags: tuple[str, str, st
 
 
 def main():
+    text_files.utf8_output()
     parser = argparse.ArgumentParser(prog="istaryo sync", description="Live peer sync and snapshot bundles")
     sub = parser.add_subparsers(dest="action", required=True)
 

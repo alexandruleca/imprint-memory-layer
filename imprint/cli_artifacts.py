@@ -26,18 +26,10 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import artifacts, workspace_policy
+from . import artifacts, text_files, workspace_policy
 from .artifacts import anchors, files as artifact_files, links as artifact_links
 from .artifacts.deck import every_file
 from .tasks.actors import label
-
-
-def _utf8_output() -> None:
-    """Titles and descriptions are Unicode, and Windows gives redirected
-    output its ANSI code page."""
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, 'reconfigure'):
-            stream.reconfigure(encoding='utf-8', errors='replace')
 
 
 def _print(value, as_json: bool, text: str) -> None:
@@ -332,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or (argv[0].startswith('-') and argv[0] not in ('-h', '--help')):
         argv.insert(0, 'list')  # a bare `imprint artifacts` lists, with list's options
     args = _parser().parse_args(argv)
-    _utf8_output()
+    text_files.utf8_output()
     try:
         workspace = workspace_policy.workspace_name(args.workspace or None)
         _run(args, workspace, args.json)
