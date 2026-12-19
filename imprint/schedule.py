@@ -1373,8 +1373,11 @@ def import_records(records: list[dict]) -> dict[str, int]:
 
 def _settle(conn) -> None:
     """A one-time entry whose alert is done is done, even when a later
-    snooze from another device left a newer entry stamp (ADR 0512)."""
-    rows = conn.execute("SELECT id FROM entries WHERE status='fired' AND recurrence IS NULL").fetchall()
+    snooze from another device left a newer entry stamp, or a newer edit
+    from a device that had not fired it put it back at that time (ADR 0512)."""
+    rows = conn.execute("SELECT id FROM entries e WHERE recurrence IS NULL AND (status='fired' OR "
+                        "(status='scheduled' AND EXISTS (SELECT 1 FROM alerts a WHERE a.entry_id=e.id "
+                        "AND a.occurrence_at=e.due_at AND a.state='done')))").fetchall()
     for row in rows:
         open_alert = conn.execute("SELECT 1 FROM alerts WHERE entry_id=? AND state IN ('pending','snoozed')",
                                   (row["id"],)).fetchone()

@@ -131,6 +131,22 @@ class Pair(unittest.TestCase):
         self.assertIsNone(self.on("a", schedule.next_wake))
         self.assertEqual(self.on("a", schedule.run_due, Mock(return_value={}), due + 60), [])
 
+    def test_a_peer_edit_after_done_leaves_the_entry_done_as_it_arrives(self):
+        entry = self.on("a", schedule.create, "reminder", message="bins", in_="10m", now=NOW)
+        self.exchange()
+        due = NOW + 600
+        self.on("a", schedule.run_due, Mock(return_value={}), due)
+        self.on("a", schedule.done, entry["id"], now=due + 3)
+        self.on("b", schedule.update, entry["id"], {"message": "edited on b"}, now=due + 5)
+        self.exchange()
+        settled = self.on("a", schedule.get, entry["id"])
+        self.assertEqual((settled["status"], settled["message"]), ("done", "edited on b"))
+        self.assertIsNone(self.on("a", schedule.next_wake))
+        act = Mock(return_value={})
+        self.assertEqual(self.on("a", schedule.run_due, act, due + 30), [])
+        act.assert_not_called()
+        self.assertEqual(self.on("a", schedule.alerts), [])
+
     def test_a_newer_peer_edit_does_not_hold_a_repeating_entry_at_a_fired_time(self):
         entry = self.on("a", schedule.create, "reminder", message="stretch", in_="1h",
                         recurrence="daily", now=NOW)
