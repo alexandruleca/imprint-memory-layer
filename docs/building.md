@@ -121,7 +121,11 @@ The API refuses what the development server's pages load without an Origin, such
 
 A stable release of a commit that already had a dev prerelease builds it again as `vX.Y.Z`. Release from `main` once the dev prerelease has been tried.
 
-A release publishes every archive but Linux arm64. Each night [`arm64-nightly.yml`](../.github/workflows/arm64-nightly.yml) takes the newest stable release and the newest prerelease that lack `imprint-linux-arm64.tar.gz`, tests the tag and smokes the archive under qemu, then attaches the archive and its `SHA256SUMS` line; `gh workflow run arm64-nightly.yml -f tag=vX.Y.Z` does one release now ([ADR 0334](adr/0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md)).
+A release publishes every archive except Linux arm64.
+Each night [`arm64-nightly.yml`](../.github/workflows/arm64-nightly.yml) checks the newest stable release and the newest prerelease for a missing `imprint-linux-arm64.tar.gz` ([ADR 0334](adr/0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md)).
+For each missing archive, the tag's full Python suite runs on native Linux x64 and its Go checks, Python runtime and packaging tests and archive smoke run under arm64 emulation ([ADR 0505](adr/0505-linux-arm64-nightlies-run-the-full-python-suite-on-native-linux.md)).
+All must pass before the workflow attaches the archive and updates `SHA256SUMS`.
+Run `gh workflow run arm64-nightly.yml -f tag=vX.Y.Z` to build one release now.
 
 Analysis reads every commit since the last stable tag with Git's NUL record delimiter. A later fix or documentation commit cannot hide an earlier feature/breaking change. `scripts/test-release-versioning.py` exercises the actual workflow script against disposable Git histories: precedence, a forced bump, the first release, dev prerelease numbering, the dev skip rules, and the branch policy that admits only `main` and `dev` to packaging.
 
@@ -162,7 +166,10 @@ An automatic `main` Release requires successful push CI on the Release run's own
 Rerun the cancelled push CI with `gh run rerun <ci-run-id>`.
 After CI passes on that commit, rerun the failed Release gate with `gh run rerun <release-run-id> --failed`.
 
-CI jobs have explicit deadlines: 60 minutes each, 120 for the native Windows tests, and 180 for the job emulating arm64 (see [CI runners](ci-runners.md)). On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`. Browser tests still launch Chromium and fail if required runtime libraries are missing.
+CI test jobs get 60 minutes, or 120 for native Windows tests.
+The nightly emulated arm64 test and smoke jobs each get 90 minutes (see [CI runners](ci-runners.md)).
+On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`.
+Browser tests still launch Chromium and fail if required runtime libraries are missing.
 
 The separate [nightly Trivy security scan](security-scanning.md) checks source, dependency locks, configuration and secrets daily at 01:23 UTC, publishes reports and fails on high/critical findings. It also has a manual trigger.
 

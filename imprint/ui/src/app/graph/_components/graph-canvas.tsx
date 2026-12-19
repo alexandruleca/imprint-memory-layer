@@ -3,6 +3,7 @@
 import { useEffect, useImperativeHandle, useRef } from "react";
 import { EDGE_KINDS, nodeColor, readGraphTheme, shortLabel, type GraphTheme } from "./graph-style";
 import { ForceModel, prefersReducedMotion, type GraphDebug, type GraphViewProps, type SimNode } from "./graph-model";
+import { drawBadge, drawIslands, prominent } from "./graph-art";
 import { GraphTooltip, type TooltipHandle } from "./graph-tooltip";
 
 export type { GraphCanvasHandle, GraphForces } from "./graph-model";
@@ -144,10 +145,10 @@ class GraphView {
     return this.theme.dark;
   }
 
-  setData(nodes: GraphViewProps["nodes"], edges: GraphViewProps["edges"]) {
+  setData(nodes: GraphViewProps["nodes"], edges: GraphViewProps["edges"], layout: GraphViewProps["layout"]) {
     const animate = this.hasDrawn;
     const wasLarge = this.model.nodes.length > LARGE;
-    this.model.setData(nodes, edges);
+    this.model.setData(nodes, edges, layout);
     this.hover = null;
     if (wasLarge !== this.model.nodes.length > LARGE) this.resize();
     this.beginSettle(animate ? "animate" : "instant");
@@ -379,6 +380,8 @@ class GraphView {
 
     ctx.setTransform(dpr * cam.k, 0, 0, dpr * cam.k, dpr * cam.x, dpr * cam.y);
     ctx.lineCap = "round";
+    const detailed = model.nodes.length <= LARGE;
+    if (detailed) drawIslands(ctx, model.islands, fade * (hoverId || matches ? 0.55 : 1));
 
     // Strokes and fills are batched by style: a frame is a few paths, not
     // one canvas state change per element.
@@ -407,7 +410,9 @@ class GraphView {
         const ex = t.x - ux * (t.r + (kind.arrow ? 1 : 0)), ey = t.y - uy * (t.r + (kind.arrow ? 1 : 0));
         const path = strokes.path(color, a * fade, width, kind.dash);
         path.moveTo(s.x + ux * s.r, s.y + uy * s.r);
-        path.lineTo(kind.arrow ? ex - ux * 5 : ex, kind.arrow ? ey - uy * 5 : ey);
+        if (detailed && !kind.arrow && len > 80) {
+          path.quadraticCurveTo(s.x + dx / 2 + dy * 0.065, s.y + dy / 2 - dx * 0.065, ex, ey);
+        } else path.lineTo(kind.arrow ? ex - ux * 5 : ex, kind.arrow ? ey - uy * 5 : ey);
         if (kind.arrow && len > s.r + t.r + 6) {
           const head = fills.path(color, a * fade);
           head.moveTo(ex, ey);
@@ -436,12 +441,12 @@ class GraphView {
       // Search hits are drawn in ink, their rank cut out of them; a topic
       // map's topics in their group's colour.
       const color = node.rank !== undefined ? theme.focusRing
-        : node.kind === "topic" && node.group ? node.color : theme.kind[node.kind] || nodeColor(node);
+        : n.island?.hub.node.color ?? (node.group ? node.color : theme.kind[node.kind] || nodeColor(node));
       const a = alphaOf(n.id);
-      const strong = node.kind === "project" || !!node.focus || !!node.hub;
+      const strong = node.kind === "project" || prominent(n);
       const topic = node.kind === "topic";
       // Topics are rings; a hub is a solid disc its members gather round.
-      const fill = node.hub ? 0.9 : topic ? 0.1 : node.kind === "project" ? 0.95 : 0.85;
+      const fill = prominent(n) ? 1 : topic ? 0.12 : 0.9;
       if (n.r < dotBelow && !matches?.has(n.id) && n.id !== selectedId && n.id !== hoverId) {
         fills.path(color, a * Math.max(fill, 0.6)).rect(n.x - n.r, n.y - n.r, n.r * 2, n.r * 2);
         continue;
@@ -455,6 +460,12 @@ class GraphView {
       else if (topic && n.r >= detailBelow) circle(outlines.path(color, a, 1.5), n);
     }
     flush();
+
+    if (detailed) {
+      for (const n of model.nodes) {
+        if (prominent(n) && n.r * cam.k >= 8 && !outside(n.x, n.y, n.r)) drawBadge(ctx, n, alphaOf(n.id));
+      }
+    }
 
     // A search's hits carry their rank.
     if (emphasis && cam.k >= 0.6) {
@@ -486,13 +497,14 @@ class GraphView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const scale = Math.min(1.2, Math.max(0.85, cam.k));
     // A topic map's hubs always keep their labels.
-    const forced = (n: SimNode) => n.id === this.hover?.id || n.id === this.selectedId || !!n.node.focus || !!n.node.hub || !!this.matches?.has(n.id);
+    const forced = (n: SimNode) => n.id === this.hover?.id || n.id === this.selectedId || prominent(n) || !!this.matches?.has(n.id);
     const candidates: SimNode[] = [];
     for (const n of model.nodes) {
       const sx = n.x * cam.k + cam.x, sy = n.y * cam.k + cam.y;
       if (sx < -150 || sx > w + 150 || sy < -40 || sy > h + 40) continue;
       // Tiny far-away nodes go unlabelled until zoomed in.
       if (!forced(n) && n.r * cam.k < 3 && n.node.kind === "chunk") continue;
+      if (!forced(n) && model.nodes.length > 40 && n.r * cam.k < 9 && !this.model.adjacency.get(this.hover?.id ?? "")?.has(n.id)) continue;
       candidates.push(n);
     }
     candidates.sort((a, b) => Number(forced(b)) - Number(forced(a)) || b.priority - a.priority);
@@ -501,13 +513,13 @@ class GraphView {
     const placed: Array<{ n: SimNode; x: number; y: number; size: number; weight: number; text: string }> = [];
     for (const n of candidates) {
       if (placed.length >= LABEL_CAP) break;
-      const strong = n.node.kind === "project" || !!n.node.focus || !!n.node.hub;
+      const strong = n.node.kind === "project" || prominent(n);
       const weight = strong || n.id === this.selectedId ? 600 : 400;
-      const size = (strong ? 12 : 10.5) * scale;
-      const text = shortLabel(n.node.label);
+      const size = prominent(n) ? 13 : (strong ? 12.5 : 11.5) * scale;
+      const text = shortLabel(n.node.label, w < 640 ? 15 : 28);
       const tw = this.textWidth(text, weight, size);
-      const x = n.x * cam.k + cam.x, y = n.y * cam.k + cam.y + n.r * cam.k + 3;
-      const rect: [number, number, number, number] = [x - tw / 2 - 2, y, x + tw / 2 + 2, y + size + 3];
+      const x = n.x * cam.k + cam.x, y = n.y * cam.k + cam.y + n.r * cam.k + (prominent(n) ? 9 : 4);
+      const rect: [number, number, number, number] = [x - tw / 2 - 6, y - 4, x + tw / 2 + 6, y + size + 5];
       const cx0 = Math.floor(rect[0] / cell), cx1 = Math.floor(rect[2] / cell), cy0 = Math.floor(rect[1] / cell), cy1 = Math.floor(rect[3] / cell);
       let clear = true;
       for (let gx = cx0; gx <= cx1 && clear; gx++) {
@@ -536,7 +548,19 @@ class GraphView {
     for (const p of placed) {
       ctx.globalAlpha = alphaOf(p.n.id);
       ctx.font = `${p.weight} ${p.size}px ${this.font}`;
-      if (halo) ctx.strokeText(p.text, p.x, p.y);
+      if (prominent(p.n)) {
+        const half = this.textWidth(p.text, p.weight, p.size) / 2;
+        ctx.save();
+        ctx.fillStyle = theme.labelHalo;
+        ctx.strokeStyle = p.n.node.color;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.roundRect(p.x - half - 6, p.y - 4, half * 2 + 12, p.size + 8, 7);
+        ctx.fill();
+        ctx.globalAlpha *= 0.6;
+        ctx.stroke();
+        ctx.restore();
+      } else if (halo) ctx.strokeText(p.text, p.x, p.y);
       ctx.fillText(p.text, p.x, p.y);
     }
     return placed.length;
@@ -544,7 +568,7 @@ class GraphView {
 }
 
 export function GraphCanvas({
-  nodes, edges, showLabels, showEdges, forces, selectedId, matches, emphasis, insetBottom, insetLeft, onSelect, onOpen, ref,
+  nodes, edges, layout, showLabels, showEdges, forces, selectedId, matches, emphasis, insetBottom, insetLeft, onSelect, onOpen, ref,
 }: GraphViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<GraphView | null>(null);
@@ -684,18 +708,20 @@ export function GraphCanvas({
   }, []);
 
   // New data: lay it out (nodes the graph showed start where they were).
-  useEffect(() => { viewRef.current?.setData(nodes, edges); }, [nodes, edges]);
+  useEffect(() => { viewRef.current?.setData(nodes, edges, layout); }, [layout, nodes, edges]);
   useEffect(() => { viewRef.current?.setForces(forces); }, [forces]);
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const reframe = view.insetLeft !== insetLeft && view.settled;
     Object.assign(view, { showLabels, showEdges, selectedId, matches, emphasis, insetBottom, insetLeft });
+    if (reframe) view.frame(true);
     view.invalidate();
   }, [showLabels, showEdges, selectedId, matches, emphasis, insetBottom, insetLeft]);
 
   return (
     <div className="absolute inset-0">
-      <div ref={containerRef} className="absolute inset-0" data-graph-view="graph" />
+      <div ref={containerRef} className="absolute inset-0 bg-[radial-gradient(var(--border)_0.85px,transparent_1px)] bg-size-[22px_22px]" data-design={layout.design} data-graph-view="graph" />
       <GraphTooltip ref={tooltip} />
     </div>
   );

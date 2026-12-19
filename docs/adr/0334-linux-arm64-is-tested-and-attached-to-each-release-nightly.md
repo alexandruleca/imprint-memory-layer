@@ -3,9 +3,10 @@ title: ADR 0334 — Linux arm64 is tested and attached to each release nightly
 description: CI and the release build no longer run Linux arm64 under qemu; each night the newest stable release and prerelease without a Linux arm64 archive get one, tested, built, smoked and attached with its checksum.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-02
 - Amends: [ADR 0112](0112-ci-runs-on-the-owners-machines.md) — Linux arm64 jobs no longer run for pull requests and pushes; they run nightly for releases
+- Amended by: [ADR 0505](0505-linux-arm64-nightlies-run-the-full-python-suite-on-native-linux.md) — the full Python suite runs on native Linux x64 and the runtime and packaging tests also run under arm64 emulation
 - Related: [ADR 0333](0333-the-python-suite-runs-in-parallel-workers-in-ci.md) (the parallel suite), [ADR 0335](0335-releases-start-only-by-hand.md) (releases start by hand)
 
 ## Context
