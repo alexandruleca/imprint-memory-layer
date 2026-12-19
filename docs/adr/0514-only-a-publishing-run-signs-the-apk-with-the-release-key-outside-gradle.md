@@ -28,7 +28,7 @@ Gradle builds the arm64 release APK unsigned (`-PistaryoUnsignedRelease=true`) i
 
 **A container without network signs.**
 A second container from the same image, started with `--network none`, gets the unsigned APK and a key.
-It aligns native libraries to 16 KB with `zipalign`, signs with `apksigner` (schemes v2 and v3; v1 is left out because Android 7.0, the app's minimum, reads v2, and so is v4's separate file), and writes what `apksigner verify --print-certs` and `aapt2 dump badging` report.
+It aligns native libraries to 16 KB with `zipalign`, signs with `apksigner` (schemes v2 and v3; v1 is left out because Android 11, the app's minimum ([ADR 0515](0515-android-hosts-the-satellite-dashboard-only-while-unlocked.md)), reads v2, and so is v4's separate file; for an APK that needs Android 9 or later `apksigner verify` reports only v3, which those versions read, so the check asks for v2 only below that), and writes what `apksigner verify --print-certs` and `aapt2 dump badging` report.
 Passwords reach `apksigner` as `file:` arguments, never on a command line.
 On the runner, `scripts/android_release.py check` then requires one signer whose certificate's SHA-256 is the expected one, the release's version name and code, and a size within the budget; otherwise the job fails.
 
@@ -60,8 +60,8 @@ This replaces ADR 0513's "`publish` then leaves the APK out".
 - A missing or wrong signing secret stops every release, desktop included, until it is fixed; the `android` job's warning names the secrets.
 - A key that does not match the pinned certificate fails the job before anything is uploaded, so a release can never carry an APK that would not update installed phones.
 - A test build cannot update a release installation, or be updated by one, because its key differs: install it on a test phone or uninstall first.
-- Each run downloads Gradle, its plugins and Chaquopy's packages afresh; no cache is kept between runs.
-- The app has no JVM unit tests yet; the job runs `testArm64DebugUnitTest`, so the first ones run without a workflow change.
+- Each run downloads Gradle, its plugins, Node with the dashboard's npm packages, and Chaquopy's packages afresh; no cache is kept between runs.
+- The job runs `testArm64DebugUnitTest`, so the app's JVM unit tests (`android/app/src/test`) run in every release without a workflow change.
 - `build-release.yml`'s manual version default becomes `v0.0.0-dev.1`, because the version code needs `vX.Y.Z` or `vX.Y.Z-dev.N`.
 
 ## Invalidation conditions

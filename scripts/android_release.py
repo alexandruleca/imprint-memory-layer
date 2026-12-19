@@ -11,8 +11,8 @@ docs/building.md#android-app describes them, and ADRs 0513 and 0514 decide them.
 ``version`` prints the APK's ``name=`` and ``code=`` lines for ``$GITHUB_OUTPUT``.
 ``check`` reads what ``apksigner verify --verbose --print-certs`` and ``aapt2 dump
 badging`` said about the signed APK and fails unless exactly one certificate, the
-one named, signed it with schemes v2 and v3, its version is the release's, and it
-stays within the size budget.
+one named, signed it with scheme v3 (and v2 where the APK's minimum is below
+Android 9), its version is the release's, and it stays within the size budget.
 """
 import argparse
 import re
@@ -29,6 +29,10 @@ MAX_DEV = 98
 VERSION = re.compile(r'v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-dev\.([1-9]\d*))?')
 SIGNER = re.compile(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$', re.M)
 BADGING = re.compile(r"^package: name='([^']*)' versionCode='(\d+)' versionName='([^']*)'", re.M)
+MIN_SDK = re.compile(r"^minSdkVersion:'(\d+)'$", re.M)
+# Android 9 (API 28) and later read scheme v3, and apksigner checks an APK for the
+# lowest version it installs on: from there it no longer reports v2.
+V3_READERS = 28
 
 
 def version_code(version: str) -> tuple[str, int]:
@@ -64,12 +68,14 @@ def fingerprint(text: str) -> str:
     return value
 
 
-def signature_problems(verify: str, expected: str) -> list[str]:
-    """What is wrong with the signature ``apksigner verify --verbose --print-certs`` reported."""
+def signature_problems(verify: str, expected: str, min_sdk: int) -> list[str]:
+    """What is wrong with the signature ``apksigner verify --verbose --print-certs`` reported,
+    for an APK that installs from API level ``min_sdk``."""
     lines = set(verify.splitlines())
     if 'Verifies' not in lines:
         return ['apksigner did not verify the APK']
-    problems = [f'the APK is not signed with scheme {scheme}' for scheme in ('v2', 'v3')
+    schemes = ('v3',) if min_sdk >= V3_READERS else ('v2', 'v3')
+    problems = [f'the APK is not signed with scheme {scheme}' for scheme in schemes
                 if f'Verified using {scheme} scheme (APK Signature Scheme {scheme}): true' not in lines]
     signers = SIGNER.findall(verify)
     if 'Number of signers: 1' not in lines or len(signers) != 1:
@@ -87,11 +93,19 @@ def badging(text: str) -> tuple[str, int, str]:
     return match[1], int(match[2]), match[3]
 
 
+def min_sdk(text: str) -> int:
+    """The lowest API level the APK installs on, as ``aapt2 dump badging`` reported it."""
+    match = MIN_SDK.search(text)
+    if not match:
+        raise ValueError('aapt2 dump badging named no minSdkVersion')
+    return int(match[1])
+
+
 def check(apk: Path, version: str, verify: str, badging_text: str, expected: str,
           max_bytes: int = MAX_BYTES) -> list[str]:
     """Every reason the signed APK must not be released; empty when it may."""
     name, code = version_code(version)
-    problems = signature_problems(verify, expected)
+    problems = signature_problems(verify, expected, min_sdk(badging_text))
     package, built_code, built_name = badging(badging_text)
     if package != PACKAGE:
         problems.append(f'the APK is the package {package}, not {PACKAGE}')

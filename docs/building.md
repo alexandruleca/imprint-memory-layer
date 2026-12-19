@@ -190,8 +190,9 @@ How the job signs, and why a release waits for the APK, is [ADR 0514](adr/0514-o
 2. `scripts/android_release.py version` turns the release's version into the APK's version name and code, and fails on a version it cannot encode.
 3. In the image `cimg/android:2026.12.1`, pinned by digest in the workflow (Ubuntu 24.04, OpenJDK 17, Android platform 36, build-tools 36.0.0), `scripts/android-build-apk.sh` builds from a checkout that keeps no token, without any secret.
    uv 0.13.6, checked against `requirements/runtime-manifest.json`, installs the Python 3.13 that Chaquopy compiles with.
-   The Gradle 9.4.1 wrapper runs the app's JVM unit tests (`testArm64DebugUnitTest`; the app has none yet) and `assembleArm64Release` with `-PistaryoUnsignedRelease=true` and the version.
-   Gradle, its plugins and Chaquopy download what they need, so the runner needs network; nothing is cached between runs.
+   The Gradle 9.4.1 wrapper runs the app's JVM unit tests (`testArm64DebugUnitTest`, in `android/app/src/test`) and `assembleArm64Release` with `-PistaryoUnsignedRelease=true` and the version.
+   Before packaging, Gradle downloads Node 22 and runs `npm ci` and the dashboard's static export in `imprint/ui`, whose satellite page the app serves.
+   Gradle, its plugins, Node, npm and Chaquopy download what they need, so the runner needs network; nothing is cached between runs.
 4. A second container from the same image, without network, runs `scripts/android-sign-apk.sh`, and `scripts/android_release.py check` checks what it reports (below).
 5. A publishing run uploads the APK as the artifact `android-apk`, which `publish` requires.
 
@@ -217,13 +218,13 @@ A local build without the version properties is `0.0.0-local` with code 1.
 ### Signing and checks
 
 The signing container aligns native libraries to 16 KB with `zipalign -P 16` and signs with `apksigner` with schemes v2 and v3, keeping that alignment.
-v1 (JAR signing) is off, because Android 7.0, the app's minimum, reads v2, and v4 is off so no `.idsig` file comes out.
+v1 (JAR signing) is off, because Android 11, the app's minimum, reads v2, and v4 is off so no `.idsig` file comes out.
 Passwords reach `apksigner` and `keytool` as `file:` arguments, never on a command line.
 `zipalign -c -P 16` then checks the alignment, and the container writes what `apksigner verify --verbose --print-certs` and `aapt2 dump badging` report.
 
 `scripts/android_release.py check` fails the job unless:
 
-- `apksigner` verified the APK with schemes v2 and v3 and lists exactly one signer;
+- `apksigner` verified the APK with scheme v3 (and v2 too if the APK installed below Android 9, which reads only v2) and lists exactly one signer;
 - that signer's certificate SHA-256 is the expected one: for a release, the fingerprint committed in [`android/release-signing-cert.sha256`](../android/release-signing-cert.sha256);
 - the package is `com.istaryo.satellite` with the release's version name and code;
 - the APK is at most 40 MiB; the spike's release APK was 25.3 MiB ([report](evidence/2026-12-19-android-spike.md)).

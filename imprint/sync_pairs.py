@@ -23,6 +23,15 @@ from . import config, private_store
 # rotation. It belongs only in the authenticated paired exchange (ADR 0510).
 _local_push = None
 
+# Installed by the Android host before any store is opened. Keep wrapping
+# at the SQLite boundary so updates, retries and revocation use it too.
+_secret_store = None
+
+
+def set_secret_store(store) -> None:
+    global _secret_store
+    _secret_store = store
+
 
 def set_push_subscription(value: dict | None) -> None:
     """Offer this device's Web Push subscription, or withdraw it at the next handshake."""
@@ -46,13 +55,23 @@ def _database():
         conn.close()
 
 
-def _loaded(body):
+def _loaded(body, *, public=False):
     """A stored pairing as it applies now: a relay saved at a host the default
     relay has since moved from reads as the default relay where it is now
     (sync_ws.MOVED_RELAY_HOSTS), so the pairing syncs and shows through it.
     Nothing rewrites rows for it; a change to a pairing stores what it read."""
     from . import sync_ws
     record = json.loads(body)
+    if public:
+        # A dashboard status read never needs to open the device key.
+        record.pop('wrapped_secret', None)
+        record.pop('secret', None)
+    elif 'wrapped_secret' in record:
+        if _secret_store is None:
+            raise ValueError('This pairing needs its device key')
+        record['secret'] = _secret_store.unwrap(record['id'], record.pop('wrapped_secret'))
+    elif _secret_store is not None:
+        raise ValueError('Unprotected development pairing. Clear the spike app data and pair again.')
     if isinstance(record.get('relay'), str):
         with contextlib.suppress(ValueError):  # one it cannot read fails where it is used, as before
             record['relay'] = str(sync_ws.parse_relay(record['relay']))
@@ -64,14 +83,16 @@ def _all(conn):
 
 
 def pairs(*, public=False):
+    if not public:
+        with _database() as conn:
+            return _all(conn)
+    from . import sqlite_rows
     with _database() as conn:
-        records = _all(conn)
-    if public:
-        return [{'lets_peer_answer': False,
-                 **{k: v for k, v in record.items()
-                    if k not in {'secret', 'room', 'local_digest', 'remote_digest', 'peer_push'}}}
-                for record in records]
-    return records
+        rows = sqlite_rows.fetch(conn, 'SELECT body FROM pairs ORDER BY id')
+    return [{'lets_peer_answer': False,
+             **{k: v for k, v in _loaded(row['body'], public=True).items()
+                if k not in {'room', 'local_digest', 'remote_digest', 'peer_push'}}}
+            for row in rows]
 
 
 def get(pair_id):
@@ -83,6 +104,9 @@ def get(pair_id):
 
 
 def _put(conn, record):
+    if _secret_store is not None:
+        record = record.copy()
+        record['wrapped_secret'] = _secret_store.wrap(record['id'], record.pop('secret'))
     conn.execute('INSERT OR REPLACE INTO pairs VALUES (?, ?)', (record['id'], json.dumps(record)))
 
 
