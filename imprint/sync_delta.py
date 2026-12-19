@@ -222,16 +222,31 @@ class Stopped(Exception):
     """The session ended while a chunk was being prepared."""
 
 
+def _memory_chunks(workspace: str, mids: list[str], stop: threading.Event | None, peer_identity: str | None):
+    """The wanted memories, with their vectors, by ``CHUNK_RECORDS``."""
+    from . import sync_ws
+    from . import vectorstore as vs
+    from .device import TRANSFER_FIELDS
+    identity = config.embedding_identity()
+    for start in range(0, len(mids), CHUNK_RECORDS):
+        records = [sync_ws.memory_record(pl, identity, peer_identity) for pl in vs.retrieve_payloads(
+            mids[start:start + CHUNK_RECORDS], sync_ws.MEMORY_FIELDS + TRANSFER_FIELDS, workspace, with_vectors=True)]
+        if records:
+            # A GPU here runs the Privacy Filter for the other device (ADR 0122).
+            filtered = []
+            for at in range(0, len(records), FILTER_SLICE):
+                if stop is not None and stop.is_set():
+                    raise Stopped()
+                filtered += vs.filtered_for_peer(records[at:at + FILTER_SLICE])
+            yield _stream(memories=filtered)
+
+
 def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Event | None = None, *,
                   peer_identity: str | None = None):
     """The wanted records as small streams: memories and facts by
     ``CHUNK_RECORDS``, each source snapshot on its own. ``stop`` set ends
     the Privacy Filter's pass over a chunk at the next slice, raising
     :class:`Stopped`."""
-    from . import source_snapshots, sync_ws
-    from . import vectorstore as vs
-    from .device import TRANSFER_FIELDS
-
     # Rules first: the memories that follow are placed by them on arrival.
     from . import organize, placement_sync
     for dataset, export in (('placements', placement_sync.export), ('organize', organize.export)):
@@ -246,19 +261,11 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
         for records in person_notes_sync.export(workspace, keys['notes']):
             yield _stream(notes=records)
 
-    identity = config.embedding_identity()
     mids = keys.get('memories', [])
-    for start in range(0, len(mids), CHUNK_RECORDS):
-        records = [sync_ws.memory_record(pl, identity, peer_identity) for pl in vs.retrieve_payloads(
-            mids[start:start + CHUNK_RECORDS], sync_ws.MEMORY_FIELDS + TRANSFER_FIELDS, workspace, with_vectors=True)]
-        if records:
-            # A GPU here runs the Privacy Filter for the other device (ADR 0122).
-            filtered = []
-            for at in range(0, len(records), FILTER_SLICE):
-                if stop is not None and stop.is_set():
-                    raise Stopped()
-                filtered += vs.filtered_for_peer(records[at:at + FILTER_SLICE])
-            yield _stream(memories=filtered)
+    if mids:
+        # Only memories need the vector store: a device without one (a
+        # satellite phone) still sends the Board, Notes and the other extras.
+        yield from _memory_chunks(workspace, mids, stop, peer_identity)
 
     # After the memories, so the other device holds each one it is told waits.
     waiting = keys.get('backlog', [])
@@ -279,12 +286,14 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
             yield _stream(facts=facts[start:start + CHUNK_RECORDS])
 
     wanted_sources = set(keys.get('sources', []))
-    for meta in source_snapshots.list_metadata(workspace):
-        if _source_key(meta) in wanted_sources:
-            # Nothing, when a purge excluded the source after the manifests were swapped.
-            parts = list(source_snapshots.export_parts(workspace, [meta]))
-            if parts:
-                yield _stream(snapshot=parts)
+    if wanted_sources:
+        from . import source_snapshots
+        for meta in source_snapshots.list_metadata(workspace):
+            if _source_key(meta) in wanted_sources:
+                # Nothing, when a purge excluded the source after the manifests were swapped.
+                parts = list(source_snapshots.export_parts(workspace, [meta]))
+                if parts:
+                    yield _stream(snapshot=parts)
 
     if keys.get('core'):
         from . import core_memories

@@ -741,8 +741,6 @@ def process_import_buffer(
     sends them). Other profiles may omit it and let this device embed
     the memory (ADRs 0421, 0437).
     """
-    from . import vectorstore as vs
-
     try:
         from . import imprint_graph as kg
     except Exception:
@@ -763,6 +761,9 @@ def process_import_buffer(
     def import_memories(records: list[dict]) -> None:
         if not records:
             return
+        # Only memories need the vector store: a device without one (a
+        # satellite phone) still takes the Board, Notes and the other extras.
+        from . import vectorstore as vs
         # A memory older than a deletion this device holds stays deleted,
         # whoever sends it (ADR 0176).
         from . import sync_deletions

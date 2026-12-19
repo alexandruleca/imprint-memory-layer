@@ -2,7 +2,10 @@
 import asyncio
 import io
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -263,6 +266,40 @@ class SnapshotDeletionTests(unittest.TestCase):
             fresh['metadata']['updated_at'] = when + 20
             self.assertNotEqual(fresh['metadata']['manifest'][0]['id'], mid)
             self.assertTrue(source_snapshots.publish(fresh, 'default', imported=True))
+
+
+# Run in a process of its own where the vector store cannot be imported, as on
+# a device that has none (the Android satellite, Feature T-qyb18).
+_WITHOUT_VECTOR_STORE = """
+import json, os, sys
+sys.modules['imprint.vectorstore'] = None  # any import of it raises ImportError
+from imprint import config, sync_delta, sync_ws, tasks
+config.register_workspace('other')
+made = tasks.create('Made where there is no vector store', project='demo', workspace='default')
+keys = {dataset: [] for dataset in sync_delta.DATASETS}
+keys['tasks'] = sorted(tasks.sync_manifest('default'))
+lines = [line for chunk in sync_delta.export_chunks('default', keys) for line in chunk]
+path = os.path.join(os.environ['IMPRINT_DATA_DIR'], 'stream.jsonl')
+with open(path, 'w', encoding='utf-8') as out:
+    out.write(''.join(line + chr(10) for line in lines))
+stats = sync_ws.process_import_buffer(path, 'other', datasets=frozenset({'tasks'}))
+print(json.dumps({'made': made['id'], 'stats': stats,
+                  'arrived': [task['id'] for task in tasks.listing(workspace='other')]}))
+"""
+
+
+class ExtrasWithoutVectorStoreTests(unittest.TestCase):
+    def test_the_board_is_sent_and_stored_without_importing_the_vector_store(self):
+        with tempfile.TemporaryDirectory() as data:
+            env = {**os.environ, 'IMPRINT_DATA_DIR': data,
+                   'PYTHONPATH': os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1]),
+                                                               os.environ.get('PYTHONPATH')]))}
+            done = subprocess.run([sys.executable, '-c', _WITHOUT_VECTOR_STORE], env=env, capture_output=True,
+                                  text=True, encoding='utf-8', timeout=120)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            result = json.loads(done.stdout.strip().splitlines()[-1])
+            self.assertEqual(result['arrived'], [result['made']])
+            self.assertNotIn('memories', {k for k, v in result['stats'].items() if any(v.values())})
 
 
 if __name__ == '__main__':
