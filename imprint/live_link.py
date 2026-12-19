@@ -1015,7 +1015,9 @@ class Link:
         self.watched = self.watching = False
         self.theirs = self._told = None
         self.claims = False
-        self.peer_satellite = False
+        # peer_satellite stays, as seen_at does: the device is a satellite
+        # still while it sleeps, and the Dispatcher must not wait for it when
+        # the hello's write to its pairs failed. The next hello replaces it.
         self.serves, self._offered = frozenset(), ()
         for task in list(self._tasks):
             task.cancel()
@@ -1221,7 +1223,8 @@ def seen_at(fingerprint: str) -> float | None:
 
 
 def peer_is_satellite(fingerprint: str) -> bool:
-    """Whether that device said in its live hello that it is a satellite."""
+    """Whether that device said in its last live hello that it is a
+    satellite, up or not (ADR 0508)."""
     link = _links.get(fingerprint)
     return link is not None and link.peer_satellite
 
