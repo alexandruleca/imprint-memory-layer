@@ -446,6 +446,7 @@ The dashboard renews its watch for 15 seconds while the Agents page polls. A fai
 #### Requests from a satellite
 
 A device with `sync.satellite` on includes `satellite: true` and `claims: false` in its live hello. The other device writes that into its pairs with the satellite, carries it no claim and leaves it out of the devices its Dispatcher waits for; a satellite refuses a claim that reaches it anyway.
+The link keeps what the last hello said while the device sleeps, so a satellite stays left out even when writing it into the pairs failed.
 A home device names the operations it offers in `serves` and answers them only for a peer whose hello said it was a satellite ([ADR 0509](adr/0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)).
 An older device ignores the extra hello fields and refuses an unknown operation without dropping the link.
 
