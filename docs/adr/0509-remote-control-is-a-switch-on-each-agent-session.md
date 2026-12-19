@@ -44,7 +44,7 @@ The person decided on 2026-12-19:
   An exact id wins, and an ambiguous choice returns the list of sessions without changing any switch.
   The dashboard sends the id with the folder and authenticates a change as the person ([ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)).
   `istaryo rc` acts as the person, as `istaryo tasks` does: it writes this device's own store, which a process able to write the data folder could change anyway, so it gives an agent no reach its shell lacks, and it is refused in a Dispatched run.
-  `istaryo rc start` asks the dashboard, whose route takes the per-launch secret, so a terminal without that secret is told to use **New session**.
+  `istaryo rc start` fills in **New session** on the dashboard, and the person's Start there starts the session ([ADR 0512](0512-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
 
 **The agent sets it for its own session only.**
 - A new core MCP tool, `remote_control`, takes the actions `on`, `off` and `status`.

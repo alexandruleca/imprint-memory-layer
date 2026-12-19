@@ -15,13 +15,14 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useNow } from "@/components/timestamp";
 import {
   getHostedClients, getHostedConversation, getHostedModels, getHostedOptions, getHostedSessions, sendHostedMessage, startHosted,
   stopHosted,
-  type BoardTask, type HostedClient, type HostedEntry, type HostedList, type HostedOffer, type HostedOptions, type HostedSession,
+  type BoardTask, type HostedClient, type HostedStartRequest, type HostedEntry, type HostedList, type HostedOffer, type HostedOptions, type HostedSession,
 } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
@@ -148,6 +149,13 @@ export function HostedSessions({ now, controls }: { now: Date; controls: Readonl
   );
 }
 
+/** New session as `istaryo rc start` filled it in (ADR 0512), for components/agents/hosted-start-requests.tsx. */
+export function AskedHostedSession(props: {
+  asked: HostedStartRequest; open: boolean; onOpenChange: (open: boolean) => void; onStarted: (session: HostedSession) => void;
+}) {
+  return <NewHostedSession {...props} />;
+}
+
 /** Ask before stopping: it ends the client and everything it started. */
 export function StopHosted({ session, onOpenChange, onStopped }: {
   session: HostedSession | null; onOpenChange: (open: boolean) => void; onStopped: () => void;
@@ -182,22 +190,27 @@ export function StopHosted({ session, onOpenChange, onStopped }: {
  * reached. For a Task (ADR 0297) the project is the
  * Task's, the person already chose a client, the Task is the first message and the person
  * may add a note after it. */
-function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
+function NewHostedSession({ open, onOpenChange, onStarted, task = null, asked = null }: {
   open: boolean; onOpenChange: (open: boolean) => void; onStarted: (session: HostedSession) => void; task?: TaskToWork | null;
+  /** What `istaryo rc start` filled in (ADR 0512): the project, the client and remote control. */
+  asked?: HostedStartRequest | null;
 }) {
   const [options, setOptions] = useState<HostedOptions | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [project, setProject] = useState<string | null>(null);
   const [clients, setClients] = useState<{ project: string; list: HostedClient[]; error: string | null } | null>(null);
-  const [wanted, setWanted] = useState<string | null>(null);
+  const [wanted, setWanted] = useState<string | null>(asked?.client ?? null);
   const [models, setModels] = useState<{ project: string; client: string; offer: HostedOffer | null; error: string | null } | null>(null);
   const [model, setModel] = useState(DEFAULT_MODEL);
   const [mode, setMode] = useState("agent");
   const [text, setText] = useState("");
+  const [remote, setRemote] = useState(asked?.remote_control ?? false);
   const [busy, setBusy] = useState(false);
   const textId = useId();
+  const remoteId = useId();
 
-  const taskProject = task?.project ?? null;
+  // A Task's project, or the one a terminal asked for: shown, with the reason, even where it cannot run.
+  const taskProject = task?.project ?? asked?.project ?? null;
   useEffect(() => {
     if (!open) return;
     let alive = true;
@@ -260,7 +273,7 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
     try {
       const chosenModel = model === DEFAULT_MODEL ? null : model;
       const { session } = await startHosted(task ? { task: task.id, client: task.client.client, text, model: chosenModel, mode: chosenMode }
-        : { project, client: client!, text, model: chosenModel, mode: chosenMode });
+        : { project, client: client!, text, model: chosenModel, mode: chosenMode, ...(remote ? { remote_control: true } : {}) });
       setText("");
       onOpenChange(false);
       onStarted(session);
@@ -287,6 +300,11 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
         </DialogHeader>
         <form className="grid gap-3.5" aria-label={heading}
           onSubmit={(e) => { e.preventDefault(); void start(); }}>
+          {asked && (
+            <p className="text-xs text-muted-foreground" data-testid="hosted-asked">
+              Filled in from a terminal with <code>istaryo rc start</code>. Nothing starts until you write the first message and press Start.
+            </p>
+          )}
           {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
           {!options && !error && <div className="flex justify-center py-4"><Spinner /></div>}
           {options && full && (
@@ -364,6 +382,15 @@ function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
                   maxLength={task ? 4000 : 20000} placeholder={task ? "Optional: sent after the Task" : "What should it do?"}
                   onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void start(); } }} />
               </div>
+              {!task && (
+                <div className="grid gap-1">
+                  <label className="flex w-fit items-center gap-2 text-sm font-medium">
+                    <Switch checked={remote} onCheckedChange={setRemote} aria-describedby={remoteId} />
+                    Remote control
+                  </label>
+                  <p id={remoteId} className="text-[11px] text-muted-foreground">Lets your paired devices and phone drive this session.</p>
+                </div>
+              )}
               {notice && <Confinement text={notice} sandbox={!!chosenClient?.sandbox} />}
               {busy && chosenClient?.sandbox && (
                 <p className="text-xs text-muted-foreground" role="status">Preparing {clientLabel} for this project takes some seconds…</p>

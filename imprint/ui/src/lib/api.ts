@@ -1573,10 +1573,19 @@ export function getHostedModels(project: string, client: string) {
   return fetchAPI<HostedOffer>(`/api/agents/hosted/models?${new URLSearchParams({ project, client })}`);
 }
 /** A session in `project` with `text` first; or, with `task`, one on that Task in its project, `text` a note after it. */
-export function startHosted(body: ({ project: string; task?: never } | { task: string; project?: never }) & {
+export function startHosted(body: ({ project: string; task?: never; remote_control?: boolean } | { task: string; project?: never }) & {
   text: string; client?: string; model?: string | null; mode?: string;
 }) {
   return fetchAPI<{ session: HostedSession }>("/api/agents/hosted", { method: "POST", body: JSON.stringify(body) });
+}
+/** What `istaryo rc start` asked for (ADR 0512): New session to show filled in. It starts nothing and carries no message. */
+export type HostedStartRequest = { id: string; client: string; project: string; cwd: string | null; remote_control: boolean; at: number };
+export function getHostedStartRequest() {
+  return fetchAPI<{ request: HostedStartRequest | null }>("/api/agents/hosted/request");
+}
+/** The person started the session or closed the form: the request stops waiting. */
+export function endHostedStartRequest(id: string) {
+  return fetchAPI<{ request: null }>(`/api/agents/hosted/request/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 /** The session and the entries of its record changed after `after` (0: all of it). */
 export function getHostedConversation(id: string, after = 0) {

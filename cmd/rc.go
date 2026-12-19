@@ -13,7 +13,8 @@ const rcUsage = `Usage: istaryo rc
        istaryo rc on|off [session]
        istaryo rc start <client> [folder]
   Lists this folder's sessions and their remote-control switches, turns one on or off,
-  or starts a hosted session with its switch on (cursor, grok or opencode).`
+  or opens New session on your dashboard with the client (cursor, grok or opencode),
+  this folder and remote control filled in, for you to start.`
 
 // parseRC checks `istaryo rc` arguments before Python runs.
 // A bare `rc` lists; on and off take an optional session; start takes a client and an optional folder.
@@ -42,8 +43,9 @@ func parseRC(args []string) error {
 	}
 }
 
-// RC lists and sets each session's remote-control switch, and starts a
-// hosted session with its switch on (ADR 0509). Implemented by imprint.cli_rc.
+// RC lists and sets each session's remote-control switch (ADR 0509), and fills
+// in New session on the person's dashboard for them to start (ADR 0512).
+// Implemented by imprint.cli_rc.
 func RC(args []string) {
 	if err := parseRC(args); err != nil {
 		output.Fail(err.Error())

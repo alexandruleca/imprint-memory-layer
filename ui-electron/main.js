@@ -237,6 +237,25 @@ let needsYou = 0;
 let needsYouListed = false;
 let waitingSeen = null;
 const waitingNotes = new Set();
+// `istaryo rc start` asks for New session filled in (ADR 0512). The dashboard
+// shows the form on its own; this brings its window forward when a new request
+// comes. The request starts nothing: only the person's Start in the form does.
+const START_REQUEST_POLL = 3000;
+let startRequestSeen = null;
+let startRequestAsked = false;
+async function refreshStartRequest() {
+  if (quitting || phase !== 'ready' || startRequestAsked) return;
+  startRequestAsked = true;
+  try {
+    const id = (await apiJSON('/api/agents/hosted/request'))?.request?.id;
+    const asked = typeof id === 'string' && /^[a-f0-9]{16}$/.test(id) ? id : null;
+    if (asked && asked !== startRequestSeen) showWindow();
+    startRequestSeen = asked;
+  } finally {
+    startRequestAsked = false;
+  }
+}
+
 function waitingAgent(value) {
   if (!value || typeof value !== 'object' || typeof value.id !== 'string' || !/^[a-f0-9]{1,64}$/.test(value.id)) return null;
   const text = (item, limit) => (typeof item === 'string' ? item.slice(0, limit) : '');
@@ -478,6 +497,7 @@ async function openDashboard(id) {
   void orbChoice().then(() => refreshTray(true));
   void refreshWaiting();
   setInterval(refreshWaiting, WAITING_POLL);
+  setInterval(refreshStartRequest, START_REQUEST_POLL);
   thumbnailTimer ??= setInterval(renderThumbnails, THUMBNAIL_TICK);
 }
 

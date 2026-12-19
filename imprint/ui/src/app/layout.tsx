@@ -9,6 +9,7 @@ import { BoardAlerts } from "@/components/board-alerts";
 import { SearchFirstAlerts } from "@/components/agents/search-first";
 import { RecorderBridge } from "@/components/recorder-bridge";
 import { RootApprovalDialog } from "@/components/root-approval-dialog";
+import { HostedStartRequests } from "@/components/agents/hosted-start-requests";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Tours } from "@/components/tour/tours";
@@ -59,7 +60,7 @@ export default function RootLayout({
       </head>
       <body className="h-full bg-background text-foreground flex">
         <TooltipProvider>
-          <DashboardShell overlays={<><Heartbeat /><RootApprovalDialog /><JobToasts /><ReminderAlerts /><BoardAlerts /><SearchFirstAlerts /><RecorderBridge /><Tours /><Toaster /></>}>{children}</DashboardShell>
+          <DashboardShell overlays={<><Heartbeat /><RootApprovalDialog /><HostedStartRequests /><JobToasts /><ReminderAlerts /><BoardAlerts /><SearchFirstAlerts /><RecorderBridge /><Tours /><Toaster /></>}>{children}</DashboardShell>
         </TooltipProvider>
       </body>
     </html>

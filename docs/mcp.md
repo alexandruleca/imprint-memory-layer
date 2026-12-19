@@ -38,7 +38,7 @@ The tool accepts only the action and reports whether remote control is on or off
 It returns no link, token, key or address and pairs nothing.
 Every action is refused in a Dispatched run, even when the person has enabled its switch.
 The switch stays on this device until the session ends.
-The person lists and sets switches with `istaryo rc`, and starts a hosted session with its switch on using `istaryo rc start`.
+The person lists and sets switches with `istaryo rc`, and opens **New session** with remote control on using `istaryo rc start`, for the person to start.
 The [settings](configuration.md#all-settings) apply to new sessions, and [the built-in skill](skills.md#built-in-skills-and-forks) handles requests in plain language.
 [ADR 0509](adr/0509-remote-control-is-a-switch-on-each-agent-session.md) describes the proposed controller and the switch it will use.
 

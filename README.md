@@ -260,7 +260,8 @@ istaryo rc                 # sessions in this folder and whether remote control 
 istaryo rc on|off [session]
                            # turn remote control on or off: the only session here, or one named by id or unique prefix
 istaryo rc start <client> [folder]
-                           # start a hosted session with remote control on (cursor, grok or opencode)
+                           # open New session on your dashboard with the client (cursor, grok or opencode),
+                           # this folder and remote control filled in; you write the first message and press Start
 # Heavy jobs (ingest/refresh/retag/scrub/ingest-url/refresh-urls) serialize via a
 # shared queue lock. If another job is already running, the CLI hands its job to
 # the dashboard's queue (an identical waiting job absorbs it) or waits; with
