@@ -1,11 +1,11 @@
 ---
-title: ADR 0507 — A browser paired by QR controls remote sessions and approves with a passkey
+title: ADR 0509 — A browser paired by QR controls remote sessions and approves with a passkey
 description: A phone's browser, or any browser, becomes a controller of one device by scanning a QR code with a one-time token valid for 10 minutes and confirming a 6-character code on the device; its key stays non-extractable in the browser, a passkey confirms every Allow, Allow always and session start, it acts under permissions and a workspace scope of its own, the device checks every request, and it is revoked at once or expires after 30 unused days.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (would amend it once accepted: who may act on this device's agents from elsewhere: also a browser controller paired with this device, under permissions of its own and with a passkey for each approval; and a controller's request that a paired device forwards runs under ADR 0252's grant to that device and names both), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) (answering prompts), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (messages), [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (stopping a Dispatched run), [ADR 0024](0024-enforce-local-service-boundaries.md) and [ADR 0355](0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md) (the dashboard answers only this device), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (a key kept in the URL's fragment), [ADR 0506](0506-remote-control-is-a-switch-on-each-agent-session.md), [ADR 0508](0508-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), [ADR 0509](0509-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md), [ADR 0510](0510-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md), [ADR 0511](0511-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Artifact A-h26zc
+- Related: [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) (would amend it once accepted: who may act on this device's agents from elsewhere: also a browser controller paired with this device, under permissions of its own and with a passkey for each approval; and a controller's request that a paired device forwards runs under ADR 0252's grant to that device and names both), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) (answering prompts), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (messages), [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (stopping a Dispatched run), [ADR 0024](0024-enforce-local-service-boundaries.md) and [ADR 0355](0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md) (the dashboard answers only this device), [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (a key kept in the URL's fragment), [ADR 0508](0508-remote-control-is-a-switch-on-each-agent-session.md), [ADR 0510](0510-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), [ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md), [ADR 0512](0512-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md), [ADR 0513](0513-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Artifact A-h26zc
 
 ## Context
 
@@ -30,7 +30,7 @@ The person decided on 2026-12-19:
 - A controller is an installable web app in a phone's browser, or any browser.
   It holds no memories, syncs nothing and is not a paired device.
 - Its page is served from the independent viewer's origin, never by the relay.
-- It pairs with one device, which keeps its record: a name, its ECDH public key, its passkey's public key, its push subscription ([ADR 0511](0511-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md)), its permissions and scope, when it was last seen, and whether it is revoked.
+- It pairs with one device, which keeps its record: a name, its ECDH public key, its passkey's public key, its push subscription ([ADR 0513](0513-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md)), its permissions and scope, when it was last seen, and whether it is revoked.
 
 **Pairing by QR.**
 1. The person opens **Devices → Add a controller**, or runs `istaryo rc pair`, and the device shows a QR code.
@@ -45,10 +45,10 @@ The person decided on 2026-12-19:
 
 After the confirmation the token opens nothing; access lives in the phone's key.
 Only the person pairs a controller, from the dashboard or the CLI.
-No MCP tool can ([ADR 0506](0506-remote-control-is-a-switch-on-each-agent-session.md)).
+No MCP tool can ([ADR 0508](0508-remote-control-is-a-switch-on-each-agent-session.md)).
 
 **A passkey for what runs or starts something.**
-- Allow, Allow always and starting a session ([ADR 0510](0510-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)) each need a WebAuthn assertion with user verification, every time.
+- Allow, Allow always and starting a session ([ADR 0512](0512-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)) each need a WebAuthn assertion with user verification, every time.
 - The phone signs the prompt's id and the decision, and the device verifies the signature against the passkey registered at pairing before it acts.
 - Deny, messages, prompts and stops need the controller's key alone.
 - Whether answering a choice question or a plan needs the passkey is open: decision 4 names Allow, Allow always and starting a session.
@@ -59,17 +59,17 @@ No MCP tool can ([ADR 0506](0506-remote-control-is-a-switch-on-each-agent-sessio
   - `write`: messages and prompts;
   - `approve`: answers to permission prompts and questions;
   - `stop`: stopping a turn or a Dispatched run;
-  - `start`: new sessions ([ADR 0510](0510-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)).
-- It sees only the sessions with remote control on ([ADR 0506](0506-remote-control-is-a-switch-on-each-agent-session.md)) in the workspaces the person scoped it to.
+  - `start`: new sessions ([ADR 0512](0512-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)).
+- It sees only the sessions with remote control on ([ADR 0508](0508-remote-control-is-a-switch-on-each-agent-session.md)) in the workspaces the person scoped it to.
 - Which permissions a new controller holds by default is open.
 
 **The device checks every request.**
-- A remote host in the dashboard server takes the controller's requests from the relay ([ADR 0508](0508-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md)).
+- A remote host in the dashboard server takes the controller's requests from the relay ([ADR 0510](0510-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md)).
 - For each one it checks that the controller is known, not revoked and not expired, that it holds the permission, that the session's switch is on and its workspace in scope, that the prompt still waits, and, where needed, the passkey's signature.
 - Only then does it act, through the same code as Live and the conversation panel ([ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)).
   What the controller checks serves only its display, as on a paired device.
 - The dashboard API stays on loopback: the remote host calls that code inside the server.
-- It reuses the live link's handlers for `watch`, `live`, `trail`, `message`, `answer` and `stop`, and adds `prompt` and `cancel` ([ADR 0509](0509-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)), `start` ([ADR 0510](0510-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)) and `push` ([ADR 0511](0511-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md)).
+- It reuses the live link's handlers for `watch`, `live`, `trail`, `message`, `answer` and `stop`, and adds `prompt` and `cancel` ([ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)), `start` ([ADR 0512](0512-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)) and `push` ([ADR 0513](0513-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md)).
   It does not serve `claim` to a controller.
 - What it sends is redacted at the source by the existing readers of Live and of the conversation.
 
@@ -102,7 +102,7 @@ A-h26zc weighed these across its versions; the first three were the person's dec
 
 - A phone without Istaryo reaches the person's agents after one pairing, with no account and no open port.
 - The Android app is unaffected: it stays a paired device on the live link, under ADR 0252.
-- A controller with `write` sends prompts without a passkey, and to a remote-ready session a prompt is the person's turn ([ADR 0509](0509-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
+- A controller with `write` sends prompts without a passkey, and to a remote-ready session a prompt is the person's turn ([ADR 0511](0511-istaryo-hosts-claude-code-and-codex-so-every-client-can-run-remote-ready.md)).
   An agent may then do whatever its client allows without asking.
 - The passkey proves the person was present when it signed; it does not prove what the page showed them.
   The viewer's code stays trusted ([threat model](../threat-model.md#remote-control)).

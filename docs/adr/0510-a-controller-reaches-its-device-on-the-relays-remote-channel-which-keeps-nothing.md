@@ -1,15 +1,15 @@
 ---
-title: ADR 0508 — A controller reaches its device on the relay's /_remote channel, which keeps nothing
+title: ADR 0510 — A controller reaches its device on the relay's /_remote channel, which keeps nothing
 description: A device keeps a WebSocket to the relay's /_remote path and announces a hash of each controller's key, as it announces link proofs on /_share; a controller connects by its id, the relay forwards frames sealed end to end that it cannot read, within ADR 0383's limits and routed between instances as ADR 0415 routes links, and it keeps nothing.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (`/_share` and its proofs), [ADR 0413](0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md) (who may connect to `/_share`), [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) and [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) (the relay's limits), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) and [ADR 0416](0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md) (several instances), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link's frames), [ADR 0506](0506-remote-control-is-a-switch-on-each-agent-session.md), [ADR 0507](0507-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md), [sync](../sync.md#end-to-end-encryption), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Artifact A-h26zc
+- Related: [ADR 0412](0412-public-links-pass-through-a-relay-that-keeps-nothing.md) (`/_share` and its proofs), [ADR 0413](0413-only-devices-holding-the-relay-operators-share-token-may-share-through-it.md) (who may connect to `/_share`), [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) and [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) (the relay's limits), [ADR 0415](0415-relay-instances-find-each-other-and-forward-connections.md) and [ADR 0416](0416-relay-instances-drain-on-shutdown-and-free-dead-roles.md) (several instances), [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link's frames), [ADR 0508](0508-remote-control-is-a-switch-on-each-agent-session.md), [ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md), [sync](../sync.md#end-to-end-encryption), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Artifact A-h26zc
 
 ## Context
 
-A controller is a browser page ([ADR 0507](0507-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+A controller is a browser page ([ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 The device it controls is a laptop or a server behind a router, and the dashboard answers only loopback.
 Neither can reach the other directly, so both must connect out to a meeting point.
 
@@ -26,7 +26,7 @@ A-h26zc's design keeps it on the person's devices, and the relay keeps nothing.
 **The device keeps one more connection.**
 - A device with controllers keeps a WebSocket to `/_remote` on the relay it syncs through, beside its `/_share` connection, while its dashboard server runs.
 - On it the device announces a hash of each of its controllers' keys, as it announces link proofs on `/_share`.
-  It withdraws a controller's hash when the controller is revoked or expires ([ADR 0507](0507-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+  It withdraws a controller's hash when the controller is revoked or expires ([ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 - The relay keeps only an in-memory map from what was announced to the connection that announced it.
 
 **A controller connects by its id.**
@@ -37,7 +37,7 @@ A-h26zc's design keeps it on the person's devices, and the relay keeps nothing.
 - Over WSS, every frame between a controller and its device is sealed with AES-256-GCM, under keys derived with HKDF from a P-256 ECDH between the controller's key and the device's.
   The relay forwards frames it cannot read.
 - Inside the seal, frames are versioned and bounded as on the live link: a hello that names the version, requests that get an answer or a refusal, and a limit on a frame's size ([ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md)).
-  The operations a device serves are those of [ADR 0507](0507-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md).
+  The operations a device serves are those of [ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md).
 
 **Limits.**
 - Connections to `/_remote` count against ADR 0383's connection limits per process and per address, as `/_share` connections do.
