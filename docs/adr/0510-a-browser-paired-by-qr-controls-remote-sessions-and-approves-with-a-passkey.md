@@ -61,7 +61,7 @@ No MCP tool can ([ADR 0509](0509-remote-control-is-a-switch-on-each-agent-sessio
   - `stop`: stopping a turn or a Dispatched run;
   - `start`: new sessions ([ADR 0513](0513-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)).
 - It sees only the sessions with remote control on ([ADR 0509](0509-remote-control-is-a-switch-on-each-agent-session.md)) in the workspaces the person scoped it to.
-- Which permissions a new controller holds by default is open.
+- A new controller holds `see`, `write`, `approve` and `stop`; `start` is off until the person turns it on, since it needs another device's grant ([ADR 0513](0513-a-controller-or-paired-device-starts-a-session-on-a-device-that-lets-it.md)).
 
 **The device checks every request.**
 - A remote host in the dashboard server takes the controller's requests from the relay ([ADR 0511](0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md)).
@@ -109,7 +109,9 @@ A-h26zc weighed these across its versions; the first three were the person's dec
 - A non-extractable key in IndexedDB and a passkey are both bound to an origin, so the controller page needs one stable origin on the viewer's domain; which name it takes is open.
   A browser that clears the site's data loses its key and is paired again.
 - On iOS, notifications reach only a page added to the home screen.
-- How the 6-character code is derived from the pairing, and how the scanning browser first reaches the device, are open; Remote control 05 and 06 (Tasks T-c12ep, T-d286x) settle them.
+- The scanning browser reaches the device on the relay by the hash of the QR's token, which the device announces until a browser takes it.
+  The code is derived with the join's keys from an ECDH exchange that the token joins, so a relay that knows only the hash cannot sit between the two ([sync](../sync.md#remote-control-channel)).
+- The passkey is registered once, within 10 minutes of the confirmation, and never replaced: whoever holds a controller's key alone cannot swap in a passkey of their own, and a lost passkey means pairing again.
 
 ## Invalidation conditions
 
@@ -120,6 +122,7 @@ A-h26zc weighed these across its versions; the first three were the person's dec
 
 ## Validation
 
-Proposed: nothing is built yet.
-Remote control 02 (Task T-wwn1c) checks WebAuthn on the viewer's origin.
-Remote control 06 (Task T-d286x) builds pairing, the remote host and the Devices page, 07 (Task T-ykma5) the controller page, and 10 (Task T-x8ysj) the forwarding to other devices.
+Proposed.
+Remote control 06 (Task T-d286x) built pairing, the remote host, **Devices → Controllers** and `istaryo rc pair`, `controllers` and `revoke`.
+[`test_remote_host.py`](../../tests/test_remote_host.py) runs them over the relay built from the checkout, with a browser and a software passkey in Python: the token works once and for 10 minutes, pairing waits for the code, a controller sees only switched-on sessions in its workspaces, a revoked one is cut off at once, and Allow reaches the permission hook only with a valid passkey, naming the controller.
+Remote control 02 (Task T-wwn1c) checks WebAuthn on the viewer's origin, 07 (Task T-ykma5) builds the controller page, and 10 (Task T-x8ysj) the forwarding to other devices.

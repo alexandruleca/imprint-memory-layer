@@ -384,7 +384,7 @@ The dashboard renews its watch for 15 seconds while the Agents page polls. A fai
 
 ### Remote control channel
 
-A relay also carries remote control between a device and the browsers that control it, on `/_remote` at the relay's own address ([ADR 0511](adr/0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: the relay's side is built, and no device or browser uses it yet).
+A relay also carries remote control between a device and the browsers that control it, on `/_remote` at the relay's own address ([ADR 0511](adr/0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: the relay's side and the device's are built, and the controller page is not yet).
 A device holds one WebSocket to `/_remote` and announces a hash of each controller's key, or of the pairing secret its QR carries ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 The relay answers with the id it derives from each hash, and a controller opens `/_remote/<id>`.
 The relay joins the two and passes every frame on unchanged, sealed end to end, reading none of it; the messages are described in [`relay_remote.go`](../cmd/relay_remote.go).
@@ -398,6 +398,16 @@ The relay joins the two and passes every frame on unchanged, sealed end to end, 
   A controller may send 100 frames at once and 50 a second, a device 400 and 200, and either is closed with 1008 past that.
   Each direction of a join may fall 4 MiB behind, and all the joins of an instance 128 MiB: past that the join is closed with 1013, never the device or its other controllers.
   A side that takes nothing for 5 seconds more is cut off without the close frame.
+
+Inside a join, the device's remote host ([`remote_host.py`](../imprint/remote_host.py)) and the browser speak this protocol ([`remote_crypto.py`](../imprint/remote_crypto.py)):
+
+- **Pairing QR.** `https://<viewer>/remote#v=1&r=<relay>&d=<device key hash>&t=<token>`: the relay, the hash of the device's P-256 key and a 32-byte token, in the fragment.
+  The device announces the token's hash (SHA-256 of `imprint-remote-pair-v1\0` and the token) until a browser takes it, for 10 minutes at most.
+- **Hellos.** The device sends the first frame in clear, `{"remote":1,"key","nonce"}`, and the browser answers with its own; a browser checks that the device's key matches `d`, and a returning controller must speak with the key its id names.
+- **Keys.** HKDF-SHA-256 over the ECDH secret, salted with both nonces and bound to both keys, gives one AES-256-GCM key each way and the 6-letter code both screens show.
+  While pairing, the token joins the secret, so a relay that saw the announcement but not the QR derives other keys and another code, and its frames do not open.
+- **Requests.** Every later frame is sealed: `{id, op, body}` from the browser, `{id, ok, body}` or `{id, ok:false, error}` from the device, and pushes: `live` while the browser watches, `paired` when the person confirms, `ended` with a reason before the device closes the join.
+  The device answers `whoami`, `passkey` (once, within 10 minutes of pairing), `watch`, `live`, `trail`, `message`, `answer` and `stop`, never `claim`, and checks the controller again before each.
   Its connections count against the connection limits above, and the relay pings them as it pings room members.
 - **Several instances.** A device's connection stays where it arrived, which registers its ids with their homes; a controller is forwarded to its id's home and on to that instance.
 - **Turning it off.** `istaryo relay --no-remote` turns the channel off: both paths answer 404, as any other path off the root, and `/health` says `"remote": false`.

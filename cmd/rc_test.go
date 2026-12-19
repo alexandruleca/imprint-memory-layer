@@ -18,6 +18,10 @@ func TestParseRCAcceptsListOnOffAndStart(t *testing.T) {
 		{"start", "cursor"},
 		{"start", "grok", "/work/app"},
 		{"start", "opencode", "."},
+		{"pair"},
+		{"pair", "--relay", "wss://relay.example"},
+		{"controllers"},
+		{"revoke", "c-abc234"},
 	}
 	for _, args := range ok {
 		if err := parseRC(args); err != nil {
@@ -28,7 +32,13 @@ func TestParseRCAcceptsListOnOffAndStart(t *testing.T) {
 
 func TestParseRCRefusesUnknownAndExtraArguments(t *testing.T) {
 	bad := [][]string{
-		{"pair"},
+		{"pair", "wss://relay.example"},
+		{"pair", "--relay"},
+		{"pair", "--relay", ""},
+		{"pair", "--relay", "wss://a", "extra"},
+		{"controllers", "c-abc234"},
+		{"revoke"},
+		{"revoke", "c-abc234", "c-def567"},
 		{"on", "a", "b"},
 		{"off", "a", "b"},
 		{"start"},

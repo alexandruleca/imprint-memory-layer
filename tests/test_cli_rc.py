@@ -15,7 +15,7 @@ import uvicorn
 
 from dashboard_client import dashboard_client
 from imprint import agent_activity as activity
-from imprint import cli_rc, remote_control, tasks_tool, workspace_policy
+from imprint import cli_rc, remote_control, remote_controllers, remote_crypto, tasks_tool, workspace_policy
 from imprint.api import app
 from imprint.hosted import sessions
 
@@ -209,3 +209,88 @@ class CliRcStartTests(unittest.TestCase):
             self.assertIn('Remote control 08', err)
         client = dashboard_client(app)
         self.assertEqual(client.get('/api/agents/hosted').json()['sessions'], [])
+
+
+class CliRcControllersTests(unittest.TestCase):
+    """``istaryo rc pair``, ``controllers`` and ``revoke`` (ADR 0510)."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = {key: value for key, value in os.environ.items() if key != 'IMPRINT_DISPATCH_RUN'}
+        self.enterContext(patch.dict(os.environ, {**env, 'IMPRINT_DATA_DIR': temp.name, 'IMPRINT_WORKSPACE': 'default'},
+                                     clear=True))
+        self.enterContext(patch.object(remote_controllers, 'viewer_origin', return_value='https://viewer.example'))
+        self.enterContext(patch.object(remote_controllers, 'default_relay', return_value='wss://relay.example'))
+        self.enterContext(patch.object(cli_rc, '_ui_state', return_value={'pid': 1, 'port': 8420}))
+        self.enterContext(patch.object(cli_rc, '_interactive', return_value=True))
+        self.browser = remote_crypto.public_raw(remote_crypto.new_private())
+
+    def cli(self, *args, stdin='', code=0) -> tuple[str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                patch.object(cli_rc.sys, 'stdin', io.StringIO(stdin)):
+            self.assertEqual(cli_rc.main(list(args)), code, err.getvalue() or out.getvalue())
+        return out.getvalue(), err.getvalue()
+
+    def scanned(self, code='ABC123', name='Pixel 9'):
+        """A browser scans the QR as soon as it is shown."""
+        start = remote_controllers.start_pairing
+
+        def started(*args, **kwargs):
+            pairing = start(*args, **kwargs)
+            self.pairing = pairing
+            remote_controllers.arrive(pairing['id'], self.browser, code, name)
+            return pairing
+        return patch.object(remote_controllers, 'start_pairing', side_effect=started)
+
+    def test_pair_shows_the_qr_and_takes_the_code_the_browser_shows(self):
+        with self.scanned():
+            out, err = self.cli('pair', stdin='ABC124\n\nabc123\n')
+        self.assertIn('\u2580', out)  # the QR code, drawn with half blocks
+        self.assertIn(self.pairing['url'], out)
+        self.assertIn('wss://relay.example', out)
+        self.assertIn('not the code', err)
+        [controller] = remote_controllers.controllers()
+        self.assertEqual((controller['name'], controller['permissions'], controller['workspaces']),
+                         ('Pixel 9', ['see', 'write', 'approve', 'stop'], ['default']))
+        self.assertIn(f"Paired {controller['id']}, Pixel 9", out)
+        self.assertEqual(remote_controllers.pairing_state(self.pairing['id'])['state'], 'paired')
+        self.assertEqual(remote_controllers.pairing_state(self.pairing['id'])['relay'], 'wss://relay.example')
+
+    def test_pair_through_a_named_relay(self):
+        with self.scanned():
+            self.cli('pair', '--relay', 'wss://other.example', stdin='ABC123\nLaptop\n')
+        [controller] = remote_controllers.controllers()
+        self.assertEqual((controller['name'], controller['relay']), ('Laptop', 'wss://other.example'))
+
+    def test_a_code_wrong_three_times_cancels_the_pairing(self):
+        with self.scanned():
+            _, err = self.cli('pair', stdin='AAAAAA\nPhone\nBBBBBB\nCCCCCC\n', code=1)
+        self.assertIn('not the code', err)
+        self.assertEqual(remote_controllers.controllers(), [])
+        self.assertEqual(remote_controllers.pairing_state(self.pairing['id'])['state'], 'cancelled')
+
+    def test_pair_is_the_persons_at_a_terminal_with_the_dashboard_running(self):
+        with patch.object(cli_rc, '_interactive', return_value=False):
+            self.assertIn('run it in a terminal', self.cli('pair', code=1)[1])
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'run-1'}):
+            self.assertIn('Dispatched', self.cli('pair', code=1)[1])
+            self.assertIn('Dispatched', self.cli('revoke', 'c-abc234', code=1)[1])
+        with patch.object(cli_rc, '_ui_state', side_effect=LookupError('The dashboard is not running')):
+            self.assertIn('dashboard is not running', self.cli('pair', code=1)[1])
+        self.assertFalse(remote_controllers.path().exists())
+        self.assertIn('Usage', self.cli('pair', 'wss://relay.example', code=1)[1])
+
+    def test_controllers_lists_them_and_revoke_ends_one(self):
+        self.assertIn('No controllers', self.cli('controllers')[0])
+        self.assertFalse(remote_controllers.path().exists())
+        self.assertIn('No such controller', self.cli('revoke', 'c-abc234', code=1)[1])
+        with self.scanned():
+            self.cli('pair', stdin='ABC123\nPhone\n')
+        [controller] = remote_controllers.controllers()
+        listed = self.cli('controllers')[0]
+        self.assertIn(f"{controller['id']}  Phone  active  see,write,approve,stop  default  no passkey", listed)
+        self.assertIn('revoked', self.cli('revoke', controller['id'])[0])
+        self.assertIsNone(remote_controllers.secret(controller['id']))
+        self.assertIn(f"{controller['id']}  Phone  revoked", self.cli('controllers')[0])

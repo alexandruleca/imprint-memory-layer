@@ -591,6 +591,24 @@ This authenticated request turns the switch on as `person` when Istaryo first re
 Omitting the flag or passing `false` leaves the start to `remote.sessions`.
 The response keeps the usual hosted `{session}` shape.
 
+### Controllers
+
+A controller is a browser paired with this device by QR ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)); the dashboard server's remote host answers it through the relay, never through this API.
+Every route below acts for the person and takes the dashboard's secret, reading a pairing too, since it shows the code to compare ([ADR 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)).
+`istaryo rc pair`, `controllers` and `revoke` work on the same store, `remote_controllers.sqlite3` in the data folder.
+
+- `GET /api/remote/controllers` returns `{controllers, permissions, defaults, workspaces, active}`.
+  Each controller has `id`, `name`, `permissions`, `workspaces`, `relay`, `paired_at`, `last_seen`, `revoked_at`, `expired` (unused for 30 days), `passkey` (registered or not) and `usable`.
+- `POST /api/remote/pairings` starts a pairing through the first relay this device syncs through, else the default relay (`istaryo rc pair --relay` names another), and returns `{pairing}` with its `url`, whose fragment holds the one-time token, and `qr`, that URL's QR code as SVG.
+  It ends any pairing still waiting.
+- `GET /api/remote/pairings/{id}` returns its `state`: `waiting`, `arrived` once a browser scanned it, then `paired`, `cancelled` or `expired` after 10 minutes; `code` while it has arrived, `suggested_name`, `expires_at` and, once paired, `controller`.
+- `POST /api/remote/pairings/{id}/confirm` takes `{code, name, permissions?, workspaces?}`: the code both screens show.
+  A new controller holds `see`, `write`, `approve` and `stop` unless `permissions` says otherwise, and the active workspace unless `workspaces` does.
+  `POST /api/remote/pairings/{id}/cancel` ends it.
+- `PATCH /api/remote/controllers/{id}` changes `name`, `permissions` or `workspaces`; `POST /api/remote/controllers/{id}/revoke` ends it at once.
+
+An unknown id returns 404, a pairing or confirmation inside a Dispatched session 403, and a wrong code, permission or workspace 400.
+
 ## Streams & long-polling
 
 These endpoints return **Server-Sent Events**:

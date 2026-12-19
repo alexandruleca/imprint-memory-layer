@@ -12,11 +12,17 @@ import (
 const rcUsage = `Usage: istaryo rc
        istaryo rc on|off [session]
        istaryo rc start <client> [folder]
+       istaryo rc pair [--relay <url>]
+       istaryo rc controllers
+       istaryo rc revoke <controller>
   Lists this folder's sessions and their remote-control switches, turns one on or off,
-  or starts a hosted session with its switch on (cursor, grok or opencode).`
+  or starts a hosted session with its switch on (cursor, grok or opencode).
+  pair shows a QR code for a phone's browser and asks for the code it shows: that browser
+  then controls this device. controllers lists them; revoke ends one at once.`
 
 // parseRC checks `istaryo rc` arguments before Python runs.
-// A bare `rc` lists; on and off take an optional session; start takes a client and an optional folder.
+// A bare `rc` lists; on and off take an optional session; start takes a client and an optional folder;
+// pair takes an optional --relay; controllers takes nothing; revoke takes a controller.
 func parseRC(args []string) error {
 	if len(args) == 0 {
 		return nil
@@ -37,13 +43,29 @@ func parseRC(args []string) error {
 			return fmt.Errorf("%s", rcUsage)
 		}
 		return nil
+	case "pair":
+		if len(args) == 1 || (len(args) == 3 && args[1] == "--relay" && args[2] != "") {
+			return nil
+		}
+		return fmt.Errorf("%s", rcUsage)
+	case "controllers":
+		if len(args) > 1 {
+			return fmt.Errorf("%s", rcUsage)
+		}
+		return nil
+	case "revoke":
+		if len(args) != 2 {
+			return fmt.Errorf("%s", rcUsage)
+		}
+		return nil
 	default:
 		return fmt.Errorf("%s", rcUsage)
 	}
 }
 
-// RC lists and sets each session's remote-control switch, and starts a
-// hosted session with its switch on (ADR 0509). Implemented by imprint.cli_rc.
+// RC lists and sets each session's remote-control switch, starts a hosted
+// session with its switch on (ADR 0509), and pairs, lists and revokes the
+// browsers that control this device (ADR 0510). Implemented by imprint.cli_rc.
 func RC(args []string) {
 	if err := parseRC(args); err != nil {
 		output.Fail(err.Error())

@@ -526,11 +526,19 @@ async def manage(*, tick: float = TICK, wanted: Callable[[], dict] = remote_cont
                 _wake.clear()  # before reading, so a change during the read wakes the next one
                 found = await asyncio.to_thread(_wanted, wanted)
                 for relay in list(_hosts):
-                    if relay not in found:
-                        host, task = _hosts.pop(relay)
-                        task.cancel()
-                        for join in host.joins.values():
-                            join.stop()
+                    if relay in found:
+                        continue
+                    host, task = _hosts[relay]
+                    if host.joins and not task.done():
+                        # Nothing to announce, but a browser is still joined: one waiting
+                        # for the person to confirm its code, or a controller just
+                        # revoked, which hears why before its join ends.
+                        await host.set_keys({})
+                        continue
+                    del _hosts[relay]
+                    task.cancel()
+                    for join in host.joins.values():
+                        join.stop()
                 if found:
                     device = await asyncio.to_thread(remote_controllers.device_hash)
                 for relay, keys in found.items():

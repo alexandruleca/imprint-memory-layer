@@ -114,12 +114,14 @@ Each memory's `origin` names the Istaryo write path that stored it; callers cann
 ## Remote control
 
 This section is the threat model of a proposed design, not of current behaviour: remote control of agent sessions from a browser controller or a paired device ([ADR 0509](adr/0509-remote-control-is-a-switch-on-each-agent-session.md) to [ADR 0514](adr/0514-remote-sessions-send-encrypted-web-push-when-they-need-the-person-or-finish.md)).
-The local session switch and the relay's [`/_remote` channel](sync.md#remote-control-channel) are built, but no device or browser uses the channel yet.
+The local session switch, the relay's [`/_remote` channel](sync.md#remote-control-channel), pairing and the device's remote host are built; the controller page is not yet.
 A controller is a browser the person pairs with one device; it acts for the person only within its permissions, its workspaces and the sessions whose remote-control switch is on ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 
 - **A leaked QR code.** The pairing QR carries the relay's address, the device's id and a one-time token in the URL's fragment, which browsers send to no server.
   The token is valid for 10 minutes and opens nothing once a pairing is confirmed.
   Both screens show the same 6-character code, and the device pairs only when the person confirms it there, so a stranger who scans a leaked QR is stopped as long as the person compares the codes.
+  `istaryo rc pair` asks the person to type the code the browser shows; Devices shows it and asks them to compare.
+  The token joins the key exchange, so a relay that saw only the announced hash derives another code and keys that open nothing.
   What is left: a person who confirms without comparing, within those 10 minutes, pairs the stranger's browser; Devices then lists it, and Revoke ends it.
 - **A stolen phone or browser key.** The controller's P-256 key is non-extractable and stays in the browser's IndexedDB, so a script cannot copy it out, but whoever uses that browser uses the key.
   Allow, Allow always and starting a session each need the person's passkey with user verification, every time; the device verifies its signature over the prompt's id and the decision before it acts ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).

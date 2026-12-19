@@ -261,6 +261,12 @@ istaryo rc on|off [session]
                            # turn remote control on or off: the only session here, or one named by id or unique prefix
 istaryo rc start <client> [folder]
                            # start a hosted session with remote control on (cursor, grok or opencode)
+istaryo rc pair [--relay <url>]
+                           # show a QR code for a phone's browser, then type the code it shows: it becomes
+                           # a controller of this device (the dashboard must be running)
+istaryo rc controllers     # the browsers that control this device, their permissions and whether they are revoked
+istaryo rc revoke <controller>
+                           # end a controller at once
 # Heavy jobs (ingest/refresh/retag/scrub/ingest-url/refresh-urls) serialize via a
 # shared queue lock. If another job is already running, the CLI hands its job to
 # the dashboard's queue (an identical waiting job absorbs it) or waits; with
