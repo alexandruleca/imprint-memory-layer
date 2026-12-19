@@ -14,6 +14,8 @@ const CLIENT_NAMES: Record<string, string> = {
   "cursor-hosted": "Cursor (hosted)",
   "grok-hosted": "Grok (hosted)",
   "opencode-hosted": "OpenCode (hosted)",
+  "claude-code-hosted": "Claude Code (hosted)",
+  "codex-hosted": "Codex (hosted)",
   copilot: "GitHub Copilot",
   opencode: "OpenCode",
   grok: "Grok",
