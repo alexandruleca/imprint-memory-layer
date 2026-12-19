@@ -280,6 +280,54 @@ class RecordingSyncTests(unittest.TestCase):
             self.on('b', recordings.queue_named_here)
             self.assertEqual(submit.call_count, 1)
 
+    def test_a_recording_stopped_before_the_first_handshake_is_named_by_it_and_transcribed_there(self):
+        """A stops a recording while its pair has never synced, so no paired device
+        was known to take recordings; the first handshake names one, no restart."""
+        import asyncio
+        from imprint import queue as job_queue
+        from imprint import sync_delta, sync_pairs
+        self.identities()
+        pair = {'id': 'pair-b', 'room': 'r', 'secret': 's', 'workspace': 'default', 'remote_workspace': 'default',
+                'peer': {'fingerprint': 'devicebbbb', 'hostname': 'desk', 'user': 'u', 'os': 'linux'},
+                'relay': 'wss://relay', 'direction': 'both', 'enabled': True, 'state': 'active',
+                'created_at': time.time(), 'last_seen': None, 'last_sync': None, 'last_error': ''}
+        frames = []
+
+        class Channel:
+            async def send(self, frame):
+                pass
+
+            async def recv(self, timeout=None):
+                return frames.pop(0)
+
+        def handshake():
+            frames[:] = [{'pair_id': 'pair-b', 'state': 'active', 'enabled': True, 'workspace': 'default', 'ends_one': True},
+                         {'digest': 'a' * 64, 'delta': sync_delta.VERSION, 'storing': True, 'recordings': True,
+                          'tasks': True}]
+            with patch.object(sync_delta, 'manifest', return_value={dataset: {} for dataset in sync_delta.DATASETS}):
+                return asyncio.run(sync_pairs.exchange(Channel(), sync_pairs.get('pair-b'), pair['peer'], provider=True))
+
+        def stop():
+            meta = recordings.start('Standup', consent=True)
+            recordings.append(meta['id'], b'0123456789')
+            recordings.stop(meta['id'], duration=3)
+            return meta['id']
+
+        with patch.object(recordings, 'transcribe_here', side_effect=lambda: self.side.get() == 'b'), \
+                patch.object(job_queue, 'submit', return_value={'job_id': 'j1', 'merged': False}) as submit, \
+                patch.object(job_queue, 'list_queue', return_value={'active': None, 'queued': []}):
+            self.on('a', sync_pairs.save, pair)
+            rid = self.on('a', stop)
+            self.assertIsNone(self.on('a', recordings.get, rid).get('transcribe_on'))  # nobody known yet
+            self.on('a', handshake)
+            self.assertIs(self.on('a', sync_pairs.get, 'pair-b')['peer_recordings'], True)
+            self.assertEqual(self.on('a', recordings.get, rid)['transcribe_on'], 'devicebbbb')
+            self.on('b', recording_sync.import_records, self.send()[1])
+            submit.assert_called_once_with('transcribe-recording', {'id': rid, 'workspace': 'default'})
+            with patch.object(recordings, 'assign_waiting') as assign:
+                self.on('a', handshake)
+            assign.assert_not_called()  # only the handshake that learns it names them
+
     def test_it_is_transcribed_in_the_workspace_its_pair_names_here_when_this_device_has_it(self):
         from imprint import queue as job_queue
         self.identities()
