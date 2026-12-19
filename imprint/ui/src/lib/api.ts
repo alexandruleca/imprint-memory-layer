@@ -1358,7 +1358,7 @@ export type LiveActivity = {
 /**
  * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
  * a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277), a Codex
- * approval request about to be asked in its terminal, Allow or Deny only (`client: "codex"`, ADR 0506), or the
+ * approval request about to be asked in its terminal, Allow or Deny only (`client: "codex"`, ADR 0514), or the
  * request or question of a session this device hosts (`hosted`, ADR 0281).
  */
 export type AgentPrompt = {

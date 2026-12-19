@@ -347,7 +347,7 @@ def cursor_approval(payload, data_dir):
 
 
 def codex_permission_request(payload, data_dir):
-    """Codex's PermissionRequest (ADR 0506): Codex runs it before its own
+    """Codex's PermissionRequest (ADR 0514): Codex runs it before its own
     approval prompt and waits for it, so for a request in a terminal session
     the hook offers it to the dashboard for a short wait. Prints allow or
     deny only when the person answered there; otherwise nothing, and Codex

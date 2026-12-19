@@ -128,7 +128,7 @@ Istaryo Imprint stays current through three mechanisms:
 
 - **beforeShellExecution / beforeMCPExecution hooks** (sync, Cursor) — offer a shell or MCP call Cursor will ask about to the dashboard for 10 s, where it can only be denied, before Cursor's own prompt shows; calls Cursor runs by itself, print mode and Dispatched runs go on at once ([ADR 0277](adr/0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md)).
 
-- **PermissionRequest hook** (sync, Codex) — offers a request Codex will ask about in its terminal to the dashboard for 15 s, where it can be allowed or denied, before Codex's own prompt shows; `codex exec`, Dispatched runs, the editor extension, subagents and automatic review decide at once ([ADR 0506](adr/0506-the-dashboard-allows-or-denies-a-codex-request-before-codex-asks-in-its-terminal.md)).
+- **PermissionRequest hook** (sync, Codex) — offers a request Codex will ask about in its terminal to the dashboard for 15 s, where it can be allowed or denied, before Codex's own prompt shows; `codex exec`, Dispatched runs, the editor extension, subagents and automatic review decide at once ([ADR 0514](adr/0514-the-dashboard-allows-or-denies-a-codex-request-before-codex-asks-in-its-terminal.md)).
 
 The hooks are installed by `istaryo setup` into `~/.claude/settings.json` (Cursor's into `~/.cursor/hooks.json`, Codex's into `hooks.json` in `CODEX_HOME`) and removed by `istaryo disable`.
 

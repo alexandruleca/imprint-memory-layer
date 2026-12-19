@@ -22,7 +22,7 @@ place, so nothing the dashboard sends becomes the tool's input except a
 typed answer to a question.
 
 Cursor CLI's terminal calls use the same store, Deny only (ADR 0277), and so
-do Codex's approval requests in its terminal, Allow and Deny (ADR 0506), and
+do Codex's approval requests in its terminal, Allow and Deny (ADR 0514), and
 the permission requests and questions of the Cursor sessions Imprint hosts
 over ACP (ADR 0281): there the dashboard server holds the request and takes
 the answer as a hook would.
@@ -206,7 +206,7 @@ def check_answer(record: dict, answer) -> dict:
     "text": "…"}, …]}``, one per question, options by their place. A Cursor
     call takes only deny and ``{"decision": "terminal"}``, which lets
     Cursor's own prompt ask at once (ADR 0277). A Codex request takes allow
-    and deny only (ADR 0506). A hosted session's request takes the choices
+    and deny only (ADR 0514). A hosted session's request takes the choices
     its client offered, and its question options or ``{"decision": "skip"}``
     (ADR 0281)."""
     if not isinstance(answer, dict):
@@ -224,7 +224,7 @@ def check_answer(record: dict, answer) -> dict:
         if decision != 'terminal':
             raise ValueError(TERMINAL_ONLY)
         return {'decision': 'terminal'}
-    if record.get('client') == 'codex' and decision != 'allow':  # Codex's hook allows or denies only (ADR 0506)
+    if record.get('client') == 'codex' and decision != 'allow':  # Codex's hook allows or denies only (ADR 0514)
         raise ValueError(CODEX_ONLY)
     if decision == 'allow':
         if record.get('kind') == 'question':
@@ -980,7 +980,7 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
 
 def _hold(record: dict, data_dir, wait_seconds: float, poll: float, mark_all: bool) -> dict | None:
     """Write the record of a request whose client waits for this hook before
-    it asks in its own terminal (Cursor CLI, ADR 0277; Codex, ADR 0506), and
+    it asks in its own terminal (Cursor CLI, ADR 0277; Codex, ADR 0514), and
     return the answer the dashboard gave within ``wait_seconds``, as kept;
     None when none came, the client went away (its parent changes, outside
     Windows) or stopped the hook. A taken answer is marked answered before the
@@ -1023,7 +1023,7 @@ def _hold(record: dict, data_dir, wait_seconds: float, poll: float, mark_all: bo
                 pass
 
 
-# ── Codex's approval requests in its terminal (ADR 0506) ──────────────
+# ── Codex's approval requests in its terminal (ADR 0514) ──────────────
 #
 # Codex runs its PermissionRequest hook before it shows its own approval
 # prompt, and shows the prompt only once the hook ended without a decision

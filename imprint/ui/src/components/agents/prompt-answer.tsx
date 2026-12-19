@@ -20,7 +20,7 @@ import { clientName } from "./format";
  * terminal: Deny refuses it here, with the reason the agent sees; Allow is
  * given in the terminal, whose prompt "Ask in the terminal now" brings up at once.
  *
- * A Codex request (ADR 0506) waits a few seconds before Codex asks in its
+ * A Codex request (ADR 0514) waits a few seconds before Codex asks in its
  * terminal, which cannot answer meanwhile: Allow or Deny here, nothing else;
  * once it closes, the terminal asks and Allow always stays there.
  *
