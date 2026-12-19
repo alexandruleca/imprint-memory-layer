@@ -409,6 +409,8 @@ async def exchange(channel, pair, peer, *, provider):
     if pair.get('peer_recordings') is not peer_recordings:
         update(pair['id'], peer_recordings=peer_recordings)
         pair['peer_recordings'] = peer_recordings
+        if peer_recordings:
+            _name_waiting_recordings()
     if capabilities.get('satellite') and 'satellites' not in pair['_extras']:
         # An older release would send its memories, facts and snapshots anyway.
         name = peer.get('hostname') or 'The other device'
@@ -418,6 +420,18 @@ async def exchange(channel, pair, peer, *, provider):
     changed = (local_digest != pair.get('local_digest') or remote_digest != pair.get('remote_digest')
                or remote_digest != remote_snapshot.get('last_local_digest') or local_digest != remote_snapshot.get('last_remote_digest'))
     return pair if changed else False
+
+
+def _name_waiting_recordings() -> None:
+    """A recording stopped before this pair's first handshake named no
+    paired device to transcribe it; now one takes recordings, name it, and
+    the next exchange carries it there (ADR 0511). A failure leaves it for
+    the next start, as before, and never fails the sync."""
+    from . import recordings
+    try:
+        recordings.assign_waiting()
+    except (OSError, ValueError, sqlite3.Error) as error:
+        logging.getLogger(__name__).warning('Could not name a paired device to transcribe waiting recordings: %s', error)
 
 
 _running: dict[str, tuple[asyncio.Task, str]] = {}
