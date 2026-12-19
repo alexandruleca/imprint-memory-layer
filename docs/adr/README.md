@@ -583,6 +583,7 @@ Under consideration; not current behavior.
 - [ADR 0512](0512-reminders-sync-between-paired-devices.md) **Reminders sync between paired devices.** The extra dataset `reminders` travels like core memories; done on one device is done on all, reminders and timers alert on every device, and jobs and questions fire only on the device that made them.
 - [ADR 0513](0513-the-android-app-ships-as-a-signed-apk-in-each-github-release.md) **The Android app ships as a signed APK in each GitHub release.** An `android` job builds, tests and signs the APK with the desktop's version for the same release; version code orders dev builds before stable, the key lives in GitHub secrets with a copy outside GitHub, the app updates on its update channel, Google Play later.
 - [ADR 0514](0514-only-a-publishing-run-signs-the-apk-with-the-release-key-outside-gradle.md) **Only a publishing run signs the APK with the release key, outside Gradle.** Gradle builds the APK unsigned without secrets; a container without network signs it with `apksigner` and the job checks the signer against `android/release-signing-cert.sha256`; any other run signs with a throwaway key and publishes nothing; a release is not published without the release-signed APK.
+- [ADR 0515](0515-android-hosts-the-satellite-dashboard-only-while-unlocked.md) **Android hosts the satellite dashboard only while unlocked.** An authenticated Activity owns the loopback dashboard and confirms each agent action while background sync can use the Keystore-wrapped pair secret.
 
 ## Decision log
 
@@ -1104,6 +1105,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0512](0512-reminders-sync-between-paired-devices.md) | 2026-12-19 | Proposed | Reminders sync between paired devices |
 | [0513](0513-the-android-app-ships-as-a-signed-apk-in-each-github-release.md) | 2026-12-19 | Proposed | The Android app ships as a signed APK in each GitHub release |
 | [0514](0514-only-a-publishing-run-signs-the-apk-with-the-release-key-outside-gradle.md) | 2026-12-19 | Proposed | Only a publishing run signs the APK with the release key, outside Gradle |
+| [0515](0515-android-hosts-the-satellite-dashboard-only-while-unlocked.md) | 2026-12-19 | Proposed | Android hosts the satellite dashboard only while unlocked |
 
 ## How to write and maintain ADRs
 

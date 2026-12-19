@@ -66,7 +66,13 @@ class End:
 
 
 async def main():
-    tasks.create(title='Made on the phone', project='istaryo', workspace='default')
+    # Write through the phone's local API while there is no connection.
+    sys.path.insert(0, os.path.join(sys.argv[-1], 'android', 'app', 'src', 'main', 'python'))
+    from satellite_http import change, read
+    change('create', {'title': 'Made on the phone', 'project': 'istaryo'}, None)
+    phone_task = read('board', {}, None)[0]['id']
+    change('comment', {'id': phone_task, 'text': 'On the train'}, None)
+    change('save-note', {'title': 'Offline', 'body': 'Written offline.'}, None)
     reader, writer = await asyncio.open_connection('127.0.0.1', int(sys.argv[1]), limit=1 << 26)
     end = End(reader, writer)
     # The handshake's snapshot, as sync_pairs.exchange swaps it.
@@ -83,6 +89,10 @@ async def main():
         'received': result.get('received') or {},
         'tasks': sorted(task['title'] for task in tasks.listing(workspace='default')),
         'notes': sorted(person_notes.get(note['id'], 'default')['body'] for note in person_notes.list_notes('default')['notes']),
+        'artifact': read('artifact', read('artifacts', {}, None)[0], None)['text'],
+        'core': [item['text'] for item in read('core', {}, None)],
+        'skills': [item['name'] for item in read('skills', {}, None) if item['origin'] != 'builtin'],
+        'applied': 'imprint.registry_files' in sys.modules,
         'reminders': sorted(entry['title'] for entry in schedule.list_entries('upcoming', limit=100)['entries']),
         'held': {dataset: len(keys) for dataset, keys in held.items()},
         'shown': end.shown,

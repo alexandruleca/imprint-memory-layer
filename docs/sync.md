@@ -248,6 +248,13 @@ and the next attempt sends the rest. The sender prepares the next chunk while th
 progress and stops after 10 minutes without any. Both devices need a compatible
 delta protocol version. A peer without it gets and sends whole workspaces
 ([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
+To [pair an Android phone](../android/README.md#pair-with-a-laptop), choose two-way automatic sync when serving the workspace.
+The dashboard renders the same share code as a QR locally, including the address of a custom relay.
+Scan it in the unlocked app, unlock again on return from the camera and check both devices before approving.
+The phone shares its one local workspace with every approved laptop.
+Its foreground service requests an exchange when the app opens.
+A network-constrained periodic worker also requests exchanges while the app is closed.
+
 A **satellite**, such as the Android app, says `satellite: true` in this handshake ([ADR 0508](adr/0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md), `sync.satellite`).
 It is sent no memories, facts, source snapshots or memories that wait for tagging, and sends none; it exchanges the Board, Notes, Artifacts, core memories, skills, personas and reminders, and recordings where both devices turn them on.
 Its manifest lists only those, so it reads no Qdrant and loads no embedding runtime, and a device lists a satellite the same small manifest, so the phone sees no key of a memory, fact or snapshot.

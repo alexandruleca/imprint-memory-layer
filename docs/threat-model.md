@@ -113,13 +113,22 @@ Each memory's `origin` names the Istaryo write path that stored it; callers cann
 
 ## A satellite device
 
-This section is the threat model of a proposed design, not of current behaviour: a phone that pairs as a satellite ([ADRs 0508 to 0513](adr/0508-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md)).
-Nothing in it is built yet.
+The [Android host](adr/0515-android-hosts-the-satellite-dashboard-only-while-unlocked.md) implements pairing, local data and live agent actions.
+Remote search, push and updates below also cover the proposed designs for those features.
 
-- **A lost phone.** A satellite holds the pair's secret and its small datasets: the Board, Notes, Artifacts, core memories, skills and personas, and reminders, about 100 MB. It holds no memories, facts or source snapshots.
-  The app locks with the phone's biometrics, and the pair's secret is kept with the Android Keystore.
+- **A lost phone.** A satellite keeps the Board, Notes, Artifacts, core memories, skills and personas in app-private storage.
+  It holds no synchronized memories, facts or source snapshots.
+  The UI requires a strong biometric or screen lock and closes when the Activity stops.
+  The pair secret is wrapped by Android Keystore with a key that background sync can use without another unlock.
+  Someone who controls the app process could therefore read the local data and use a pairing.
+- **An untrusted page or app.** The phone binds its dashboard to a random loopback port while unlocked.
+  Each data request needs the local origin and a fresh per-unlock credential.
+  The WebView blocks external navigation, and HTML Artifact previews run in a sandbox without scripts.
+- **Pairing.** The QR contains the same private share code as the text on screen.
+  Check the other device before approving, since every laptop paired to this phone shares its local workspace.
   Removing its pairing from a laptop ([ADR 0073](adr/0073-remove-a-pairing-from-one-device.md)) cuts it off from sync and the live link, but the data already on the phone stays there.
-- **Answering agents from the phone.** An answer can approve a permission prompt on the laptop. It still needs the laptop's per-device grant ([ADR 0252](adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)), and the phone asks for biometric confirmation before it sends each answer.
+- **Answering agents from the phone.** An answer can approve a permission prompt on the laptop.
+  It still needs the laptop's per-device grant ([ADR 0252](adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)), and the phone requires a fresh strong biometric or screen-lock confirmation for each answer, message or stop request.
 - **Remote search.** A laptop answers a satellite's search, recall, chat, ingest and note help only from the workspaces their pair covers, checked under the send lock before each frame is sealed, and only for a peer that paired as a satellite ([ADR 0509](adr/0509-a-linked-device-searches-chats-and-ingests-for-a-satellite.md)). Results are redacted as local results are. A satellite therefore reads, through the laptop, the memories it would have received as a full device.
 - **Push.** A notification's content is encrypted end to end for the phone's key ([ADR 0510](adr/0510-a-phone-is-woken-by-encrypted-web-push-through-a-stateless-gateway-on-the-relay.md)).
   Google sees when a message arrives, its size and the app's token. The relay's gateway sees the same plus the sending device's address, keeps no list of tokens and logs neither tokens nor payloads.

@@ -1,6 +1,7 @@
 "use client";
 
 import { useUiMode } from "@/lib/ui-mode";
+import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -652,6 +653,12 @@ function ServePanel({ workspaces }: { workspaces: Workspaces }) {
           <StatusPill tone="waiting" busy>Waiting for peer...</StatusPill>
           <div className="rounded-xl border border-dashed border-input bg-muted/40 p-5">
             <p className="text-sm font-medium">Share this code with the other device</p>
+            {remember && direction === "both" && state.code && (
+              <div className="mt-3 flex flex-wrap items-center gap-4">
+                <QRCodeSVG value={state.code} size={180} marginSize={4} title="Pair with Istaryo for Android" />
+                <p className="max-w-60 text-sm">In Istaryo on your phone, tap Scan QR code. Check the device on each screen before pairing.</p>
+              </div>
+            )}
             <div className="mt-3 flex items-center gap-2">
               <code className="rounded-lg border border-border bg-background px-4 py-2 font-mono text-lg tracking-wide">{state.code}</code>
               <CopyButton text={state.code} />

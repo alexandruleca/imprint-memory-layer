@@ -1,17 +1,75 @@
+import com.github.gradle.node.npm.task.NpmTask
+
 // The Android app: a Kotlin shell around Istaryo's own Python sync core,
 // embedded with Chaquopy (decision 2 of Feature T-qyb18, settled by the
 // spike T-cx0ya; see docs/evidence/2026-12-19-android-spike.md).
 plugins {
     id("com.android.application")
     id("com.chaquo.python")
+    id("com.github.node-gradle.node") version "7.1.0"
 }
 
-// The repository's Python package, copied without the dashboard (imprint/ui,
-// Node modules and its build) and without anything that is not Python source.
+// A clean APK checkout has no dashboard export. The release container
+// needs no global Node installation, and no signing credentials enter npm.
 val repoRoot = rootDir.parentFile
+val ui = repoRoot.resolve("imprint/ui")
+node {
+    version.set("22.23.5")
+    download.set(true)
+    distBaseUrl.set(null as String?) // The distribution repository lives in settings.gradle.kts.
+    nodeProjectDir.set(ui)
+    npmInstallCommand.set("ci")
+}
+
+val exportDashboard = tasks.register<NpmTask>("exportDashboard") {
+    dependsOn("npmInstall")
+    args.set(listOf("run", "build"))
+    environment.putAll(mapOf("NEXT_TELEMETRY_DISABLED" to "1", "CIRCLE_NODE_TOTAL" to "3"))
+    inputs.files(fileTree(ui) {
+        include("src/**", "public/**", "*.json", "*.ts", "*.mjs")
+        exclude("next-env.d.ts")
+    })
+    outputs.dir(ui.resolve("out"))
+}
+
+// Expose only the phone route and its immutable bundles. Declare the output
+// through the variant API so packaging and lint both wait for the export.
+abstract class DashboardAssetsTask : DefaultTask() {
+    @get:InputDirectory abstract val export: DirectoryProperty
+    @get:OutputDirectory abstract val output: DirectoryProperty
+    @get:Inject abstract val files: FileSystemOperations
+
+    @TaskAction fun copyDashboard() {
+        check(export.file("satellite/index.html").get().asFile.isFile) { "Run make dashboard-build first" }
+        files.sync {
+            from(export) { include("satellite/index.html") }
+            // aapt omits directories starting with an underscore. DashboardAssets
+            // maps Next's public /_next/static/... addresses to static/... here.
+            from(export.dir("_next")) { include("static/**"); exclude("**/*.map") }
+            into(output)
+        }
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val dashboard = tasks.register<DashboardAssetsTask>("syncDashboardFor${variant.name.replaceFirstChar { it.uppercase() }}") {
+        dependsOn(exportDashboard)
+        export.set(ui.resolve("out"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(dashboard, DashboardAssetsTask::output)
+}
+
+dependencies {
+    implementation("androidx.activity:activity:1.9.0")
+    implementation("androidx.work:work-runtime:2.9.1")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    testImplementation("junit:junit:4.13.2")
+}
+
+// Include Python and the built-in skills, never the dashboard's Node modules.
 val istaryoPython = tasks.register<Sync>("syncIstaryoPython") {
     from(repoRoot.resolve("imprint")) {
-        include("**/*.py")
+        include("**/*.py", "builtin_skills/**/*.md")
         exclude("ui/**", "**/__pycache__/**")
     }
     into(layout.buildDirectory.dir("generated/istaryo-python/imprint"))
@@ -35,7 +93,7 @@ android {
 
     defaultConfig {
         applicationId = "com.istaryo.satellite"
-        minSdk = 24  // Chaquopy's floor
+        minSdk = 30  // BiometricPrompt with BIOMETRIC_STRONG or DEVICE_CREDENTIAL
         targetSdk = 36
         versionCode = releaseVersionCode ?: 1
         versionName = releaseVersionName ?: "0.0.0-local"
@@ -79,6 +137,7 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.13"
+        extractPackages("imprint.builtin_skills")
         // buildPython: a python3.13 on PATH (Chaquopy finds it), or -PbuildPython=/path/to/python3.13.
         (findProperty("buildPython") as String?)?.let { buildPython(it) }
         pip {
@@ -88,6 +147,7 @@ chaquopy {
             install("cryptography==42.0.8")
             install("spake2==0.9")
             install("websockets==17.3")
+            install("PyYAML==6.0.3")
         }
     }
     sourceSets {

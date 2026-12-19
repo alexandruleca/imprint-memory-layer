@@ -884,7 +884,8 @@ def process_import_buffer(
     if snapshot_import.imported:
         stats['sources'] = {'imported': snapshot_import.imported}
     received = stats.get('registry', {})
-    if received.get('inserted') or received.get('updated'):
+    from . import satellite
+    if (received.get('inserted') or received.get('updated')) and not satellite.enabled():
         # Skills and personas reach this device's clients now (ADR 0169).
         from . import registry_files
         registry_files.apply_quietly()
