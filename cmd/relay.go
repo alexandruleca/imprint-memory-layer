@@ -135,6 +135,7 @@ var (
 		"--port": true, "--ga4-id": true, "--privacy-url": true, "--trusted-proxy": true, "--cloudflare": true,
 		"--public-links": true, "--public-links-tokens": true, "--public-links-block": true,
 		"--peers": true, "--peer-port": true, "--peer-secret": true, "--presentation-visitors": true,
+		"--peer-tls-cert": true, "--peer-tls-key": true, "--peer-tls-ca": true,
 	}
 	relayShareFlags = map[string]bool{
 		"--public-links-api-origin": true, "--public-links-viewer-host": true, "--public-links-embedded-viewer": true,
@@ -148,7 +149,8 @@ const RelayUsage = `  istaryo relay [--port N] [--ga4-id G-…] [--privacy-url U
                 [--public-links HOST (--public-links-tokens FILE | --public-links-open) [--public-links-block FILE]
                  [--public-links-api-origin HTTPS-ORIGIN] [--public-links-viewer-host HOST]
                  [--public-links-embedded-viewer] [--presentation-visitors N]]
-                [--peers DNS-NAME --peer-secret FILE [--peer-port N]]
+                [--peers DNS-NAME --peer-tls-cert FILE --peer-tls-key FILE --peer-tls-ca FILE
+                 [--peer-port N] [--peer-secret FILE [--peer-secret-optional]]]
                              Run the sync relay server; --ga4-id adds Google Analytics, behind a consent
                              banner, to its browser page; --privacy-url is the policy the banner links;
                              --trusted-proxy counts the clients behind those proxies by X-Forwarded-For;
@@ -162,8 +164,10 @@ const RelayUsage = `  istaryo relay [--port N] [--ga4-id G-…] [--privacy-url U
                              --public-links-block takes down the link ids FILE lists, one per line;
                              --presentation-visitors lets N visitors follow one Presentation (50 by default);
                              --peers makes the instances DNS-NAME lists (such as tasks.<service>) act as one,
-                             proving themselves with the secret in FILE on the peer port (8431 by default)
-`
+                             using mutual TLS 1.3 on the peer port (8431 by default).
+                             --peer-secret adds deprecated HMAC inside TLS during migration.
+                             --peer-secret-optional also accepts mTLS peers that have retired HMAC.
+` + relayPKIUsage
 
 // relayHelp reports whether args ask for the relay's usage: -h or --help,
 // not as the value of a flag that takes one.
@@ -187,6 +191,15 @@ func relayArgs(args []string) ([]string, error) {
 	out := make([]string, 0, len(args))
 	for i, arg := range args {
 		name, value, hasValue := strings.Cut(arg, "=")
+		if strings.HasPrefix(name, "--peer") {
+			switch {
+			case name == "--peer-secret-optional" && !hasValue:
+			case !relayValueFlags[name]:
+				return nil, fmt.Errorf("invalid relay peer option %s", arg)
+			case hasValue && value == "" || !hasValue && (i+1 == len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--")):
+				return nil, fmt.Errorf("%s takes a value", name)
+			}
+		}
 		if hasValue && relayValueFlags[name] {
 			out = append(out, name, value)
 			continue
@@ -223,6 +236,12 @@ func Relay(args []string, version string) {
 		fmt.Print("Usage:\n" + RelayUsage)
 		return
 	}
+	if len(args) > 0 && args[0] == "pki" {
+		if err := relayPKI(args[1:]); err != nil {
+			output.Fail("relay pki: " + err.Error())
+		}
+		return
+	}
 	args, err := relayArgs(args)
 	if err != nil {
 		output.Fail(err.Error())
@@ -238,8 +257,10 @@ func Relay(args []string, version string) {
 	openLinks := false
 	blockFile := ""
 	presentationVisitors, presentationVisitorsSet := presentVisitorsDefault, false
-	peersName, peerSecretFile, peerPort, peerPortSet := "", "", relayPeerPortDefault, false
-	for i, arg := range args {
+	var files peerFiles
+	peersName, peerPort, peerPortSet := "", relayPeerPortDefault, false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--port" {
 			port = relayPort(arg, args[i+1:])
 		}
@@ -307,27 +328,28 @@ func Relay(args []string, version string) {
 			}
 			presentationVisitors, presentationVisitorsSet = n, true
 		}
-		if arg == "--peers" {
-			if i+1 >= len(args) || args[i+1] == "" {
-				output.Fail("--peers takes the DNS name that lists every relay instance, such as tasks.imprint-relay")
-			}
+		switch arg {
+		case "--peers":
 			peersName = args[i+1]
-		}
-		if arg == "--peer-secret" {
-			if i+1 >= len(args) || args[i+1] == "" {
-				output.Fail("--peer-secret takes the file holding the secret every relay instance shares")
-			}
-			peerSecretFile = args[i+1]
-		}
-		if arg == "--peer-port" {
+		case "--peer-tls-cert":
+			files.cert = args[i+1]
+		case "--peer-tls-key":
+			files.key = args[i+1]
+		case "--peer-tls-ca":
+			files.ca = args[i+1]
+		case "--peer-secret":
+			files.secret = args[i+1]
+		case "--peer-secret-optional":
+			files.optional = true
+		case "--peer-port":
 			peerPort, peerPortSet = relayPort(arg, args[i+1:]), true
 		}
+		if relayValueFlags[arg] {
+			i++
+		}
 	}
-	if peersName == "" && (peerSecretFile != "" || peerPortSet) {
-		output.Fail("--peer-port and --peer-secret apply only with --peers <dns name>")
-	}
-	if peersName != "" && peerSecretFile == "" {
-		output.Fail("--peers takes --peer-secret <file>: instances prove themselves to each other with it")
+	if peersName == "" && (files != (peerFiles{}) || peerPortSet) {
+		output.Fail("--peer-port, --peer-tls-* and --peer-secret apply only with --peers <dns name>")
 	}
 	if peersName != "" && peerPort == port {
 		output.Fail("--peer-port must differ from --port: no proxy may reach the peer port")
@@ -387,11 +409,14 @@ func Relay(args []string, version string) {
 	}
 	var cluster *relayCluster
 	if peersName != "" {
-		secret, err := loadPeerSecret(peerSecretFile)
+		auth, err := files.load(peersName)
 		if err != nil {
-			output.Fail("--peer-secret: " + err.Error())
+			output.Fail(err.Error())
 		}
-		cluster = newRelayCluster(peersName, peerPort, secret, relayProcess{share: share})
+		if files.secret != "" {
+			log.Print("relay peers: --peer-secret is deprecated. Retire HMAC after the mutual TLS rollout.")
+		}
+		cluster = newRelayCluster(peersName, peerPort, auth, relayProcess{share: share})
 		if share != nil {
 			share.cluster = cluster
 		}
@@ -444,7 +469,7 @@ func Relay(args []string, version string) {
 		}
 		relayClusterNow.Store(cluster)
 		go cluster.run(nil)
-		fmt.Printf("  Acts as one with the relay instances %s lists, over port %d\n", peersName, peerPort)
+		fmt.Printf("  Acts as one with the relay instances %s lists, over mutual TLS 1.3 on port %d\n", peersName, peerPort)
 	}
 	fmt.Printf("  Drains on SIGTERM: closes every connection with 1012 and ends within %s\n", relayDrainLimit)
 	fmt.Println()

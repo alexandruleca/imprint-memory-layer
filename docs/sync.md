@@ -127,11 +127,12 @@ After a 1012, and only then, a paired device's sync worker, a live link and the 
 A paired sync cut by the close resumes from the chunks the other device already acknowledged (below), while a one-shot `istaryo sync <code>` session has to be started again.
 Devices of earlier releases treat 1012 as any other close and come back at their usual pace.
 
-**Several instances act as one** with `istaryo relay --peers <dns name> --peer-secret <file>` ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
-The DNS name lists every instance, such as `tasks.<service>` on Docker Swarm or a headless Service on Kubernetes; each instance resolves it every 10 seconds, finds itself among the addresses, and asks the others whether they are there and draining.
-Instances talk to each other on `--peer-port` (8431 by default), which must differ from `--port` and which no proxy should reach.
-It listens on every network the instance joins, so those networks belong to the relay instances and their proxy alone; at most 32 connections may be proving themselves at once, 4 from one address, and one whose first bytes take more than 2 seconds is closed.
-Each side of a peer connection answers the other's random challenge with an HMAC-SHA256 of it under the secret, at least 16 bytes read from the file, so the secret never crosses the network; a connection that fails the challenge is closed, and only a proven peer is trusted with a client's `X-Forwarded-For`.
+**Several instances act as one** with `istaryo relay --peers <dns name> --peer-tls-cert <file> --peer-tls-key <file> --peer-tls-ca <file>`.
+The relay resolves the cluster name every 10 seconds and asks the other listed instances whether they are there and draining ([ADR 0415](adr/0415-relay-instances-find-each-other-and-forward-connections.md)).
+The private peer port (`--peer-port`, default 8431) requires mutual TLS 1.3 for every call and forward ([ADR 0507](adr/0507-relay-peers-require-mutual-tls.md)).
+Each side verifies the other against the private cluster CA, the cluster name and the member's address before trusting routing or a forwarded client address.
+See [peer certificates and migration](relay-peer-tls.md) before upgrading an HMAC-only cluster.
+A standalone relay needs no peer certificates.
 Each sync or live-link room and each Public link has a home instance, chosen from its name by rendezvous hashing over the instances that answer and do not drain.
 An instance that misses a call is passed over until it answers again, but its homes keep what it told them until it has been silent for a minute or comes back as a new instance, so a blip does not cut its links off or split its rooms.
 An instance a client reaches asks the home where the room or link lives and forwards the whole request or WebSocket there, byte for byte, over the peer port; a room not live anywhere opens at its home.
