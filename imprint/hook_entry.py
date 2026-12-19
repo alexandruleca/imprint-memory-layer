@@ -14,6 +14,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+# Set in a session Istaryo hosts (imprint/hosted/sessions.py MARKER): Istaryo records and learns its conversation
+# itself, so the hooks of the client it runs (Claude Code, Codex) do not record it as a terminal session too.
+HOSTED = 'IMPRINT_HOSTED_SESSION'
 REMINDER = 'Istaryo Imprint memory is available. Search prior context before exploring; verify source files before making changes.'
 
 
@@ -247,8 +250,9 @@ def main():
         key = 'user_message' if cursor else 'systemMessage'
         print(json.dumps({key: 'Save durable decisions and findings with Istaryo Imprint before compaction.'}))
         return 0
+    hosted = bool(os.environ.get(HOSTED))
     if action in {'session-start', 'copilot-session-start'}:
-        if isinstance(payload, dict):
+        if isinstance(payload, dict) and not hosted:
             remember_transcript(payload)
         context = session_context(payload if isinstance(payload, dict) else {})
         # Claude Code and Codex read the context from hookSpecificOutput;
@@ -280,6 +284,9 @@ def main():
             learn_later(session_id, '--opencode')
         return 0
     if action == 'stop':
+        if hosted:  # its record is learned when the hosted session ends (ADR 0283)
+            print('{}')
+            return 0
         remember_transcript(payload)  # sessions that started before Imprint recorded transcripts
         if payload.get('stop_hook_active'):
             return 0

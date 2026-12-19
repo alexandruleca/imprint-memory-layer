@@ -23,6 +23,7 @@ PROTOCOL_VERSION = 1
 CLIENT_VERSION = '1'          # Imprint's ACP client, as clientInfo names it
 # JSON-RPC's code for a method the receiver does not implement.
 METHOD_NOT_FOUND = -32601
+INVALID_PARAMS = -32602      # and for a request the client cannot show, such as an elicitation form it cannot render
 LINE_BYTES = 64 * 1024 * 1024   # a longer line ends the connection rather than memory
 
 

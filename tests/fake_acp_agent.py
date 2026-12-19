@@ -114,6 +114,39 @@ def prompt(request_id, params):
         chosen = [o for a in outcome.get('answers') or [] for o in a.get('selectedOptionIds') or []]
         said = f"Chose {', '.join(chosen)}." if outcome.get('outcome') == 'answered' else f"Outcome: {outcome.get('outcome')}."
         update(session, {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': said}})
+    elif text == 'elicit':
+        # Claude Code's AskUserQuestion as claude-agent-acp sends it: a titled oneOf, an array of anyOf, and the
+        # optional free-text "Other" companions.
+        schema = {'type': 'object', 'properties': {
+            'question_0': {'type': 'string', 'title': 'DB', 'description': 'Which database?',
+                           'oneOf': [{'const': 'Postgres', 'title': 'Postgres', 'description': 'The usual'},
+                                     {'const': 'SQLite', 'title': 'SQLite'}]},
+            'question_0_custom': {'type': 'string', 'title': 'Other'},
+            'question_1': {'type': 'array', 'title': 'Extras', 'description': 'Which extras?',
+                           'items': {'anyOf': [{'const': 'Redis', 'title': 'Redis'}, {'const': 'Queue', 'title': 'Queue'}]}},
+            'question_1_custom': {'type': 'string', 'title': 'Other'}}}
+        answer = ask('elicitation/create', {'mode': 'form', 'sessionId': session, 'toolCallId': 'ask-1',
+                                            'message': 'Please answer the following questions.', 'requestedSchema': schema})
+        log({'elicit_answer': answer})
+        result = answer.get('result') or {}
+        update(session, {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': f"Action: {result.get('action')}."}})
+    elif text == 'elicit-text':
+        answer = ask('elicitation/create', {'mode': 'form', 'sessionId': session, 'message': 'Your API key?', 'requestedSchema': {
+            'type': 'object', 'properties': {'key': {'type': 'string', 'title': 'Key'}}, 'required': ['key']}})
+        log({'elicit_answer': answer})
+    elif text == 'exit-plan':
+        answer = ask('session/request_permission', {
+            'sessionId': session,
+            'toolCall': {'toolCallId': 'plan-1', 'title': 'Approve Plan', 'kind': 'switch_mode', 'status': 'pending',
+                         'rawInput': {'plan': '1. Sort imports'}},
+            'options': [{'optionId': 'exit-plan-auto', 'name': 'Yes, and use auto mode', 'kind': 'allow_always'},
+                        {'optionId': 'exit-plan-bypass', 'name': 'Yes, and bypass permissions', 'kind': 'allow_always'},
+                        {'optionId': 'exit-plan-default', 'name': 'Yes, manually approve edits', 'kind': 'allow_once'},
+                        {'optionId': 'reject', 'name': 'No, keep planning', 'kind': 'reject_once'}]})
+        log({'exit_plan_answer': answer})
+    elif text.startswith('switch: '):
+        update(session, {'sessionUpdate': 'current_mode_update', 'currentModeId': text[8:]})
+        cancelled.wait(60)
     elif text == 'wait':
         update(session, {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'Working on it'}})
         cancelled.wait(60)
@@ -156,6 +189,10 @@ def handle(message):
                      'content': {'type': 'text', 'text': 'Loaded prior conversation.'}})
         send({'jsonrpc': '2.0', 'id': number, 'result': {
             'sessionId': sid, 'modes': {'currentModeId': 'agent', 'availableModes': []}}})
+    elif method == 'session/set_config_option':
+        update(params.get('sessionId'), {'sessionUpdate': 'config_option_update', 'configOptions': [
+            {'id': params.get('configId'), 'currentValue': params.get('value')}]})
+        send({'jsonrpc': '2.0', 'id': number, 'result': {}})
     elif method == 'session/set_mode':
         update(params.get('sessionId'), {'sessionUpdate': 'current_mode_update', 'currentModeId': params.get('modeId')})
         send({'jsonrpc': '2.0', 'id': number, 'result': {}})

@@ -51,7 +51,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import permission_prompts, processes
-from . import acp, clients, inside, task_tree
+from . import acp, adapters, clients, inside, task_tree
 from .record import Record, clean, load
 
 MARKER = 'IMPRINT_HOSTED_SESSION'   # carried by the session's processes, whatever group they end up in
@@ -247,9 +247,11 @@ class Session:
         """Open the ACP session (new, or ``session/load`` when reopening), set
         its mode, then send the first waiting message."""
         try:
+            capabilities = {'fs': {'readTextFile': False, 'writeTextFile': False}, 'terminal': False}
+            if self.client.elicits:   # without it Claude Code has no AskUserQuestion at all (Remote control 02)
+                capabilities['elicitation'] = {'form': {}}
             self.conn.request('initialize', {
-                'protocolVersion': acp.PROTOCOL_VERSION,
-                'clientCapabilities': {'fs': {'readTextFile': False, 'writeTextFile': False}, 'terminal': False},
+                'protocolVersion': acp.PROTOCOL_VERSION, 'clientCapabilities': capabilities,
                 'clientInfo': {'name': 'imprint', 'title': 'Istaryo', 'version': acp.CLIENT_VERSION}}, timeout=START_TIMEOUT)
             if self.load_id:
                 # Cursor replays its store as session/update while load runs; Imprint
@@ -257,12 +259,13 @@ class Session:
                 self._loading = True
                 try:
                     opened = self.conn.request('session/load', {
-                        'sessionId': self.load_id, 'cwd': self.place['cwd'], 'mcpServers': []}, timeout=START_TIMEOUT)
+                        'sessionId': self.load_id, 'cwd': self.place['cwd'], 'mcpServers': [], **self.client.new_session()},
+                        timeout=START_TIMEOUT)
                 finally:
                     self._loading = False
             else:
-                opened = self.conn.request('session/new', {'cwd': self.place['cwd'], 'mcpServers': []},
-                                           timeout=START_TIMEOUT)
+                opened = self.conn.request('session/new', {'cwd': self.place['cwd'], 'mcpServers': [],
+                                                           **self.client.new_session()}, timeout=START_TIMEOUT)
             opened = opened if isinstance(opened, dict) else {}
             # ACP asks no id of an answer to session/load, and Grok and OpenCode give none.
             acp_session = opened.get('sessionId') or self.load_id
@@ -368,6 +371,12 @@ class Session:
         if method == 'session/request_permission':
             self._permission(request_id, params)
             return
+        if method == 'elicitation/create' and self.client.elicits:
+            if asked := adapters.form(params):
+                self._question(request_id, params, asked)
+            else:   # ACP's answer to a form the client cannot show: the agent goes on without it
+                self.conn.respond(request_id, error=(acp.INVALID_PARAMS, 'Istaryo shows only questions with choices'))
+            return
         if plan := self.client.plan(method, params):
             self.record.plan(plan)
         if asked := self.client.asks(method, params):
@@ -384,7 +393,8 @@ class Session:
         """``session/request_permission``: its record in the prompt store,
         with the client's own choices, Allow always among them (ADR 0281)."""
         call = params.get('toolCall') if isinstance(params.get('toolCall'), dict) else {}
-        options = [o for o in params.get('options') or [] if isinstance(o, dict) and isinstance(o.get('optionId'), str)]
+        options = self.client.options(
+            [o for o in params.get('options') or [] if isinstance(o, dict) and isinstance(o.get('optionId'), str)])
         record = permission_prompts.hosted_permission(self._where(), call, options, ends=self.client.always_ends)
         self._hold({'record': record, 'request': request_id, 'call': call.get('toolCallId'),
                     'title': str(call.get('title') or 'A tool call'), 'options': options, 'unanswered': clients.CANCELLED})
@@ -486,6 +496,14 @@ class Session:
             return
         update = params.get('update') if isinstance(params.get('update'), dict) else {}
         kind = update.get('sessionUpdate')
+        # A client may open in such a mode (Claude Code's adapter opens in auto); ``settle`` sets one that asks
+        # before the first message goes, so only a switch after that counts.
+        if self.state == 'ready' and (refused := self.client.refused(update)):
+            # Off the reader thread: ending waits for the process, whose output this thread reads.
+            threading.Thread(target=self.end, name=f'hosted-{self.id}-refused', daemon=True, args=(
+                'failed', f'{self.client.label} switched to its {refused} mode, which acts without asking you: '
+                          'Istaryo never runs a session in it, so it stopped this one')).start()
+            return
         if mode := self.client.mode_of(update):
             self.mode = mode
         # Title and mode still apply during session/load; content is already in our record.

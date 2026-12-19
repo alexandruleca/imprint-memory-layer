@@ -8,7 +8,8 @@ Usage:
 A bare ``rc`` lists the sessions running in the current folder.
 ``on`` and ``off`` change one: the only session there, or the one named by
 id or unique prefix. ``start`` starts a hosted session of ``cursor``,
-``grok`` or ``opencode`` with its switch on, as New session on Live does.
+``grok``, ``opencode``, ``claude`` (Claude Code) or ``codex`` with its switch
+on, as New session on Live does.
 The person runs these; a Dispatched session does not.
 """
 from __future__ import annotations
@@ -23,8 +24,8 @@ import urllib.request
 from . import dashboard_auth, processes, remote_control
 from .config import get_data_dir
 
-HOSTED = ('cursor', 'grok', 'opencode')
-LATER = ('claude', 'claude-code', 'codex')
+HOSTED = ('cursor', 'grok', 'opencode', 'claude-code', 'codex')
+ALIASES = {'claude': 'claude-code'}
 START_TIMEOUT = 120
 # The dashboard starts a hosted session only for the person's own dashboard
 # (ADR 0320), and a terminal does not hold its per-launch secret.
@@ -187,8 +188,7 @@ def _set(folder: str, action: str, session_id: str | None) -> int:
 def _start(client: str, folder: str) -> int:
     _refuse_dispatched('start')
     name = client.strip().lower()
-    if name in LATER:
-        raise ValueError('Remote control 08 adds Claude Code and Codex: Istaryo hosts cursor, grok and opencode today')
+    name = ALIASES.get(name, name)
     if name not in HOSTED:
         raise ValueError(f'Istaryo hosts {", ".join(HOSTED)}: {client} is not one of them')
     project = _project_for(folder)

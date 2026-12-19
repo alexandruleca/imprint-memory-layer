@@ -5,7 +5,8 @@ client but what its entry here says: how its ACP server starts and what
 confines it, which models and modes its start form offers and how they are
 set, what it asks the person besides permissions, and what stays of a
 session so that History can reopen it. Cursor CLI is below; Grok and
-OpenCode, which run inside Istaryo's own sandbox, are in :mod:`.inside`.
+OpenCode, which run inside Istaryo's own sandbox, are in :mod:`.inside`; Claude
+Code and Codex, through their ACP adapters, in :mod:`.adapters` (ADR 0512).
 
 A session runs where the project lives, by the Dispatcher's rules (ADR
 0222): inside the project's WSL distribution on a Windows runtime, natively
@@ -76,6 +77,9 @@ class HostedClient:
     # Whether a tool call's raw output says what its content says already, so that only the content is shown.
     raw_repeats: bool = False
 
+    # Whether it asks its questions as ACP's elicitation/create forms, which initialize then says Istaryo shows.
+    elicits = False
+
     @property
     def hosted(self) -> str:
         """Its name on Live and History, which tell it from a terminal session."""
@@ -117,6 +121,20 @@ class HostedClient:
 
     def asks(self, method: str, params: dict) -> Asked | None:
         """What a request of its own asks the person to choose."""
+        return None
+
+    def new_session(self) -> dict:
+        """What ``session/new`` and ``session/load`` carry besides the folder
+        and the MCP servers."""
+        return {}
+
+    def options(self, offered: list[dict]) -> list[dict]:
+        """The choices of a permission request that the person is shown."""
+        return offered
+
+    def refused(self, update: dict) -> str | None:
+        """The mode a session update says it is in, when that is one Istaryo
+        never runs it in: the session is then ended."""
         return None
 
     def plan(self, method: str, params: dict) -> str:
@@ -193,8 +211,8 @@ CURSOR = Cursor('cursor', 'Cursor CLI', runners.CURSOR,
 
 def every() -> dict[str, HostedClient]:
     """Each client by its name, in the start form's order."""
-    from . import inside
-    return {client.client: client for client in (CURSOR, inside.GROK, inside.OPENCODE)}
+    from . import adapters, inside
+    return {client.client: client for client in (CURSOR, inside.GROK, inside.OPENCODE, adapters.CLAUDE, adapters.CODEX)}
 
 
 def get(client: str) -> HostedClient:

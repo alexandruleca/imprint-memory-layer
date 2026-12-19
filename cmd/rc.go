@@ -13,7 +13,7 @@ const rcUsage = `Usage: istaryo rc
        istaryo rc on|off [session]
        istaryo rc start <client> [folder]
   Lists this folder's sessions and their remote-control switches, turns one on or off,
-  or starts a hosted session with its switch on (cursor, grok or opencode).`
+  or starts a hosted session with its switch on (cursor, grok, opencode, claude or codex).`
 
 // parseRC checks `istaryo rc` arguments before Python runs.
 // A bare `rc` lists; on and off take an optional session; start takes a client and an optional folder.

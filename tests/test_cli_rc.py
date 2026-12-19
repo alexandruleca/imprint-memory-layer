@@ -203,9 +203,21 @@ class CliRcStartTests(unittest.TestCase):
         launch.assert_not_called()
         self.assertEqual(dashboard_client(app).get('/api/agents/hosted').json()['sessions'], [])
 
-    def test_start_refuses_claude_and_codex(self):
-        for client in ('claude', 'codex'):
-            _, err = self.cli('start', client, code=1)
-            self.assertIn('Remote control 08', err)
-        client = dashboard_client(app)
-        self.assertEqual(client.get('/api/agents/hosted').json()['sessions'], [])
+    def test_start_hosts_claude_code_and_codex_too(self):
+        started = []
+
+        def launch(session):
+            started.append(session.client.client)
+            session.place = {'path': str(self.folder), 'cwd': str(self.folder)}
+            session.proc = Mock(pid=os.getpid())
+            session.state = 'ready'
+
+        with patch.dict(sessions._sessions, clear=True), patch.object(sessions, '_ensure_idle_watcher'), \
+                patch.object(sessions.Session, 'launch', launch):
+            for client in ('claude', 'codex'):
+                out, _ = self.cli('start', client)
+                self.assertIn('remote control on', out)
+            sessions.stop_all('the test ended')
+        self.assertEqual(started, ['claude-code', 'codex'])
+        _, err = self.cli('start', 'copilot', code=1)
+        self.assertIn('Istaryo hosts cursor, grok, opencode, claude-code, codex', err)

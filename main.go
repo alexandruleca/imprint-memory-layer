@@ -204,7 +204,7 @@ Usage:
   istaryo rc on|off [session]
                              Turn remote control on or off for one session in this folder
   istaryo rc start <client> [folder]
-                             Start a hosted session with remote control on (cursor, grok or opencode)
+                             Start a hosted session with remote control on (cursor, grok, opencode, claude or codex)
   istaryo artifacts [list|show|open|export|delete] [--workspace <n>]
                              What agents made for you to look at: list them, show one's Versions,
                              open one in the dashboard, export a Version's files (folder or .zip), delete one
