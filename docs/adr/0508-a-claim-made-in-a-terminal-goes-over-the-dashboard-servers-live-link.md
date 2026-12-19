@@ -21,11 +21,11 @@ So every start made by hand failed while the server's starts succeeded.
 ## Decision
 
 A process without live links, such as `istaryo tasks dispatch run`, asks the dashboard server to carry a claim:
-- **When.** The server must run for the same data directory, and its last pass must have reported a live link that takes claims with the pair. The report is in `dispatch.sqlite3`, as for the status.
+- **When.** The server must run for the same data directory, and its last pass must have reported a live link that takes claims with the pair. The report is in `dispatch.sqlite3`, as for the status. A report never outranks what holds claims: when the pairing is receive-only here, or a sync since the report recorded that the peer paused it, the claim is held before the Task is taken, as with no link at all.
 - **How.** The process sends `POST /api/live-link/claims` on 127.0.0.1 with the workspace, the Task and the pair. The server checks again that the pair belongs to the workspace and that its link takes claims now. Then it carries the claim as its own Dispatcher would, and answers whether it did.
-- **Waiting.** The process waits for the answer as it would for the link: at most 40 seconds, and a cancel ends the wait.
+- **Waiting.** The process waits for the answer as it would for the link: at most 40 seconds for the whole request, from connecting to the last byte of the answer, however the server spaces its bytes. A cancel ends the wait and closes the connection, so the command exits at once even while the server still withholds its answer.
 
-When the server does not run, has no link with the pair, cannot carry the claim or does not answer, the claim goes by sync as before.
+When the server does not run, has no link with the pair, cannot carry the claim, or does not answer in full within those 40 seconds, the claim goes by sync as before.
 
 The route takes no person-acting secret. A terminal command cannot read the secret, and the route makes no Board change as the person. It sends one Task's records to a device whose sync with this one would carry them anyway, and stores that device's records of the Task. Like every route, it answers only loopback connections whose Host is a loopback name and that come from no other site.
 
@@ -53,7 +53,9 @@ The route takes no person-acting secret. A terminal command cannot read the secr
   - a terminal's claim is carried by the server and requests no sync;
   - a claim the server could not carry goes by sync;
   - with no server, a stale registration or this process's own registration, the claim goes by sync;
-  - a cancel ends the wait while the server is still asked;
+  - a cancel ends the wait while the server is still asked, and a separate process whose wait is cancelled exits within seconds while the server withholds its answer;
+  - an answer that breaks off, or whose body arrives after the deadline although each byte came within the socket timeout, goes by sync;
+  - a pause recorded after the server's report, or a receive-only pairing, holds the claim and asks no server;
   - the server carries only for a pair of the workspace whose link takes claims, and only an existing Task;
   - the route needs no secret, refuses missing or malformed fields and an unknown workspace, and refuses a connection that is not from loopback.
 - Unverified: Windows (Northrend) with bedrock, until a release carries it.

@@ -549,6 +549,101 @@ class ServerCarryTests(DispatchCase):
         self.assertLess(time.monotonic() - started, 5)
         self.assertEqual(waits, [1])
 
+    def register(self, handler):
+        """A dashboard server answering with ``handler``, registered for this data directory."""
+        import http.server
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        (config.get_data_dir() / 'imprint_ui.json').write_text(
+            json.dumps({'pid': os.getppid(), 'port': server.server_address[1]}), encoding='utf-8')
+
+    def test_a_pause_recorded_after_the_servers_report_holds_before_the_claim(self):
+        self.serve()
+        self.carried = False  # the server's link no longer takes it either
+        sync_pairs.update('pair-30', peer_paused=True)  # a sync learned it after the report
+        for server in (False, True):
+            with self.subTest(server=server):
+                self.assertIn('paused the pairing', claimcheck.hold_reason('default', server=server))
+        self.assertFalse(claimcheck._linked(sync_pairs.get('pair-30')))
+        sync_pairs.update('pair-30', peer_paused=False, direction='receive')
+        self.assertIn('receive-only', claimcheck.hold_reason('default'))
+        self.assertEqual(self.asked, [])  # nothing was claimed, so nothing carried
+
+    def test_an_answer_that_breaks_off_is_a_failed_carry_and_the_sync_takes_the_claim(self):
+        import http.server
+
+        class Truncated(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.send_response(200)
+                self.send_header('Content-Length', '16')
+                self.end_headers()
+                self.wfile.write(b'{"car')
+                self.close_connection = True
+
+            def log_message(self, *args):
+                pass
+        self.register(Truncated)
+        requested = self.synced()
+        self.assertIsNone(claimcheck.exchange('default', time.time(), task=self.task, wait=5))
+        self.assertEqual(requested, [['pair-30']])
+
+    def test_one_deadline_covers_the_whole_request_and_a_late_answer_goes_by_sync(self):
+        import http.server
+
+        class Slow(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers['Content-Length']))
+                answer = json.dumps({'carried': True}).encode('utf-8')
+                time.sleep(0.6)  # the headers within the deadline ...
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(answer)))
+                self.end_headers()
+                self.wfile.flush()
+                time.sleep(0.9)  # ... the body after it: each read within the socket timeout
+                self.wfile.write(answer)
+
+            def log_message(self, *args):
+                pass
+        self.register(Slow)
+        requested = self.synced()
+        with patch.object(claimcheck, 'SERVER_SECONDS', 1.0):
+            started = time.monotonic()
+            self.assertIsNone(claimcheck.exchange('default', time.time(), task=self.task, wait=5))
+            self.assertLess(time.monotonic() - started, 1.4)
+        self.assertEqual(requested, [['pair-30']])
+
+    def test_a_cancelled_terminal_exits_while_the_server_still_withholds_its_answer(self):
+        import http.server
+        held = threading.Event()
+        self.addCleanup(held.set)
+
+        class Silent(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                held.wait(30)
+
+            def log_message(self, *args):
+                pass
+        self.register(Silent)
+        child = ('import sys\n'
+                 'from imprint.dispatch import claimcheck\n'
+                 'class Stop(Exception): pass\n'
+                 'def on_wait(): raise Stop()\n'
+                 'try:\n'
+                 '    claimcheck._carry_by_server("T-aaaaa", "default", {"id": "pair-30"}, on_wait)\n'
+                 'except Stop:\n'
+                 '    print("stopped", flush=True)\n')
+        env = {**os.environ, 'IMPRINT_DATA_DIR': str(config.get_data_dir())}
+        started = time.monotonic()
+        done = subprocess.run([sys.executable, '-c', child], cwd=str(Path(claimcheck.__file__).parents[2]), env=env,
+                              capture_output=True, encoding='utf-8', timeout=25)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, 'stopped'), done.stderr)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertFalse(held.is_set())  # the server was still withholding its answer
+
     def test_the_server_carries_only_for_a_pair_of_the_workspace_that_takes_claims_now(self):
         uid = travel.uid(self.task)
         sent = []

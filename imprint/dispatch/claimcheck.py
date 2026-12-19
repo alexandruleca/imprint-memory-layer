@@ -20,13 +20,14 @@ over the server's link through its loopback route ``/api/live-link/claims``
 
 from __future__ import annotations
 
-import concurrent.futures
+import http.client
 import json
 import os
+import socket
 import sqlite3
 import sys
+import threading
 import time
-import urllib.request
 
 from .. import config, processes, tasks
 from ..tasks import travel
@@ -35,6 +36,7 @@ from . import store
 WAIT_SECONDS = 120.0
 SEEN_WITHIN = 600.0
 LINK_SECONDS = 30.0  # for a linked device to store a claim and answer it; a busy one took 13 s
+SERVER_SECONDS = LINK_SECONDS + 10  # for the dashboard server to carry it: one deadline for the whole request
 POLL = 1.0
 
 
@@ -57,11 +59,12 @@ def _server_port() -> int | None:
 def _linked(pair: dict) -> bool:
     """Whether a claim can go to ``pair``'s device over a live link now: this
     process's own or, in a process without links, the dashboard server's, as
-    its last pass reported them (ADR 0508)."""
+    its last pass reported them (ADR 0508). That report is older than the
+    pair's record, so a pause or a receive-only pairing recorded since wins."""
     from .. import live_link
     if live_link.runs_here():
         return live_link.takes_claims(pair['peer']['fingerprint'], pair['id'])
-    return pair['id'] in store.linked_claims() and _server_port() is not None
+    return pair['id'] in store.linked_claims() and _blocked(pair) is None and _server_port() is not None
 
 
 def peers(workspace: str, now: float | None = None) -> list[dict]:
@@ -78,12 +81,20 @@ def peers(workspace: str, now: float | None = None) -> list[dict]:
             and there(pair)]
 
 
-def _peer_hold(pair: dict) -> str | None:
+def _blocked(pair: dict) -> str | None:
+    """What stops Board delivery to ``pair``'s device whatever carries it."""
     name = pair['peer'].get('hostname') or pair['id']
     if pair['direction'] == 'receive':
         return f'Board delivery to {name} is unavailable on a receive-only pairing'
     if pair.get('peer_paused'):
         return f'{name} paused the pairing, so it cannot receive Board changes'
+    return None
+
+
+def _peer_hold(pair: dict) -> str | None:
+    if reason := _blocked(pair):
+        return reason
+    name = pair['peer'].get('hostname') or pair['id']
     # A recent peer whose last exchange failed keeps last_error until a later
     # attempt succeeds. Holding before claim stops claim/release churn while
     # last_seen stays fresh from the handshake (ADR 0352 / T-dam8y).
@@ -106,8 +117,11 @@ def hold_reason(workspace: str, *, server: bool = False) -> str | None:
     waiting = peers(workspace)
     linked = set(store.linked_claims()) if server else set()
     for pair in waiting:
-        # A sync that fails says nothing about a linked device: the link carries the claim.
-        if not (_linked(pair) or pair['id'] in linked) and (reason := _peer_hold(pair)):
+        # A sync that fails says nothing about a linked device: the link carries
+        # the claim. A pause recorded since the server's last report still holds.
+        if _linked(pair) or (pair['id'] in linked and _blocked(pair) is None):
+            continue
+        if reason := _peer_hold(pair):
             return reason
     held = store.claim_hold(workspace)
     # Never longer than one window: the clock may have been set back since.
@@ -263,33 +277,64 @@ def carry_here(task: str, workspace: str, pair_id: str) -> bool:
 
 def _carry_by_server(task: str, workspace: str, pair: dict, on_wait=None) -> None:
     """Ask the dashboard server to carry ``task`` over its live link with
-    ``pair``'s device. Raises OSError or RuntimeError when it did not."""
+    ``pair``'s device, within ``SERVER_SECONDS`` all told. Raises OSError or
+    RuntimeError when it did not, and what ``on_wait`` raises; a request
+    still pending is then cut off, and its thread never holds up an exit."""
     port = _server_port()
     if port is None:
         raise RuntimeError('the dashboard server, which holds the live links, is not running')
     body = json.dumps({'workspace': workspace, 'task': task, 'pair': pair['id']}).encode('utf-8')
-    request = urllib.request.Request(f'http://127.0.0.1:{port}{CARRY_PATH}', data=body, method='POST',
-                                     headers={'Content-Type': 'application/json'})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # loopback, never through a proxy
+    # Loopback and the server's own port: never through a proxy.
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=SERVER_SECONDS)
+    outcome: dict = {}
 
-    def ask() -> dict:
-        with opener.open(request, timeout=LINK_SECONDS + 10) as response:
-            return json.loads(response.read().decode('utf-8'))
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix='imprint-claim-carry')
+    def ask() -> None:
+        try:
+            connection.request('POST', CARRY_PATH, body=body, headers={'Content-Type': 'application/json'})
+            response = connection.getresponse()
+            outcome['answer'] = (response.status, response.read())
+        except BaseException as error:  # handed to the waiting thread, which decides
+            outcome['error'] = error
+    asking = threading.Thread(target=ask, name='imprint-claim-carry', daemon=True)
+    deadline = time.monotonic() + SERVER_SECONDS
+    asking.start()
     try:
-        asked = pool.submit(ask)
         while True:
-            try:
-                answer = asked.result(timeout=1.0 if on_wait else None)
+            left = deadline - time.monotonic()
+            asking.join(max(0.0, min(POLL, left)))
+            if not asking.is_alive():
                 break
-            except concurrent.futures.TimeoutError:
-                if asked.done():  # the request's own timeout: the same class since Python 3.11
-                    raise
-                on_wait()  # what it raises ends the wait; the request ends by its own timeout
+            if left <= 0:
+                raise TimeoutError(f'the dashboard server did not answer within {SERVER_SECONDS:.0f} seconds')
+            if on_wait:
+                on_wait()  # what it raises ends the wait
     finally:
-        pool.shutdown(wait=False)
+        _cut(connection)  # also wakes a thread still reading, which then ends
+    error = outcome.get('error')
+    if isinstance(error, http.client.HTTPException):  # an answer that broke off or made no sense
+        raise RuntimeError(f'the dashboard server answered badly: {error!r}') from error
+    if isinstance(error, OSError):
+        raise error
+    if error is not None:
+        raise RuntimeError(f'asking the dashboard server failed: {error!r}') from error
+    status, data = outcome['answer']
+    if status != 200:
+        raise RuntimeError(f'the dashboard server refused to carry it ({status})')
+    answer = json.loads(data.decode('utf-8'))
     if not isinstance(answer, dict) or answer.get('carried') is not True:
         raise RuntimeError('the dashboard server could not carry it over its live link')
+
+
+def _cut(connection: http.client.HTTPConnection) -> None:
+    """Close ``connection``. A request still pending ends too: shutting its
+    socket down wakes the thread blocked reading it."""
+    sock = connection.sock
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+    connection.close()
 
 
 def exchange(workspace: str, claimed_at: float, *, task: str, on_wait=None, wait: float = WAIT_SECONDS) -> str | None:
