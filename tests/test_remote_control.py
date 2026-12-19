@@ -1,6 +1,8 @@
 """One device-local switch per agent session (ADR 0509)."""
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -157,6 +159,33 @@ class RemoteControlTests(unittest.TestCase):
             [remaining] = agents_live.live(now + live_stores.QUIET + 1, tokens=False)['agents']
             self.assertFalse(remaining['remote_control']['on'])
             self.assertNotIn(extra['id'], self.switches())
+
+    def test_grok_new_keeps_one_switch_for_the_window(self):
+        from imprint import cli_rc
+        sid = self.start('grok')
+        with activity.connection() as conn, conn:
+            remote_control.identify(conn, sid, 'grok-first')
+        turned = remote_control.set_for_person(self.folder, 'on')
+        # /new: Live sees the same card go on with a second conversation,
+        # before that conversation's first tool call (ADR 0478).
+        agents = [{'id': sid, 'board_session': 'conversation:grok-second'}]
+        remote_control.attach(agents, {sid: 'grok-second'})
+        shown = agents[0]['remote_control']
+        self.assertEqual(shown, {'id': turned['id'], 'on': True, 'by': 'person', 'at': turned['at']})
+        [row] = remote_control.sessions(self.folder)
+        self.assertEqual((row['id'], row['on']), (turned['id'], True))
+        # The window's own calls in the new conversation find the same switch,
+        # and the first conversation going quiet does not end it.
+        with activity.connection() as conn, conn:
+            remote_control.identify(conn, sid, 'grok-second')
+        activity.end_conversation('grok-first')
+        self.assertEqual(list(self.switches()), [turned['id']])
+        # `istaryo rc off` with no id picks the window's one switch.
+        out = io.StringIO()
+        with patch.object(cli_rc.os, 'getcwd', return_value=self.folder), contextlib.redirect_stdout(out):
+            self.assertEqual(cli_rc.main(['off']), 0)
+        self.assertIn(' off', out.getvalue())
+        self.assertFalse(self.switches()[turned['id']]['on'])
 
     def test_defaults_apply_only_at_start_and_dispatched_has_its_own_opt_in(self):
         from imprint.config_help import HELP

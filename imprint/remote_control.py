@@ -67,15 +67,32 @@ def start(conn: sqlite3.Connection, session_id: str, *, hosted: bool = False, di
 
 
 def identify(conn: sqlite3.Connection, session_id: str, conversation: str) -> None:
-    """Bind the initially unnamed switch once. Never move a named one."""
+    """Bind the session's switch to the conversation it answers.
+
+    A shared OpenCode server answers several conversations at once, so each
+    one gets a switch of its own. Every other client answers one at a time:
+    Grok's ``/new`` goes on in the same window and the same Live card
+    (ADR 0478), so the window keeps its one switch, which moves to the new
+    conversation as it is, on or off.
+    """
     if not conversation:
         return
     if conn.execute("UPDATE agent_remote_control SET conversation = ? WHERE session_id = ? AND conversation = ''",
                     (conversation, session_id)).rowcount:
         return
-    if not conn.execute('SELECT 1 FROM agent_remote_control WHERE session_id = ? AND conversation = ?',
-                        (session_id, conversation)).fetchone():
-        start(conn, session_id, conversation=conversation, dispatched=bool(os.environ.get('IMPRINT_DISPATCH_RUN')))
+    if conn.execute('SELECT 1 FROM agent_remote_control WHERE session_id = ? AND conversation = ?',
+                    (session_id, conversation)).fetchone():
+        return
+    client = conn.execute('SELECT client FROM agent_sessions WHERE id = ?', (session_id,)).fetchone()
+    if not client or client['client'] != 'opencode':
+        # Keep the switch that is on, if any, and only that one.
+        kept = conn.execute('SELECT id FROM agent_remote_control WHERE session_id = ?'
+                            ' ORDER BY enabled_by IS NULL, enabled_at DESC LIMIT 1', (session_id,)).fetchone()
+        if kept:
+            conn.execute('DELETE FROM agent_remote_control WHERE session_id = ? AND id != ?', (session_id, kept['id']))
+            conn.execute('UPDATE agent_remote_control SET conversation = ? WHERE id = ?', (conversation, kept['id']))
+            return
+    start(conn, session_id, conversation=conversation, dispatched=bool(os.environ.get('IMPRINT_DISPATCH_RUN')))
 
 
 def _state(row) -> dict:
