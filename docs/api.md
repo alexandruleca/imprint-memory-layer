@@ -287,7 +287,7 @@ The active workspace's [Tasks](tasks.md) ([ADRs 0208-0212](adr/0208-agents-track
 
 ### Reminders, timers and scheduled jobs
 
-Device-local entries the dashboard API's scheduler fires ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)). Refused requests answer 400 (409 for done or snooze with nothing waiting) with `{error}` saying why.
+Entries the dashboard API's scheduler fires ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)); they sync to paired devices, and a job or question runs only on the device that created it ([ADR 0510](adr/0510-reminders-sync-between-paired-devices.md)). Refused requests answer 400 (409 for done or snooze with nothing waiting) with `{error}` saying why.
 
 | Method | Path | Purpose |
 |---|---|---|

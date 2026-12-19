@@ -184,6 +184,22 @@ Each Note carries when each device last edited its words, so a device can tell a
 A Note deleted for good leaves a marker for 180 days, so a device that was away does not bring it back; one away for longer can, and so can the sender of a one-way pairing after that time.
 A one-time session and snapshot files carry no Notes.
 
+### Reminders
+
+Reminders, timers, scheduled jobs and questions ([ADR 0510](adr/0510-reminders-sync-between-paired-devices.md)) belong to no workspace, so every paired workspace's sync carries them as the extra dataset `reminders`.
+Each entry is one record, and its newest change wins: an edit, a pause or a deletion on any device holds on all of them.
+Each occurrence's alert is one record, keyed by its entry and its time.
+Marking it done on any device marks it done everywhere, and a later snooze from a device that had not heard yet does not reopen it.
+A snooze changes the alert's next time on every device.
+A device sends them only to a peer whose handshake offers them; a release before that is sent none and is not broken by them.
+A reminder or timer alerts on every device that holds it.
+A job fires only on the device that created it, and a prompt is answered once, by that device.
+The change stamps a paired device sends are held to a day past this device's clock ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
+An entry's due time is kept as sent.
+Firing bookkeeping that keeps an occurrence from firing twice stays on each device.
+Deletions use the existing deletion records, so a deleted entry does not return from a device that was offline.
+A one-time session and snapshot files carry no reminders.
+
 ### Automatic sync between paired devices
 
 A one-time sync stays one-time unless **both** devices enable automatic pairing.
@@ -217,7 +233,7 @@ progress and stops after 10 minutes without any. Both devices need a compatible
 delta protocol version. A peer without it gets and sends whole workspaces
 ([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
 A **satellite**, such as the Android app, says `satellite: true` in this handshake ([ADR 0506](adr/0506-a-satellite-device-pairs-without-memories-and-the-dispatcher-does-not-wait-for-it.md), `sync.satellite`).
-It is sent no memories, facts, source snapshots or memories that wait for tagging, and sends none; it exchanges the Board, Notes, Artifacts, core memories, skills and personas, and recordings where both devices turn them on.
+It is sent no memories, facts, source snapshots or memories that wait for tagging, and sends none; it exchanges the Board, Notes, Artifacts, core memories, skills, personas and reminders, and recordings where both devices turn them on.
 Its manifest lists only those, so it reads no Qdrant and loads no embedding runtime.
 Every device that can serve one says `satellites: true`; a satellite stops before any transfer with a device that does not, and says that device needs an update.
 A device records at every handshake whether its peer is a satellite, and its Dispatcher neither waits for a satellite nor sends it claims ([exchanging at once](#exchanging-at-once-for-the-dispatcher)).

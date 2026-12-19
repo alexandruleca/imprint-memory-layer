@@ -43,8 +43,8 @@ from .sqlite_rows import fetch
 
 # Datasets whose deletions travel. Recordings belong to the device, not to a
 # workspace: their deletions are kept once and every paired workspace carries them.
-DATASETS = ('memories', 'recordings')
-DEVICE_WIDE = ('recordings',)
+DATASETS = ('memories', 'recordings', 'reminders')
+DEVICE_WIDE = ('recordings', 'reminders')
 # Datasets whose manifest lists only what is finished: a key it leaves out may
 # still be held, so it does not end a refusal (ADR 0385).
 LISTED_WHEN_FINISHED = ('recordings',)
@@ -347,6 +347,14 @@ def _covered(workspace: str, asked: dict, said: dict) -> dict[str, dict[str, flo
                 continue
             if covers(when, said['recordings'].get(rid), started):
                 found['recordings'][rid] = started
+    if asked.get('reminders'):
+        from . import schedule
+        for key, when in asked['reminders'].items():
+            stamp = schedule.copy_changed_at(key)
+            if stamp is None:
+                continue
+            if covers(when, said['reminders'].get(key), stamp):
+                found['reminders'][key] = stamp
     return found
 
 
@@ -371,6 +379,10 @@ def apply(workspace: str, requested: dict, local: dict, copies: dict | None = No
         from . import recording_sync
         for rid in deleted['recordings']:
             recording_sync.delete_local(rid)
+    if deleted.get('reminders'):
+        from . import schedule
+        for key in deleted['reminders']:
+            schedule.delete_local(key)
     for dataset, found in deleted.items():
         record(workspace, {key: asked[dataset][key] for key in found}, dataset=dataset,
                copies={key: max(said[dataset].get(key) or 0.0, found[key]) for key in found})
