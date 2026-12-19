@@ -95,4 +95,5 @@ The person weighed these on 2026-12-19 (A-h26zc, "Decizii"):
 
 The Python part of Remote control 03 (Task T-cz49p) implements the switch, tool, skill and local API.
 `tests/test_remote_control.py` covers client isolation, defaults, lifetime, sync exclusion, skill installation and authenticated selection, and `tests/test_mcp_contract.py`, `tests/test_mcp_core_guidance.py` and `tests/test_recall.py` check the profiles.
-The CLI, Live controls and controller access still need validation.
+`imprint/ui/tests/live-remote-control.spec.ts` checks the Live card and conversation panel against mocked API responses at 1280 and 390 pixels, including attribution, authenticated changes, errors and paired devices.
+The CLI and controller access still need validation.
