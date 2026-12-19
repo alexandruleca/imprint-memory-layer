@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from imprint import cli_sync, config, sync_delta, sync_pairs, tasks, web_push
+from imprint import cli_sync, config, permission_prompts, sync_delta, sync_pairs, tasks, web_push
 from imprint.tasks import push
 from dashboard_client import person_headers
 from test_sync_bundle import FakeClient
@@ -322,3 +322,75 @@ class BoardTests(PushCase):
                 push._pending.join()
         self.assertNotIn(ENDPOINT, str(logs.output))
         self.assertIn('delivery failed', str(logs.output))
+
+
+class AgentTests(PushCase):
+    """An agent on this device waits for the person's answer (ADR 0508)."""
+
+    def setUp(self):
+        super().setUp()
+        self.pair(peer_push=SUBSCRIPTION)
+        config.register_workspace('other')
+        self.pair(id='pair-other', workspace='other', peer_push=SUBSCRIPTION)  # the same phone: notified once
+        grace = patch.object(push, 'PROMPT_GRACE', 0.05)
+        grace.start()
+        self.addCleanup(grace.stop)
+
+    def record(self, **fields):
+        now = time.time()
+        return {'id': 'a1b2c3d4e5f60718', 'session': 's1', 'hosted': 's1', 'client': 'cursor', 'kind': 'permission',
+                'tool': 'Shell', 'preview': 'cat ~/.ssh/id_ed25519', 'description': 'Read the deploy key',
+                'cwd': '/home/me/secret-project', 'pid': os.getpid(), 'created_at': now, 'expires_at': None, **fields}
+
+    def sent(self, count, within=5.0):
+        end = time.monotonic() + within
+        while self.post.call_count < count and time.monotonic() < end:
+            time.sleep(0.02)
+        time.sleep(0.2)  # and nothing more
+        return [json.loads(decrypt(call.args[0].content)) for call in self.post.call_args_list]
+
+    def test_a_waiting_agent_notifies_each_phone_once_without_what_it_asks(self):
+        record = self.record()
+        permission_prompts.hold(self.data, record)
+        messages = self.sent(1)
+        self.assertEqual(messages, [{'kind': 'agent', 'title': 'Cursor asks for your permission',
+                                     'prompt': record['id'], 'event': record['id']}])
+        self.assertEqual(self.post.call_args.args[0].headers['urgency'], 'high')
+        self.assertEqual(str(self.post.call_args.args[0].url), ENDPOINT)
+
+    def test_a_question_from_claude_code_says_so(self):
+        record = self.record(id='0f1e2d3c4b5a6978', kind='question', client=None, hosted=None)
+        permission_prompts.hold(self.data, record)
+        self.assertEqual([m['title'] for m in self.sent(1)], ['Claude Code asks you a question'])
+
+    def test_a_prompt_answered_or_expired_within_the_grace_sends_nothing(self):
+        with patch.object(push, 'PROMPT_GRACE', 0.3):
+            answered = self.record()
+            permission_prompts.hold(self.data, answered)
+            permission_prompts.release(self.data, answered)
+            permission_prompts.hold(self.data, self.record(id='1111222233334444', expires_at=time.time() + 0.1))
+            self.assertEqual(self.sent(1, within=0.8), [])
+        os.environ['IMPRINT_SYNC_PUSH'] = 'false'
+        try:
+            permission_prompts.hold(self.data, self.record(id='5555666677778888'))
+            self.assertEqual(self.sent(1, within=0.5), [])
+        finally:
+            os.environ['IMPRINT_SYNC_PUSH'] = 'true'
+
+    def test_the_claude_code_hook_announces_the_prompt_it_waits_on(self):
+        payload = {'session_id': 's1', 'tool_name': 'Bash', 'tool_input': {'command': 'make deploy'},
+                   'transcript_path': None, 'cwd': str(self.data)}
+        with patch.object(push, 'prompt_waiting') as waiting:
+            self.assertIsNone(permission_prompts.wait(payload, self.data, wait_seconds=0.2, poll=0.05))
+        path, record = waiting.call_args.args
+        self.assertEqual(path, permission_prompts.folder(self.data) / f"{record['id']}.json")
+        self.assertEqual(record['tool'], 'Bash')
+
+    def test_a_failing_notification_never_stops_an_agent_from_asking(self):
+        with patch.object(push, '_targets', side_effect=RuntimeError('the pairing database is locked')), \
+                self.assertLogs('imprint.tasks.push', level='WARNING'):
+            path = permission_prompts.hold(self.data, self.record())
+            self.assertTrue(path.exists())
+            time.sleep(0.3)
+        with patch.object(push, 'prompt_waiting', side_effect=RuntimeError('no threads')):
+            self.assertTrue(permission_prompts.hold(self.data, self.record(id='9999aaaabbbbcccc')).exists())

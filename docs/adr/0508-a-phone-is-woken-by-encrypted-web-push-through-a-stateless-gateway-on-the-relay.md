@@ -35,6 +35,7 @@ The phone sends the endpoint and its public keys to each paired device over the 
 
 **The device where it happens sends.**
 The device where the event happens sends the message: the device that runs a waiting agent, or the device on which a Task entered Review, a Question was asked or a comment addressed `user`.
+A waiting agent is announced only when its prompt still waits 15 seconds after it was asked, so a prompt answered at the terminal sends nothing, and its message names the client and the kind of answer, not what it asks.
 A change that arrived by sync sends nothing, so several laptops do not notify for the same event.
 The message is small: its kind, a redacted title and the id to open.
 It is encrypted with RFC 8291 for the phone's keys and posted as a Web Push request to the endpoint.
