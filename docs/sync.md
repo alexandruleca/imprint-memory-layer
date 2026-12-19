@@ -384,8 +384,8 @@ The dashboard renews its watch for 15 seconds while the Agents page polls. A fai
 
 ### Remote control channel
 
-A relay also carries remote control between a device and the browsers that control it, on `/_remote` at the relay's own address ([ADR 0510](adr/0510-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: the relay's side is built, and no device or browser uses it yet).
-A device holds one WebSocket to `/_remote` and announces a hash of each controller's key, or of the pairing secret its QR carries ([ADR 0509](adr/0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+A relay also carries remote control between a device and the browsers that control it, on `/_remote` at the relay's own address ([ADR 0511](adr/0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: the relay's side is built, and no device or browser uses it yet).
+A device holds one WebSocket to `/_remote` and announces a hash of each controller's key, or of the pairing secret its QR carries ([ADR 0510](adr/0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 The relay answers with the id it derives from each hash, and a controller opens `/_remote/<id>`.
 The relay joins the two and passes every frame on unchanged, sealed end to end, reading none of it; the messages are described in [`relay_remote.go`](../cmd/relay_remote.go).
 

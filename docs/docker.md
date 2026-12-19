@@ -168,7 +168,7 @@ docker run -d \
 The relay is stateless — no volume required. `/health` reports status, release, open rooms and the sessions relayed since start for health checks, deploys and the website's live status (any origin may read it); any other plain HTTP request gets the page that explains the relay. Add `--ga4-id G-XXXXXXXXXX` to the relay command to count visits to that page in Google Analytics, for visitors who accept its consent banner, and `--privacy-url https://…` to link your privacy policy from the banner. Without `--ga4-id` the page loads no scripts. See [sync.md](./sync.md) for how
 peers authenticate through it.
 
-The relay also carries [remote control](./sync.md#remote-control-channel) on `/_remote`, where a device meets the browsers that control it, with frames sealed end to end and limits of its own ([ADR 0510](adr/0510-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: no device or browser uses it yet).
+The relay also carries [remote control](./sync.md#remote-control-channel) on `/_remote`, where a device meets the browsers that control it, with frames sealed end to end and limits of its own ([ADR 0511](adr/0511-a-controller-reaches-its-device-on-the-relays-remote-channel-which-keeps-nothing.md), proposed: no device or browser uses it yet).
 It needs no setting and no new proxy route: devices and controllers reach it on the relay's usual address.
 Add `--no-remote` to the relay command to turn it off; `/health` then reports `"remote": false`, and both paths answer 404.
 

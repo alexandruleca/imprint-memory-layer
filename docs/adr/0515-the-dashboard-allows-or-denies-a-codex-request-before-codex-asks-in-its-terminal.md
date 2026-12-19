@@ -1,5 +1,5 @@
 ---
-title: ADR 0514 — The dashboard allows or denies a Codex request before Codex asks in its terminal
+title: ADR 0515 — The dashboard allows or denies a Codex request before Codex asks in its terminal
 description: Codex runs its PermissionRequest hook before its own approval prompt and waits for it, and the hook can allow or deny; for a request in a Codex terminal session that the person reviews, Imprint's hook offers it to the dashboard and paired devices for 15 s, where Allow or Deny settles it, and then steps aside so Codex asks in its terminal as before.
 ---
 

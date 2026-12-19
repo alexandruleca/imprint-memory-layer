@@ -413,7 +413,7 @@ func Relay(args []string, version string) {
 		}
 		share.blocks = blocks
 	}
-	// The remote-control channel (ADR 0510), on unless --no-remote.
+	// The remote-control channel (ADR 0511), on unless --no-remote.
 	var remote *remoteRelay
 	if !noRemote {
 		remote = newRemoteRelay()
@@ -542,7 +542,7 @@ func relayServer(version string, page []byte, share *shareRelay, remote *remoteR
 }
 
 // relayMux serves /health, the browser page, the sync rooms and /_remote
-// (ADR 0510): never a room, and 404 without remote.
+// (ADR 0511): never a room, and 404 without remote.
 func relayMux(version string, page []byte, share *shareRelay, remote *remoteRelay) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", relayHealthFor(version, share, remote))
@@ -616,7 +616,7 @@ func relayHealth(version string) http.HandlerFunc { return relayHealthFor(versio
 // relayHealthFor adds the share host when the relay serves Public links:
 // devices offer links only through a relay that reports one. Beside it,
 // whether sharing takes a token from the operator (ADR 0413). remote says
-// whether it carries remote control on /_remote (ADR 0510).
+// whether it carries remote control on /_remote (ADR 0511).
 func relayHealthFor(version string, share *shareRelay, remote *remoteRelay) http.HandlerFunc {
 	remoteOn := remote != nil
 	publicLinks, access, scope := "", "", ""

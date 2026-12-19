@@ -100,7 +100,7 @@ func SetupCodex(backend func() backendPaths) {
 // codexHooks are the hooks Imprint registers with Codex: SessionStart and
 // Stop, the notice hooks after each tool call and on each prompt (ADRs
 // 0275, 0475), and PermissionRequest, which offers a terminal session's
-// approval requests to the dashboard before Codex asks (ADR 0514). Codex
+// approval requests to the dashboard before Codex asks (ADR 0515). Codex
 // sends the session id its hooks receive in each MCP call's _meta, so the
 // session's Imprint server names its notice file after it. A hook without a
 // command is a call of that server (setCodexHook).

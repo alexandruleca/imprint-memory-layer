@@ -117,7 +117,7 @@ func CodexStopCommand(bp Paths) string         { return powershellCommand(bp, "s
 // CodexPermissionRequestCommand offers an approval request of a Codex
 // session in a terminal to the dashboard, which may allow or deny it, for
 // CodexPermissionRequestTimeout less five seconds before Codex's own prompt
-// shows (ADR 0514). Codex runs the hook before its prompt and waits for it;
+// shows (ADR 0515). Codex runs the hook before its prompt and waits for it;
 // a hook past its timeout is stopped and Codex asks as without it.
 func CodexPermissionRequestCommand(bp Paths) string {
 	return powershellCommand(bp, "codex-permission-request")

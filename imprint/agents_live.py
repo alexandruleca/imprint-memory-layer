@@ -423,7 +423,7 @@ PROMPT_FIELDS = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 's
 def prompts() -> list[dict]:
     """Claude Code's permission prompts and questions waiting on this
     device, as its PermissionRequest hook recorded them (ADR 0249), with
-    Cursor CLI's (ADR 0277), Codex's (ADR 0514) and those of the sessions
+    Cursor CLI's (ADR 0277), Codex's (ADR 0515) and those of the sessions
     this device hosts (ADR 0281); those whose hook or server has gone are
     dropped. A hosted one
     matches no session's card: Live shows it on its hosted session's row."""
@@ -456,7 +456,7 @@ def _prompted(current: dict, prompt: dict) -> tuple[str, dict]:
         doing['label'] = 'Asks your permission'
     # Cursor's gate takes no approval from a hook: Deny here, Allow in its terminal (ADR 0277).
     hint = 'Deny it here, or allow it in its terminal' if prompt.get('terminal_allow') else 'Answer it here or in its terminal'
-    if prompt.get('client') == 'codex':  # Codex asks in its terminal only once its hook stops waiting (ADR 0514)
+    if prompt.get('client') == 'codex':  # Codex asks in its terminal only once its hook stops waiting (ADR 0515)
         hint = 'Allow or deny it here; its terminal asks once this closes'
     if prompt.get('hosted'):
         hint = 'Answer it here'

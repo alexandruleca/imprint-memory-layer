@@ -291,7 +291,7 @@ The connections themselves are in `connections.json` in the data directory, with
 | `dispatch.excluded_clients` | empty | Comma-separated clients the Dispatcher never starts here though available; the Board's strip unticks them. Env `IMPRINT_DISPATCH_EXCLUDED_CLIENTS` ([ADR 0222](adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)) |
 | **Hosted sessions** (dashboard: Settings, Hosted sessions) | | |
 | `agents.hosted_max` | `4` | Hosted sessions that may run at once on this device, in Cursor, Grok and OpenCode together: **New session** on Live and **Work on this** on the Board, `0` to `16`; `0` starts none. The start form says when the limit is reached; the Dispatcher's limits do not count these sessions, nor these sessions the Dispatcher's. They find each client's binary as the Dispatcher does, so `dispatch.cursor.command`, `dispatch.grok.command` and `dispatch.opencode.command` name it for them too. Env `IMPRINT_AGENTS_HOSTED_MAX` ([ADR 0278](adr/0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md)) |
-| **Remote control** ([ADR 0508](adr/0508-remote-control-is-a-switch-on-each-agent-session.md)) | | |
+| **Remote control** ([ADR 0509](adr/0509-remote-control-is-a-switch-on-each-agent-session.md)) | | |
 | `remote.sessions` | `off` | Choose which new interactive sessions start with remote control on using `off` (none), `hosted` (only sessions Istaryo hosts) or `all` (including terminal sessions) via `IMPRINT_REMOTE_SESSIONS` or the setting. |
 | `remote.dispatched` | `off` | Set `on` to enable remote control for new Dispatched runs or `off` to leave it off, independently of `remote.sessions`, via `IMPRINT_REMOTE_DISPATCHED` or the setting. |
 | **Upkeep** | | |

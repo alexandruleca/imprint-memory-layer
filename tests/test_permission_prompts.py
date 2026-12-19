@@ -1066,7 +1066,7 @@ class HostedRecordTests(DataCase):
         self.assertEqual(sorted(p.stem for p in self.records()), sorted([mine['id'], claude['id']]))
 
 
-# ── Codex's approval requests in its terminal (ADR 0514) ──────────────
+# ── Codex's approval requests in its terminal (ADR 0515) ──────────────
 
 CODEX_ORIGINATORS = {'cli': 'codex-tui', 'exec': 'codex_exec', 'vscode': 'codex_vscode'}
 

@@ -1672,7 +1672,7 @@ def api_agents_live():
 
 @app.get("/api/agents/remote-control")
 def api_remote_control(folder: str):
-    """Local sessions in the given folder with their remote-control switches (ADR 0508)."""
+    """Local sessions in the given folder with their remote-control switches (ADR 0509)."""
     from . import remote_control
     try:
         return {"sessions": remote_control.sessions(folder)}

@@ -354,7 +354,7 @@ func TestCodexNoticesCommandPrintsOnce(t *testing.T) {
 // Codex runs a hook in the login shell, and in PowerShell on Windows (ADR
 // 0475). Its approval hook, from an install whose path has spaces and an
 // apostrophe, leaves a request of `codex exec` to Codex at once: nothing
-// printed, nothing recorded for the dashboard (ADR 0514).
+// printed, nothing recorded for the dashboard (ADR 0515).
 func TestCodexPermissionRequestCommandLeavesExecModeToCodex(t *testing.T) {
 	python := "python3"
 	if runtime.GOOS == "windows" {

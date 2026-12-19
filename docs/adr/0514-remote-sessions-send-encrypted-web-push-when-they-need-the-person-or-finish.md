@@ -1,15 +1,15 @@
 ---
-title: ADR 0513 — Remote sessions send encrypted Web Push when they need the person or finish
+title: ADR 0514 — Remote sessions send encrypted Web Push when they need the person or finish
 description: For sessions with remote control on, the device sends "needs you" and "finished" events to its controllers' browser push endpoints as Web Push encrypted with RFC 8291 and signed with VAPID keys of the device's own, through the sender shared with Task T-qb5tt; push services see the endpoint, timing, size and urgency of each message, never its content.
 ---
 
 - Status: Proposed
 - Date: 2026-12-19
-- Related: [ADR 0508](0508-remote-control-is-a-switch-on-each-agent-session.md) (the switch), [ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md) (controllers and their records), [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (when a session needs the person), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Feature T-qyb18, Task T-qb5tt, Artifact A-h26zc
+- Related: [ADR 0509](0509-remote-control-is-a-switch-on-each-agent-session.md) (the switch), [ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md) (controllers and their records), [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (when a session needs the person), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you), [threat model](../threat-model.md#remote-control), Feature T-cm4yh, Feature T-qyb18, Task T-qb5tt, Artifact A-h26zc
 
 ## Context
 
-A controller is a web page ([ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+A controller is a web page ([ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 While it is closed it learns nothing, so an agent waiting for an Allow waits until the person happens to look.
 A-h26zc lists push when the agent needs the person or finishes among what Istaryo copies from Claude Code's remote control.
 
@@ -26,13 +26,13 @@ The person decided on 2026-12-19 (decision 6) that push sends both "needs you" a
 ## Decision
 
 **Two events, for remote sessions only.**
-- **Needs you:** a session with remote control on ([ADR 0508](0508-remote-control-is-a-switch-on-each-agent-session.md)) waits for the person, with a permission prompt or a question.
+- **Needs you:** a session with remote control on ([ADR 0509](0509-remote-control-is-a-switch-on-each-agent-session.md)) waits for the person, with a permission prompt or a question.
 - **Finished:** such a session's agent finishes.
   Whether that is each turn's end or only the session's is open.
 - A session with remote control off sends neither.
 
 **Who receives.**
-A controller receives an event when it allowed notifications, holds `see`, and the session is in its scope ([ADR 0509](0509-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
+A controller receives an event when it allowed notifications, holds `see`, and the session is in its scope ([ADR 0510](0510-a-browser-paired-by-qr-controls-remote-sessions-and-approves-with-a-passkey.md)).
 Its push subscription is kept in its record on the device it paired with, and goes with that record when the controller is revoked or expires.
 
 **The device sends directly.**

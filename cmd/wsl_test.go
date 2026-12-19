@@ -137,7 +137,7 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 				t.Fatalf("%s after a failed tool call: %s", target, encoded)
 			}
 			// Claude Code's permission prompts (ADR 0249) and Codex's approval
-			// requests (ADR 0514) reach the Windows dashboard through the
+			// requests (ADR 0515) reach the Windows dashboard through the
 			// launcher, once each after two setups.
 			action := map[string]string{"claude-code": "permission-request", "codex": "codex-permission-request"}[target]
 			timeout := map[string]int{"claude-code": hooks.PermissionRequestTimeout, "codex": hooks.CodexPermissionRequestTimeout}[target]

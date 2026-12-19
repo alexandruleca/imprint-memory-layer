@@ -1,6 +1,6 @@
 package cmd
 
-// Remote control (ADR 0510). A device keeps one WebSocket to /_remote and
+// Remote control (ADR 0511). A device keeps one WebSocket to /_remote and
 // announces on it a hash of each of its controllers' keys. A controller, a
 // browser page, opens /_remote/<id>, and the relay joins it to the
 // connection that announced the hash its id comes from. What passes between
