@@ -223,7 +223,7 @@ Passwords reach `apksigner` and `keytool` as `file:` arguments, never on a comma
 
 `scripts/android_release.py check` fails the job unless:
 
-- `apksigner` verified the APK with schemes v2 and v3 and lists exactly one signer;
+- `apksigner` verified the APK with scheme v3 (and v2 too if the APK installed below Android 9, which reads only v2) and lists exactly one signer;
 - that signer's certificate SHA-256 is the expected one: for a release, the fingerprint committed in [`android/release-signing-cert.sha256`](../android/release-signing-cert.sha256);
 - the package is `com.istaryo.satellite` with the release's version name and code;
 - the APK is at most 40 MiB; the spike's release APK was 25.3 MiB ([report](evidence/2026-12-19-android-spike.md)).

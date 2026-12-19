@@ -28,7 +28,7 @@ Gradle builds the arm64 release APK unsigned (`-PistaryoUnsignedRelease=true`) i
 
 **A container without network signs.**
 A second container from the same image, started with `--network none`, gets the unsigned APK and a key.
-It aligns native libraries to 16 KB with `zipalign`, signs with `apksigner` (schemes v2 and v3; v1 is left out because Android 11, the app's minimum ([ADR 0515](0515-android-hosts-the-satellite-dashboard-only-while-unlocked.md)), reads v2, and so is v4's separate file), and writes what `apksigner verify --print-certs` and `aapt2 dump badging` report.
+It aligns native libraries to 16 KB with `zipalign`, signs with `apksigner` (schemes v2 and v3; v1 is left out because Android 11, the app's minimum ([ADR 0515](0515-android-hosts-the-satellite-dashboard-only-while-unlocked.md)), reads v2, and so is v4's separate file; for an APK that needs Android 9 or later `apksigner verify` reports only v3, which those versions read, so the check asks for v2 only below that), and writes what `apksigner verify --print-certs` and `aapt2 dump badging` report.
 Passwords reach `apksigner` as `file:` arguments, never on a command line.
 On the runner, `scripts/android_release.py check` then requires one signer whose certificate's SHA-256 is the expected one, the release's version name and code, and a size within the budget; otherwise the job fails.
 

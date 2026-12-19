@@ -35,10 +35,11 @@ def verify_output(*digests: str, v2: bool = True, v3: bool = True) -> str:
     return '\n'.join(lines) + '\n'
 
 
-def badging_output(name: str = '0.81.0-dev.3', code: int = 8100003, package: str = 'com.istaryo.satellite') -> str:
+def badging_output(name: str = '0.81.0-dev.3', code: int = 8100003, package: str = 'com.istaryo.satellite',
+                   min_sdk: int = 30) -> str:
     return (f"package: name='{package}' versionCode='{code}' versionName='{name}' "
             "platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36'\n"
-            "minSdkVersion:'30'\ntargetSdkVersion:'36'\n")
+            f"minSdkVersion:'{min_sdk}'\ntargetSdkVersion:'36'\n")
 
 
 class VersionCodeTests(unittest.TestCase):
@@ -103,9 +104,19 @@ class CheckTests(unittest.TestCase):
     def test_two_signers_fail_even_when_one_is_expected(self):
         self.assertTrue(self.problems(verify=verify_output(EXPECTED, OTHER)))
 
-    def test_each_scheme_must_be_there(self):
-        self.assertIn('the APK is not signed with scheme v2', self.problems(verify=verify_output(EXPECTED, v2=False)))
+    def test_scheme_v3_must_be_there(self):
         self.assertIn('the APK is not signed with scheme v3', self.problems(verify=verify_output(EXPECTED, v3=False)))
+
+    def test_v2_is_required_only_below_android_9(self):
+        # apksigner reports v2 only for an APK that installs below API 28, where v3 is not read.
+        self.assertEqual(self.problems(verify=verify_output(EXPECTED, v2=False)), [])
+        self.assertIn('the APK is not signed with scheme v2',
+                      self.problems(verify=verify_output(EXPECTED, v2=False), badging=badging_output(min_sdk=27)))
+        self.assertEqual(self.problems(badging=badging_output(min_sdk=27)), [])
+
+    def test_badging_without_a_minimum_fails(self):
+        with self.assertRaises(ValueError):
+            self.problems(badging=badging_output().replace("minSdkVersion:'30'\n", ''))
 
     def test_an_apk_that_did_not_verify_fails(self):
         self.assertEqual(self.problems(verify='DOES NOT VERIFY\nERROR: missing signature\n'),
