@@ -772,10 +772,16 @@ func TestRemoteCutsAControllerThatNeverReadsAgain(t *testing.T) {
 	if closed := d.expect("closed"); closed.Conn != 1 || closed.Reason != remoteFellBehind {
 		t.Fatalf("closed %+v", closed)
 	}
-	if testtime.Slack(grace+3*time.Second) >= shareWriteTimeout() {
+	// The relay's writer may already have finished its last frame and begun
+	// the close handshake, which CloseNow cannot interrupt: nhooyr.io/websocket
+	// v1.8.17 gives it 5 s to write the close frame and 5 s for the answer.
+	// Without the cut, the writer instead waits out the write timeout.
+	const closeHandshake = 10 * time.Second
+	limit := testtime.Slack(grace + closeHandshake + time.Second)
+	if limit >= shareWriteTimeout() {
 		t.Skip("the slack reaches the write timeout, which would close it anyway")
 	}
-	for deadline := time.Now().Add(testtime.Slack(grace + 3*time.Second)); relayTrackedNow()[socket]; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(limit); relayTrackedNow()[socket]; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the relay still holds the socket of a controller that fell behind and reads nothing")
 		}
